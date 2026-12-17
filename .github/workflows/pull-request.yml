@@ -58,3 +58,9 @@ jobs:
           # Hosted machines have three or four slower cores, and the browser tests draw without a GPU.
           KAIROS_FAST_WORKERS: "2"
         run: pnpm run ci:fast --base origin/main
+
+      - name: Trial, list every failure
+        if: always() && matrix.lane == 'ubuntu-24.04'
+        env:
+          KAIROS_CHROME: ${{ matrix.chrome }}
+        run: node_modules/.bin/node scripts/trial-all.mjs
