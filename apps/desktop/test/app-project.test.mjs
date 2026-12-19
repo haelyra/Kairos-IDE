@@ -100,7 +100,8 @@ test("All has no development process: Process reads nothing and its command is o
   assert.equal(processProjectOf("p1"), "p1");
   const process = appCommands({ newTask() {}, openProcess() {} }).find((c) => c.id === "process.open");
   assert.ok(process !== undefined, "the Process command exists");
-  const ctx = { ...IDLE_CONTEXT, hasProject: true };
+  const ctx = { ...IDLE_CONTEXT, hasProject: true, experimental: true };
   assert.equal(process.enabled(ctx), true);
   assert.equal(process.enabled({ ...ctx, appScope: true }), false);
+  assert.equal(process.enabled({ ...ctx, experimental: false }), false, "off while Experimental is off");
 });

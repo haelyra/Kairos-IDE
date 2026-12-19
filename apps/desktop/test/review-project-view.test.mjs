@@ -177,7 +177,7 @@ test("the headline says whether main matches origin", () => {
   assert.equal(text({ upstream: null, ahead: null, behind: null }), "No origin/main to compare with");
   assert.equal(text({ main_oid: null }), "No local main branch");
   assert.equal(checkedLabel(status(), true, 0), "Checking origin…");
-  assert.equal(checkedLabel(status(), false, 4_030_000), "Checked just now");
+  assert.equal(checkedLabel(status(), false, 4_030_000), "Checked 30 s ago");
   assert.equal(checkedLabel(status(), false, 4_000_000 + 5 * 60_000), "Checked 5 min ago");
   assert.equal(checkoutNote(status()), null);
   assert.match(checkoutNote(status({ checked_out: "feature" })), /is on feature/);
@@ -186,7 +186,7 @@ test("the headline says whether main matches origin", () => {
   assert.equal(fetchIsStale({ fetched_at_ms: 1_000 }, 30_000), false);
   assert.equal(fetchIsStale({ fetched_at_ms: 1_000 }, 70_000), true);
   assert.match(describeRepoError({ code: "E_NOT_FOUND", details: { reason: "no_repository" } }), new RegExp(String.raw`no repository on this ${THIS_HOST}`));
-  assert.match(describeRepoError({ code: "E_UNKNOWN_TYPE" }), /background service is older/);
+  assert.match(describeRepoError({ code: "E_UNKNOWN_TYPE" }), /Reading the main branch needs the updated Kairos service/);
 });
 
 test("the Main branch tab lists what to pull, uncommitted files, and the latest commits", () => {
@@ -197,8 +197,9 @@ test("the Main branch tab lists what to pull, uncommitted files, and the latest 
   assert.match(clean, /the latest change/);
   assert.doesNotMatch(clean, /To pull|To push|Uncommitted/);
   const behind = html({ behind: 31, incoming: [commit(2, "a teammate's change")], files: [{ path: "docs/a.md", old_path: null, status: "modified", additions: 3, deletions: 1, binary: false }] });
-  assert.match(behind, /31 commits to pull/);
-  assert.match(behind, /aria-label="To pull"/);
+  // The To pull heading says how many; the summary line does not repeat it.
+  assert.doesNotMatch(behind, /commits to pull/);
+  assert.match(behind, /aria-label="To pull"><h4 class="review-group-head"><span>To pull<\/span><span class="review-group-count">31<\/span>/);
   assert.match(behind, /and 30 more/);
   assert.match(behind, /aria-label="Uncommitted files"/);
   assert.match(html({ fetch_error: "git fetch exited 128" }), /Origin could not be reached/);

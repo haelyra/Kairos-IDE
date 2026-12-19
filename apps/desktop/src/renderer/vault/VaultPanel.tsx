@@ -1,35 +1,28 @@
 // KAI-298: the Vault tab of Review's project view (Main branch | Worktree | Docs | Vault), and the parts
 // the full Vault Manager (VaultManagerPanel.tsx) shares with it: the lock screen, pending agent
-// requests, the filter bar, entry rows, and the Add/Edit form.
+// requests, the filter row, entry rows, and the Add/Edit dialog.
 //
 // Every value shows masked. Only the user's View click reveals one (vault.reveal), with a countdown
 // that hides it again; Hide, locking, switching projects and closing the panel hide it sooner. Agents
-// never see values: they run `kairos vault run --keys KEY -- <command>`, which each row copies.
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+// never see values: they run `kairos vault run --keys KEY -- <command>`, which each row's menu copies.
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { EllipsisIcon, LockIcon, PlusIcon } from "lucide-react";
+import { copyText } from "../clipboard.js";
+import { CopyButton } from "../CopyButton.js";
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import { VAULT_KIND_LABELS, type VaultEntryKind, type VaultEntryMeta, type VaultSecretRequest, type VaultStatus } from "@kairos/domain/vault";
 import type { KairosBridge } from "../bridge.js";
-import { IconCheck, IconClose, IconCopy, IconGear, IconPlus, IconSearch, IconTerminal } from "../queue/icons.js";
 import {
-  VAULT_FILTERS, VAULT_FILTER_LABELS, VAULT_KIND_PILLS, VAULT_MASK, draftFromEntry, draftFromRequest, emptyEntryDraft, entryDraftError, filterVaultEntries, revealSecondsLeft,
-  unlockPrompt, vaultCounts, vaultRunCommand, vaultStatusPill, vaultStoreFor, vaultWhen,
-  type VaultEntryDraft, type VaultFilter, type VaultSnapshot, type VaultStore,
+  Badge, Banner, Button, Checkbox, ConfirmStrip, Dialog, Field, MenuButton, SegmentedControl, Spinner, TextArea, TextInput, type MenuItem,
+} from "../ui/index.js";
+import {
+  VAULT_FILTERS, VAULT_FILTER_LABELS, VAULT_MASK, draftFromEntry, draftFromRequest, emptyEntryDraft, entryDraftError, filterVaultEntries, revealSecondsLeft,
+  unlockPrompt, vaultCounts, vaultRunCommand, vaultStoreFor, vaultWhen,
+  type VaultEntryDraft, type VaultFilter, type VaultManagerTab, type VaultSnapshot, type VaultStore,
 } from "./model.js";
 
-// ------------------------------------------------------------------ icons (currentColor, the queue rail's style)
-
-function Svg(props: { size?: number; children: ReactNode }) {
-  const size = props.size ?? 14;
-  return <svg className="fq-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{props.children}</svg>;
-}
-export const IconShield = (p: { size?: number }) => <Svg size={p.size ?? 14}><path d="M8 1.75l5 2v4c0 3.1-2.1 5.5-5 6.5-2.9-1-5-3.4-5-6.5v-4z" /><path d="M5.8 8.1l1.6 1.6 2.9-3" /></Svg>;
-export const IconLock = (p: { size?: number }) => <Svg size={p.size ?? 14}><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" /></Svg>;
-export const IconUnlock = (p: { size?: number }) => <Svg size={p.size ?? 14}><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5.2 7V5a2.8 2.8 0 0 1 5.4-1" /></Svg>;
-export const IconEye = () => <Svg size={13}><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></Svg>;
-export const IconEyeOff = () => <Svg size={13}><path d="M2.5 2.5l11 11M6.6 3.7A6.6 6.6 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11.4 11.4 0 0 1-1.9 2.5M4.4 4.9A11 11 0 0 0 1.5 8S3.9 12.5 8 12.5a6.3 6.3 0 0 0 2.6-.6" /></Svg>;
-export const IconOpenFull = () => <Svg size={13}><path d="M9.5 2.5h4v4M13.5 2.5L8.5 7.5M6.5 13.5h-4v-4M2.5 13.5l5-5" /></Svg>;
-export const IconTrash = () => <Svg size={13}><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9" /></Svg>;
-export const IconEdit = () => <Svg size={13}><path d="M10.5 2.5l3 3-7.5 7.5H3v-3z" /></Svg>;
+/** Search shows once the list is longer than this; a short list is read at a glance. */
+export const VAULT_SEARCH_FROM = 8;
 
 // ------------------------------------------------------------------ shared hooks
 
@@ -41,74 +34,41 @@ export function useVaultStore(bridge: KairosBridge, projectId: string, visible: 
   return { store, snap };
 }
 
-/** Copies text; true when the clipboard took it. */
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
+
+/** Whether the vault has a lock of its own: a standard vault is never locked. */
+export function canLock(status: Pick<VaultStatus, "locked" | "protection">): boolean {
+  return !status.locked && status.protection !== "standard";
 }
 
-/** A button that copies and says so for a moment. */
-export function CopyButton(props: { text: () => string; label: string; title: string; className?: string; icon?: ReactNode }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(t);
-  }, [copied]);
-  return (
-    <button type="button" className={`vault-btn${props.className !== undefined ? ` ${props.className}` : ""}`} title={props.title} aria-label={props.title}
-      onClick={() => { void copyText(props.text()).then(setCopied); }}>
-      {copied ? <IconCheck /> : props.icon ?? <IconCopy />}<span>{copied ? "Copied" : props.label}</span>
-    </button>
-  );
-}
-
-// ------------------------------------------------------------------ status, notices, lock screen
-
-export function VaultStatusPill(props: { status: Pick<VaultStatus, "locked" | "protection"> }) {
-  const pill = vaultStatusPill(props.status);
-  return (
-    <span className="vault-pills">
-      <span className={`vault-pill vault-pill-${pill.tone}`}>{pill.tone === "locked" ? <IconLock size={11} /> : <IconUnlock size={11} />}{pill.text}</span>
-      {pill.badge !== null ? <span className="vault-pill vault-pill-mode">{pill.badge}</span> : null}
-    </span>
-  );
-}
+// ------------------------------------------------------------------ notices, loading, lock screen
 
 export function VaultNotice(props: { snap: VaultSnapshot; store: VaultStore }) {
   const { notice } = props.snap;
   if (notice === null) return null;
   return (
-    <div className={`vault-notice vault-notice-${notice.tone}`} role={notice.tone === "danger" ? "alert" : "status"}>
-      <span>{notice.text}</span>
-      <button type="button" className="vault-icon-btn" aria-label="Dismiss" title="Dismiss" onClick={() => props.store.dismissNotice()}><IconClose /></button>
-    </div>
+    <Banner tone={notice.tone} className="vault-banner" role={notice.tone === "danger" ? "alert" : "status"}
+      actions={<Button variant="link" size="sm" onClick={() => props.store.dismissNotice()}>Dismiss</Button>}>
+      {notice.text}
+    </Banner>
   );
 }
 
 /** What shows instead of the vault when it cannot load: the update hint, or the error with Retry. */
 export function VaultUnavailable(props: { snap: VaultSnapshot; store: VaultStore }) {
   const { snap } = props;
-  if (snap.phase === "loading") return <div className="vault-empty">Opening the vault…</div>;
+  if (snap.phase === "loading") return <div className="vault-empty vault-loading"><Spinner />Opening the vault…</div>;
   return (
     <div className="vault-empty" role="alert">
-      <IconShield size={22} />
       <p>{snap.error ?? "The vault could not be read."}</p>
-      {snap.phase === "error" ? <button type="button" className="vault-btn" onClick={() => void props.store.refresh()}>Retry</button> : null}
+      {snap.phase === "error" ? <Button size="sm" onClick={() => void props.store.refresh()}>Retry</Button> : null}
     </div>
   );
 }
 
-export function VaultLockScreen(props: { snap: VaultSnapshot; store: VaultStore; wide?: boolean }) {
+export function VaultLockScreen(props: { snap: VaultSnapshot; store: VaultStore }) {
   const { snap, store } = props;
   const [password, setPassword] = useState("");
-  const id = useId();
   const status = snap.status!;
-  const prompt = unlockPrompt(status.protection);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (password === "" || snap.busy !== null) return;
@@ -118,15 +78,16 @@ export function VaultLockScreen(props: { snap: VaultSnapshot; store: VaultStore;
   };
   const failed = snap.notice?.tone === "danger" ? snap.notice.text : null;
   return (
-    <form className={`vault-lock${props.wide === true ? " wide" : ""}`} onSubmit={submit} aria-label="Unlock the vault">
-      <div className="vault-lock-icon"><IconLock size={26} /></div>
+    <form className="vault-lock" onSubmit={submit} aria-label="Unlock the vault">
+      <LockIcon className="vault-lock-icon" size={20} aria-hidden="true" />
       <h3>Vault locked</h3>
-      <p className="vault-muted">{status.protection === "system_password" ? "This vault is protected by your Mac login password." : "This vault is protected by its own password."} Agents never read values, locked or not.</p>
-      <label className="vault-field" htmlFor={id}><span>{prompt}</span></label>
-      <input id={id} className="vault-input" type="password" autoComplete="current-password" spellCheck={false} value={password} placeholder={prompt}
-        onChange={(e) => setPassword(e.target.value)} disabled={snap.busy !== null} />
-      {failed !== null ? <div className="vault-field-error" role="alert">{failed}</div> : null}
-      <button type="submit" className="vault-btn primary" disabled={password === "" || snap.busy !== null}><IconUnlock />{snap.busy === "Unlocking…" ? "Unlocking…" : "Unlock Vault"}</button>
+      <Field label={unlockPrompt(status.protection)} error={failed}>
+        {(id, describedBy) => (
+          <TextInput id={id} aria-describedby={describedBy} aria-invalid={failed !== null} type="password" autoComplete="current-password" spellCheck={false}
+            value={password} onChange={(e) => setPassword(e.target.value)} disabled={snap.busy !== null} />
+        )}
+      </Field>
+      <Button type="submit" variant="primary" disabled={password === "" || snap.busy !== null}>{snap.busy === "Unlocking…" ? "Unlocking…" : "Unlock"}</Button>
     </form>
   );
 }
@@ -137,121 +98,155 @@ export function VaultPendingRequests(props: { requests: readonly VaultSecretRequ
   if (props.requests.length === 0) return null;
   return (
     <section className="vault-requests" aria-label="Pending agent requests">
-      <h4 className="vault-requests-head"><IconTerminal />Agents are asking for {props.requests.length === 1 ? "a key" : `${props.requests.length} keys`}</h4>
-      <ul>
-        {props.requests.map((r) => (
-          <li key={r.request_id} className="vault-request">
-            <div className="vault-request-text">
-              <span className="vault-key mono">{r.key}</span>
-              <span className={`vault-kind vault-kind-${r.kind}`}>{VAULT_KIND_PILLS[r.kind]}</span>
-              {r.task_key !== null ? <span className="vault-request-task">{r.task_key}</span> : null}
-              <span className="vault-muted vault-request-when">{vaultWhen(r.requested_at, props.now)}</span>
-              <div className="vault-request-reason">{r.reason}</div>
-            </div>
-            <div className="vault-request-actions">
-              <button type="button" className="vault-btn primary" disabled={props.busy} onClick={() => props.onAdd(r)}><IconPlus size={12} />Add</button>
-              <button type="button" className="vault-btn" disabled={props.busy} onClick={() => void props.store.dismissRequest(r.request_id)}>Dismiss</button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      {props.requests.map((r) => (
+        <Banner key={r.request_id} tone="warning" className="vault-request"
+          actions={<>
+            <Button size="sm" disabled={props.busy} onClick={() => props.onAdd(r)}>Add value</Button>
+            <Button size="sm" variant="ghost" disabled={props.busy} onClick={() => void props.store.dismissRequest(r.request_id)}>Dismiss</Button>
+          </>}>
+          <span className="vault-request-line">
+            <span className="vault-key mono">{r.key}</span>
+            <Badge className="vault-kind">{VAULT_KIND_LABELS[r.kind]}</Badge>
+            <span className="vault-muted">{joinDisplayParts([r.task_key !== null ? `asked by ${r.task_key}` : "asked by an agent", vaultWhen(r.requested_at, props.now)])}</span>
+          </span>
+          <span className="vault-request-reason">{r.reason}</span>
+        </Banner>
+      ))}
     </section>
   );
 }
 
 // ------------------------------------------------------------------ filters and rows
 
-export function VaultFilterBar(props: { entries: readonly VaultEntryMeta[]; filter: VaultFilter; onFilter(f: VaultFilter): void; query: string; onQuery(q: string): void }) {
+/**
+ * The kind filter (with `kinds`, when both kinds are present) and, on a long list, the search. Null
+ * when neither helps. The narrow tab leaves the kind filter out: each row's badge says its kind.
+ */
+export function VaultFilterBar(props: { entries: readonly VaultEntryMeta[]; filter: VaultFilter; onFilter(f: VaultFilter): void; query: string; onQuery(q: string): void; kinds?: boolean }) {
   const counts = vaultCounts(props.entries);
+  // A chosen kind keeps its control after its last entry goes, so the filter can be set back to All.
+  const showKinds = props.kinds === true && ((counts.secret > 0 && counts.env > 0) || props.filter !== "all");
+  const showSearch = props.entries.length > VAULT_SEARCH_FROM || props.query !== "";
+  if (!showKinds && !showSearch) return null;
   return (
     <div className="vault-filters">
-      <div className="vault-filter-pills" role="tablist" aria-label="Show">
-        {VAULT_FILTERS.map((f) => (
-          <button key={f} type="button" role="tab" aria-selected={props.filter === f} className={`vault-filter${props.filter === f ? " on" : ""}`} onClick={() => props.onFilter(f)}>
-            {VAULT_FILTER_LABELS[f]} ({counts[f]})
-          </button>
-        ))}
-      </div>
-      <label className="vault-search">
-        <IconSearch />
-        <input type="search" value={props.query} placeholder="Search keys" aria-label="Search vault keys and descriptions" spellCheck={false}
-          onChange={(e) => props.onQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") props.onQuery(""); }} />
-      </label>
+      {showKinds ? (
+        <SegmentedControl size="sm" ariaLabel="Show" value={props.filter} onValueChange={props.onFilter}
+          options={VAULT_FILTERS.map((f) => ({ value: f, label: VAULT_FILTER_LABELS[f], count: counts[f] }))} />
+      ) : null}
+      {showSearch ? (
+        <TextInput type="search" className="vault-search" value={props.query} placeholder="Search" aria-label="Search vault keys and descriptions" spellCheck={false}
+          onChange={(e) => props.onQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && props.query !== "") { e.stopPropagation(); props.onQuery(""); } }} />
+      ) : null}
     </div>
   );
 }
 
-/** One entry: masked value with View (then Hide with its countdown, and Copy), Edit, the agent command, Delete. */
+/** One entry's menu: Edit, Copy agent command, Delete. A plain function, so tests can read it. */
+export function vaultEntryMenuItems(busy: boolean, act: { edit(): void; copyCommand(): void; remove(): void }): MenuItem[] {
+  return [
+    { label: "Edit…", disabled: busy, onSelect: act.edit },
+    { label: "Copy agent command", onSelect: act.copyCommand },
+    { kind: "separator" },
+    { label: "Delete…", danger: true, disabled: busy, onSelect: act.remove },
+  ];
+}
+
+/** One entry: its name and kind, the masked value with View (then the value, Hide with its countdown, and Copy), and a menu. */
 export function VaultEntryRow(props: { entry: VaultEntryMeta; snap: VaultSnapshot; store: VaultStore; onEdit(entry: VaultEntryMeta): void; wide?: boolean }) {
   const { entry, snap, store } = props;
   const [confirming, setConfirming] = useState(false);
   const revealed = snap.revealed.get(entry.key);
   const left = revealed !== undefined ? revealSecondsLeft(revealed.until, snap.now) : 0;
   const busy = snap.busy !== null;
+  const wide = props.wide === true;
+  const used = entry.use_count > 0 ? joinDisplayParts([`Used ${entry.use_count}×`, vaultWhen(entry.last_used_at, snap.now)]) : "Not used yet";
   return (
-    <li className={`vault-entry${props.wide === true ? " wide" : ""}`} data-key={entry.key}>
-      <div className="vault-entry-head">
-        <span className="vault-key mono" title={entry.key}>{entry.key}</span>
-        <span className={`vault-kind vault-kind-${entry.kind}`} title={VAULT_KIND_LABELS[entry.kind]}>{VAULT_KIND_PILLS[entry.kind]}</span>
+    <li className={`vault-entry${wide ? " wide" : ""}${revealed !== undefined ? " revealed" : ""}`} data-key={entry.key}>
+      <div className="vault-entry-name">
+        <span className="vault-entry-head">
+          <span className="vault-key mono" title={entry.key}>{entry.key}</span>
+          <Badge className="vault-kind">{VAULT_KIND_LABELS[entry.kind]}</Badge>
+        </span>
+        {entry.description !== "" ? <span className="vault-entry-desc">{entry.description}</span> : null}
       </div>
-      {entry.description !== "" || props.wide === true ? (
-        <div className="vault-entry-desc">
-          {entry.description !== "" ? <span>{entry.description}</span> : null}
-          {props.wide === true ? <span className="vault-entry-used" title={entry.last_used_at ?? undefined}>{entry.use_count > 0 ? joinDisplayParts([`Used ${entry.use_count}×`, vaultWhen(entry.last_used_at, snap.now)]) : "Not used yet"}</span> : null}
+      {confirming ? (
+        <ConfirmStrip className="vault-entry-confirm" message={`Delete ${entry.key}?`} action="Delete" danger busy={busy}
+          onKeep={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void store.remove(entry.key); }} />
+      ) : (
+        <div className="vault-entry-value">
+          {revealed !== undefined
+            ? <code className="vault-value revealed mono" aria-label={`${entry.key} value, hides in ${left} seconds`}>{revealed.value}</code>
+            : <code className="vault-value mono" aria-label={`${entry.key} value hidden`}>{VAULT_MASK}</code>}
+          {revealed !== undefined ? (
+            <span className="vault-value-actions">
+              <Button size="sm" variant="ghost" flush title="Hide the value now" onClick={() => store.hide(entry.key)}>Hide ({left}s)</Button>
+              <CopyButton size="sm" variant="ghost" icon text={() => store.current.revealed.get(entry.key)?.value ?? ""} title={`Copy ${entry.key}'s value`} />
+            </span>
+          ) : (
+            <Button size="sm" className="vault-view" title="Show the value for 30 seconds" disabled={busy || !entry.has_value} onClick={() => void store.reveal(entry.key)}>View</Button>
+          )}
         </div>
-      ) : null}
-      <div className="vault-entry-value">
-        {revealed !== undefined
-          ? <code className="vault-value revealed mono" aria-label={`${entry.key} value, hides in ${left} seconds`}>{revealed.value}</code>
-          : <code className="vault-value mono" aria-label={`${entry.key} value hidden`}>{VAULT_MASK}</code>}
-        {revealed !== undefined ? (
-          <>
-            <button type="button" className="vault-btn" title="Hide the value now" onClick={() => store.hide(entry.key)}><IconEyeOff /><span>Hide ({left}s)</span></button>
-            <CopyButton text={() => store.current.revealed.get(entry.key)?.value ?? ""} label="Copy" title={`Copy ${entry.key}'s value`} />
-          </>
-        ) : (
-          <button type="button" className="vault-btn" title="Show the value for a short time" disabled={busy || !entry.has_value} onClick={() => void store.reveal(entry.key)}><IconEye /><span>View</span></button>
-        )}
-      </div>
-      <div className="vault-entry-actions">
-        <button type="button" className="vault-btn ghost" disabled={busy} onClick={() => props.onEdit(entry)}><IconEdit /><span>Edit</span></button>
-        <CopyButton className="ghost" icon={<IconTerminal />} text={() => vaultRunCommand([entry.key])} label="Copy agent cmd" title={`Copy: ${vaultRunCommand([entry.key])}`} />
-        {confirming ? (
-          <span className="vault-confirm" role="group" aria-label={`Delete ${entry.key}?`}>
-            <span>Delete {entry.key}?</span>
-            <button type="button" className="vault-btn danger" disabled={busy} onClick={() => { setConfirming(false); void store.remove(entry.key); }}>Delete</button>
-            <button type="button" className="vault-btn ghost" onClick={() => setConfirming(false)}>Cancel</button>
-          </span>
-        ) : (
-          <button type="button" className="vault-btn ghost danger-text" disabled={busy} onClick={() => setConfirming(true)}><IconTrash /><span>Delete</span></button>
-        )}
-      </div>
+      )}
+      {wide && !confirming ? <span className="vault-entry-used" title={entry.last_used_at ?? undefined}>{used}</span> : null}
+      <MenuButton variant="ghost" size="sm" iconOnly className="vault-entry-menu" align="end" label={<EllipsisIcon />} ariaLabel={`Actions for ${entry.key}`}
+        items={() => vaultEntryMenuItems(snap.busy !== null, {
+          edit: () => props.onEdit(entry),
+          // The menu has closed by now, so the result shows as the vault's notice.
+          copyCommand: () => {
+            const command = vaultRunCommand([entry.key]);
+            void copyText(command).then((ok) => props.store.showNotice(ok ? { tone: "success", text: `Copied ${command}` } : { tone: "danger", text: `Could not copy. The command is ${command}` }));
+          },
+          remove: () => setConfirming(true),
+        })} />
     </li>
   );
 }
 
-export function VaultEntryList(props: { snap: VaultSnapshot; store: VaultStore; filter: VaultFilter; query: string; onEdit(entry: VaultEntryMeta): void; onAdd(): void; wide?: boolean }) {
+export function VaultEntryList(props: { snap: VaultSnapshot; store: VaultStore; filter: VaultFilter; query: string; onEdit(entry: VaultEntryMeta): void; wide?: boolean }) {
   const { snap } = props;
   const shown = filterVaultEntries(snap.entries, props.filter, props.query);
   if (snap.entries.length === 0) {
     return (
       <div className="vault-empty">
-        <IconShield size={22} />
-        <p>No secrets or env vars yet.</p>
-        <p className="vault-muted">Add API keys, tokens and settings here. Agents use them through <code className="mono">kairos vault run</code> and never see the values.</p>
-        <button type="button" className="vault-btn primary" onClick={props.onAdd}><IconPlus size={12} />Add Secret / Env Var</button>
+        <p className="vault-empty-title">No secrets or env vars yet</p>
+        <p>Add API keys, tokens and settings. Agents use them through <code className="mono">kairos vault run</code> and never see the values.</p>
       </div>
     );
   }
-  if (shown.length === 0) return <div className="vault-empty vault-muted">Nothing matches.</div>;
-  return <ul className={`vault-entries${props.wide === true ? " wide" : ""}`}>{shown.map((e) => <VaultEntryRow key={e.key} entry={e} snap={snap} store={props.store} onEdit={props.onEdit} {...(props.wide === true ? { wide: true } : {})} />)}</ul>;
+  if (shown.length === 0) return <div className="vault-empty">Nothing matches.</div>;
+  const wide = props.wide === true;
+  return <ul className={`vault-entries${wide ? " wide" : ""}`}>{shown.map((e) => <VaultEntryRow key={e.key} entry={e} snap={snap} store={props.store} onEdit={props.onEdit} {...(wide ? { wide: true } : {})} />)}</ul>;
 }
 
 // ------------------------------------------------------------------ Add / Edit
 
 export type VaultEditorState = { draft: VaultEntryDraft; editing: string | null };
 
+/** The Add or Edit dialog. Open while mounted; its owner closes it by unmounting it. */
 export function VaultEntryEditor(props: { state: VaultEditorState; snap: VaultSnapshot; store: VaultStore; onClose(): void }) {
+  const editing = props.state.editing;
+  return (
+    <Dialog onClose={props.onClose} title={editing === null ? "Add to the vault" : `Edit ${editing}`} size="sm" dismissOnOutsideClick={false} className="vault-editor"
+      footer={<VaultEntryEditorFooter editing={editing} snap={props.snap} onClose={props.onClose} />}>
+      <VaultEntryForm {...props} />
+    </Dialog>
+  );
+}
+
+const EDITOR_FORM_ID = "vault-entry-form";
+
+function VaultEntryEditorFooter(props: { editing: string | null; snap: VaultSnapshot; onClose(): void }) {
+  return (
+    <>
+      <Button onClick={props.onClose}>Cancel</Button>
+      <Button type="submit" form={EDITOR_FORM_ID} variant="primary" disabled={props.snap.busy !== null}>{props.snap.busy === "Saving…" ? "Saving…" : props.editing === null ? "Add" : "Save"}</Button>
+    </>
+  );
+}
+
+/** The dialog's form, outside the portal so tests can render it. */
+export function VaultEntryForm(props: { state: VaultEditorState; snap: VaultSnapshot; store: VaultStore; onClose(): void }) {
   const { snap, store } = props;
   const [draft, setDraft] = useState(props.state.draft);
   const [showValue, setShowValue] = useState(false);
@@ -269,41 +264,33 @@ export function VaultEntryEditor(props: { state: VaultEditorState; snap: VaultSn
     if (await store.save(draft, editing)) props.onClose();
   };
   const kinds: VaultEntryKind[] = ["secret", "env"];
+  const failed = tried && error !== null ? error : snap.notice?.tone === "danger" ? snap.notice.text : null;
   return (
-    <div className="vault-modal-backdrop" role="presentation" onKeyDown={(e) => { if (e.key === "Escape") props.onClose(); }}>
-      <form className="vault-modal" role="dialog" aria-modal="true" aria-label={editing === null ? "Add to the vault" : `Edit ${editing}`} onSubmit={(e) => void submit(e)}>
-        <header className="vault-modal-head">
-          <h3>{editing === null ? "Add Secret / Env Var" : `Edit ${editing}`}</h3>
-          <button type="button" className="vault-icon-btn" aria-label="Close" title="Close" onClick={props.onClose}><IconClose /></button>
-        </header>
-        <label className="vault-field"><span>Name</span>
-          <input ref={keyRef} className="vault-input mono" value={draft.key} placeholder="OPENAI_API_KEY" spellCheck={false} autoComplete="off" readOnly={editing !== null}
-            onChange={(e) => set({ key: e.target.value.replace(/\s/g, "") })} />
-        </label>
-        <div className="vault-field"><span>Kind</span>
-          <div className="vault-segmented" role="radiogroup" aria-label="Kind">
-            {kinds.map((k) => (
-              <button key={k} type="button" role="radio" aria-checked={draft.kind === k} className={draft.kind === k ? "on" : ""} onClick={() => set({ kind: k })}>{VAULT_KIND_LABELS[k]}</button>
-            ))}
-          </div>
-        </div>
-        <label className="vault-field"><span>Value{editing !== null ? " (leave empty to keep the current value)" : ""}</span>
-          <textarea ref={valueRef} className={`vault-input mono vault-value-input${showValue ? "" : " masked"}`} value={draft.value} rows={3} spellCheck={false} autoComplete="off"
-            placeholder={editing !== null ? "Unchanged" : "Paste the value"} onChange={(e) => set({ value: e.target.value })} />
-        </label>
-        <label className="vault-check"><input type="checkbox" checked={showValue} onChange={(e) => setShowValue(e.target.checked)} /> Show while typing</label>
-        <label className="vault-field"><span>Description (optional)</span>
-          <input className="vault-input" value={draft.description} placeholder="What it is for" onChange={(e) => set({ description: e.target.value })} />
-        </label>
-        {tried && error !== null ? <div className="vault-field-error" role="alert">{error}</div> : null}
-        {snap.notice?.tone === "danger" ? <div className="vault-field-error" role="alert">{snap.notice.text}</div> : null}
-        <footer className="vault-modal-foot">
-          <span className="vault-muted mono vault-modal-hint">{draft.key !== "" ? vaultRunCommand([draft.key.trim()]) : ""}</span>
-          <button type="button" className="vault-btn" onClick={props.onClose}>Cancel</button>
-          <button type="submit" className="vault-btn primary" disabled={snap.busy !== null}>{snap.busy === "Saving…" ? "Saving…" : editing === null ? "Add" : "Save"}</button>
-        </footer>
-      </form>
-    </div>
+    <form id={EDITOR_FORM_ID} className="vault-form" aria-label={editing === null ? "Add to the vault" : `Edit ${editing}`} onSubmit={(e) => void submit(e)}>
+      {editing === null ? (
+        <Field label="Name">
+          {(id) => <TextInput id={id} ref={keyRef} className="mono" value={draft.key} placeholder="OPENAI_API_KEY" spellCheck={false} autoComplete="off"
+            onChange={(e) => set({ key: e.target.value.replace(/\s/g, "") })} />}
+        </Field>
+      ) : null}
+      <div className="vault-form-kind">
+        <span className="vault-label" aria-hidden="true">Kind</span>
+        <SegmentedControl ariaLabel="Kind" value={draft.kind} onValueChange={(k) => set({ kind: k })} options={kinds.map((k) => ({ value: k, label: VAULT_KIND_LABELS[k] }))} />
+      </div>
+      <div className="vault-form-value">
+        <Field label={editing === null ? "Value" : "New value"} {...(editing !== null ? { hint: "Leave empty to keep the current value." } : {})}>
+          {(id, describedBy) => (
+            <TextArea id={id} aria-describedby={describedBy} ref={valueRef} className={`mono vault-value-input${showValue ? "" : " masked"}`} value={draft.value} rows={3} spellCheck={false} autoComplete="off"
+              onChange={(e) => set({ value: e.target.value })} />
+          )}
+        </Field>
+        <Checkbox label="Show value" checked={showValue} onCheckedChange={setShowValue} />
+      </div>
+      <Field label="Description (optional)">
+        {(id) => <TextInput id={id} value={draft.description} placeholder="Used by the evals" onChange={(e) => set({ description: e.target.value })} />}
+      </Field>
+      {failed !== null ? <p className="vault-form-error" role="alert">{failed}</p> : null}
+    </form>
   );
 }
 
@@ -332,6 +319,20 @@ export function VaultPanel(props: VaultPanelProps) {
   return <VaultPanelView store={store} snap={snap} onOpenManager={props.onOpenManager} />;
 }
 
+/** The tab's ⋯ menu: the manager's sections, and Lock for a vault with a password. A plain function, so tests can read it. */
+export function vaultTabMenuItems(status: VaultStatus | null, busy: boolean, act: { open?: ((tab: VaultManagerTab) => void) | undefined; lock(): void }): MenuItem[] {
+  const items: MenuItem[] = [];
+  if (act.open !== undefined) {
+    const open = act.open;
+    items.push({ label: "Open Vault Manager", onSelect: () => open("entries") }, { label: "Import .env…", onSelect: () => open("import") }, { label: "Security", onSelect: () => open("security") });
+  }
+  if (status !== null && canLock(status)) {
+    if (items.length > 0) items.push({ kind: "separator" });
+    items.push({ label: "Lock now", disabled: busy, onSelect: act.lock });
+  }
+  return items;
+}
+
 /** The tab's view over a store; split out so tests render it without a bridge. */
 export function VaultPanelView(props: { store: VaultStore; snap: VaultSnapshot; onOpenManager?: (() => void) | undefined }) {
   const { store, snap } = props;
@@ -340,30 +341,24 @@ export function VaultPanelView(props: { store: VaultStore; snap: VaultSnapshot; 
   const [editor, setEditor] = useState<VaultEditorState | null>(null);
   const status = snap.status;
   const busy = snap.busy !== null;
-  const openManager = (tab: "entries" | "security") => { store.setManagerTab(tab); props.onOpenManager?.(); };
-  const root = useRef<HTMLDivElement | null>(null);
+  const open = props.onOpenManager !== undefined ? (tab: VaultManagerTab) => { store.setManagerTab(tab); props.onOpenManager?.(); } : undefined;
+  const menu = vaultTabMenuItems(status, busy, { open, lock: () => void store.lock() });
+  const ready = snap.phase === "ready" && status !== null;
+  const unlocked = ready && !status.locked;
   return (
-    <div ref={root} className="vault vault-tab" role="region" aria-label="Project vault" aria-busy={busy}>
+    <div className="vault vault-tab" role="region" aria-label="Project vault" aria-busy={busy}>
       <div className="vault-toolbar">
-        <span className="vault-title"><IconShield />Vault</span>
-        {status !== null ? <VaultStatusPill status={status} /> : null}
-        <span className="vault-spacer" />
-        {props.onOpenManager !== undefined ? <button type="button" className="vault-icon-btn" title="Full View: the Vault Manager" aria-label="Full View" onClick={() => openManager("entries")}><IconOpenFull /></button> : null}
-        {status !== null ? (
-          status.locked
-            ? <button type="button" className="vault-icon-btn" title={unlockPrompt(status.protection)} aria-label="Unlock" onClick={() => root.current?.querySelector<HTMLInputElement>(".vault-lock input")?.focus()}><IconUnlock /></button>
-            : <button type="button" className="vault-icon-btn" title="Lock the vault now" aria-label="Lock" disabled={busy} onClick={() => void store.lock()}><IconLock /></button>
-        ) : null}
-        {props.onOpenManager !== undefined ? <button type="button" className="vault-icon-btn" title="Encryption settings" aria-label="Encryption settings" onClick={() => openManager("security")}><IconGear /></button> : null}
-        <button type="button" className="vault-btn primary compact" disabled={status === null || status.locked || busy} onClick={() => setEditor(editorForNew())}><IconPlus size={12} />Add</button>
+        {unlocked ? <VaultFilterBar entries={snap.entries} filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} /> : null}
+        <span className="vault-toolbar-actions">
+          {menu.length > 0 ? <MenuButton variant="ghost" size="sm" iconOnly align="end" label={<EllipsisIcon />} ariaLabel="Vault options" items={() => vaultTabMenuItems(store.current.status, store.current.busy !== null, { open, lock: () => void store.lock() })} /> : null}
+          {unlocked ? <Button size="sm" icon={<PlusIcon />} disabled={busy} onClick={() => setEditor(editorForNew())}>Add</Button> : null}
+        </span>
       </div>
-      {snap.phase !== "ready" || status === null ? <VaultUnavailable snap={snap} store={store} /> : status.locked ? <VaultLockScreen snap={snap} store={store} /> : (
+      {!ready ? <VaultUnavailable snap={snap} store={store} /> : status.locked ? <VaultLockScreen snap={snap} store={store} /> : (
         <div className="vault-body">
           {editor === null ? <VaultNotice snap={snap} store={store} /> : null}
           <VaultPendingRequests requests={status.pending_requests} store={store} busy={busy} now={snap.now} onAdd={(r) => setEditor(editorForRequest(r))} />
-          <VaultFilterBar entries={snap.entries} filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} />
-          <VaultEntryList snap={snap} store={store} filter={filter} query={query} onEdit={(e) => setEditor(editorForEntry(e))} onAdd={() => setEditor(editorForNew())} />
-          <div className="vault-footnote vault-muted">Agents run <code className="mono">kairos vault run --keys KEY -- &lt;command&gt;</code>; values stay out of their context.</div>
+          <VaultEntryList snap={snap} store={store} filter={filter} query={query} onEdit={(e) => setEditor(editorForEntry(e))} />
         </div>
       )}
       {editor !== null ? <VaultEntryEditor key={`${editor.editing ?? "new"}:${editor.draft.key}`} state={editor} snap={snap} store={store} onClose={() => { setEditor(null); store.dismissNotice(); }} /> : null}

@@ -17,7 +17,7 @@ test("the app gates on the daemon before loading", () => {
   const bridge = new FakeBridge();
   bridge.daemonStatus = { state: "failed", remediation: "unit test remediation" };
   const html = renderToStaticMarkup(createElement(App, { bridge }));
-  assert.match(html, /Coordinator (starting|unavailable)/);
+  assert.match(html, /Kairos service (starting|unavailable)/);
 });
 
 test("renderer bundle exists", () => {
@@ -71,7 +71,7 @@ test("agent rows render the state and its age; the tooltip keeps the source; sta
   assert.match(html, />idle, stale · /);
   assert.match(html, /status unknown/);
   assert.match(html, /Task one/);
-  assert.match(html, /in-progress/);
+  assert.match(html, /<span class="task-glyph fq-check" data-status="in-progress" role="img" aria-label="In progress"/);
 });
 
 test("an unverified completion claims without attention styling; a verified one completes", async () => {

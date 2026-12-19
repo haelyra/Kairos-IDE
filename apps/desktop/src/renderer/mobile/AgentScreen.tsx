@@ -6,7 +6,8 @@
 // access model (strategy 4.3 item 3, 6.3 role rows):
 //
 // - Status and the latest summary (activity, or the completion) with source and age.
-// - Open attention for this agent; Dismiss (attention.set acknowledge) needs Respond.
+// - Open attention for this agent; Dismiss (attention.set acknowledge) needs Respond. An approval
+//   or question is answered in the terminal (approval.answer is for the Mac's CLI only).
 // - The terminal opens read-only and never asks for the writer lease by itself.
 // - Operate: the prompt line (⏎, "Send to agent") types the message, then
 //   Enter as a separate write (KAI-122), under the writer lease, taking it over
@@ -29,12 +30,15 @@
 //   composer in place of the prompt line, needs Operate to send, and never resizes the PTY.
 // - KAI-186: a two-finger pinch in (zoom out), or the Sessions button, shows every
 //   session of the task, Orchestrator included, as a grid of previews (SessionGrid.tsx).
+import { ChevronDownIcon, ChevronLeftIcon, ChevronUpIcon, LayoutGridIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type TouchEvent as ReactTouchEvent } from "react";
+
 import type { AttentionRecord } from "@kairos/ksp/ksp";
-import { attentionRecordWord, attentionTone, attentionUnread, formatAge, formatStateAge, joinDisplayParts, statusTone } from "@kairos/domain/format-status";
+import { attentionRecordWord, attentionUnread, formatAge, formatStateAge, joinDisplayParts, statusTone } from "@kairos/domain/format-status";
 import { agentSummary } from "@kairos/domain/notifications";
 import type { KairosBridge } from "../bridge.js";
 import { runCommand, type CommandPhase } from "../commands.js";
+import { composing } from "../commands/keyboard.js";
 import { completionLabel } from "../completion.js";
 import { AgentModel, type AgentState } from "../agent-state.js";
 import { useNow } from "../hooks.js";
@@ -44,17 +48,19 @@ import type { TerminalViewHandle } from "../TerminalView.js";
 import { AgentTerminal, AgentViewSwitch, chatSupported } from "../chat/AgentTerminal.js";
 import { useChatPrefs, type AgentView } from "../chat/chat-prefs.js";
 import { Empty } from "./common.js";
+import { AgentInbox } from "./AgentInbox.js";
+import { Badge, Banner, Button, IconButton } from "../ui/index.js";
 import { accessReason, allows, controlOf, useDeviceAccess, type DeviceAccess } from "./device-access.js";
 import { TEXT_SIZE_DEFAULT, onTerminalPrefs, terminalPrefsSnapshot, type TerminalPrefs } from "./preferences.js";
 import { terminalColorVars, useTerminalTheme } from "./terminal-theme.js";
 import { cliLabel } from "../queue/agent-labels.js";
 import { useMarkViewed } from "../viewed.js";
-import { GridIcon, usePinch } from "./SessionGrid.js";
+import { usePinch } from "./SessionGrid.js";
 import { swipeVerdict } from "./review-model.js";
 import { hostBadge, hostStateText, hostTagOf, ownerBlocked } from "../peer-host.js"; // KAI-193 L5
 import { remoteHost } from "@kairos/domain/host";
 
-/** The send button's text; its accessible name is SEND_NAME. */
+/** The send button's text; its accessible name is SEND_NAME. It stays a plain button drawn as terminal text (mobile.css gives it a focus ring). */
 export const SEND_LABEL = "⏎";
 export const SEND_NAME = "Send to agent";
 
@@ -64,7 +70,16 @@ function ageSince(at: string | null | undefined, now: number): string | null {
   return Number.isNaN(t) ? null : formatAge(Math.max(0, now - t));
 }
 
-function AttentionItem(props: { bridge: KairosBridge; record: AttentionRecord; canDismiss: boolean; now: number; onDone: () => void }) {
+/**
+ * An approval or a question is answered in the agent's own prompt, in its Chat or Terminal view below:
+ * the service lets only the Mac's command line answer one directly, never a remote device. Dismiss
+ * only marks it seen, so the item says where the answer goes.
+ */
+export function answersInTerminal(record: AttentionRecord): boolean {
+  return record["kind"] === "waiting_approval" || (record["kind"] === "waiting_input" && record["reason"] === "question");
+}
+
+function AttentionItem(props: { bridge: KairosBridge; record: AttentionRecord; lone: boolean; canDismiss: boolean; canAnswer: boolean; now: number; onDone: () => void }) {
   const [phase, setPhase] = useState<CommandPhase | null>(null);
   const { record } = props;
   const busy = phase?.phase === "running";
@@ -82,16 +97,17 @@ function AttentionItem(props: { bridge: KairosBridge; record: AttentionRecord; c
   // KAI-127: a record reopened after its acknowledgment is unread again.
   const acknowledged = !attentionUnread(record);
   const summary = agentSummary(record);
+  const meta = joinDisplayParts([...(props.lone ? [] : [attentionRecordWord(record), ...(age === null ? [] : [age])]), ...(acknowledged ? [props.lone ? "Seen" : "seen"] : [])]);
   return (
-    <li className={`m-att-item tone-${attentionTone(record)}`} data-attention-id={String(record["attention_id"])}>
-      <div className="m-att-head">
-        <span className="m-att-kind">{attentionRecordWord(record)}</span>
-        <span className="m-dim">{joinDisplayParts([String(record["source"] ?? ""), ...(age === null ? [] : [age]), ...(acknowledged ? ["seen"] : [])].filter((p) => p !== ""))}</span>
-      </div>
-      {/* KAI-127: Kairos's own summary would only repeat the word above; the agent's is shown. */}
+    <li className="m-att-item" data-attention-id={String(record["attention_id"])}>
+      {/* The request comes first. KAI-127: Kairos's own summary would only repeat the state word; the
+          agent's is shown. A lone request's state and age are the status line's above, so its meta
+          line says only whether it was seen; with several, each says which kind it is and when. */}
       {summary !== null ? <p className="m-att-summary">{summary}</p> : null}
+      {meta !== "" ? <span className="m-dim">{meta}</span> : null}
+      {props.canAnswer && answersInTerminal(record) ? <p className="m-dim">Answer it below. Dismiss only marks it seen.</p> : null}
       {props.canDismiss && !acknowledged ? (
-        <button onClick={dismiss} disabled={busy}>{phase?.phase === "running" ? phase.label : "Dismiss"}</button>
+        <Button size="sm" onClick={dismiss} disabled={busy}>{phase?.phase === "running" ? phase.label : "Dismiss"}</Button>
       ) : null}
       {phase?.phase === "failed" ? <p className="m-native-error" role="alert">{phase.message}</p> : null}
     </li>
@@ -158,7 +174,7 @@ function PromptLine(props: { handle: TerminalViewHandle | null; provider: string
           placeholder={props.ended ? "The session ended" : props.macDraft != null ? `On the ${remoteHost()}: ${props.macDraft}` : "Message the agent"} aria-label="Message to the agent"
           rows={1} autoCapitalize="sentences" disabled={props.ended} enterKeyHint="send"
           style={scale === 1 ? { fontSize: `${font}px` } : { fontSize: `${font}px`, width: `${100 / scale}%`, transform: `scale(${scale})` }}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e); }} />
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !composing(e.nativeEvent)) send(e); }} />
       </span>
       <button className="m-enter" type="submit" aria-label={SEND_NAME} title={SEND_NAME} disabled={text.trim() === "" || props.handle === null || props.ended}>{SEND_LABEL}</button>
     </form>
@@ -180,10 +196,10 @@ function OperateBar(props: { handle: TerminalViewHandle | null; leaseHeld: boole
         {props.leaseHeld ? (
           <>
             <span className="m-dim">You have the keyboard. The {remoteHost()}'s terminal can take it back.</span>
-            <button onClick={() => props.handle?.release()}>Release</button>
+            <Button onClick={() => props.handle?.release()}>Release</Button>
           </>
         ) : (
-          <button onClick={() => { props.handle?.takeControl(false); props.handle?.focus(); }} disabled={props.handle === null || props.ended}>Take control</button>
+          <Button onClick={() => { props.handle?.takeControl(false); props.handle?.focus(); }} disabled={props.handle === null || props.ended}>Take control</Button>
         )}
       </div>
     </div>
@@ -195,12 +211,20 @@ export function AgentScreen(props: {
   model: ListModel;
   agentId: string | null;
   onBack: () => void;
+  /** What Back returns to, for its name: the Tasks tab, or the Agent tab's list of agents. */
+  backTo?: "Tasks" | "Agents" | undefined;
   onClose: () => void;
   onTerminalHandle?: (handle: TerminalViewHandle | null) => void;
   /** KAI-186: a pinch in or the grid button shows the task's sessions. */
   onZoomOut?: () => void;
+  /** With no agent open, the tab lists every agent (AgentInbox); a tap opens one. */
+  onOpenAgent?: (agentId: string) => void;
 }) {
-  if (props.agentId === null) return <div className="m-screen"><Empty>Pick an agent on the Tasks tab to watch its terminal.</Empty></div>;
+  if (props.agentId === null) {
+    return props.onOpenAgent !== undefined
+      ? <AgentInbox bridge={props.bridge} model={props.model} onOpenAgent={props.onOpenAgent} />
+      : <div className="m-screen"><Empty>Pick an agent on the Tasks tab to watch its terminal.</Empty></div>;
+  }
   return <AgentDetail key={props.agentId} {...props} agentId={props.agentId} />;
 }
 
@@ -209,6 +233,8 @@ function AgentDetail(props: {
   model: ListModel;
   agentId: string;
   onBack: () => void;
+  /** What Back returns to, for its name: the Tasks tab, or the Agent tab's list of agents. */
+  backTo?: "Tasks" | "Agents" | undefined;
   onTerminalHandle?: (handle: TerminalViewHandle | null) => void;
   onZoomOut?: () => void;
 }) {
@@ -246,7 +272,7 @@ function AgentDetail(props: {
   }, [bridge, model]);
 
   return (
-    <AgentBody bridge={bridge} agentId={agentId} state={state} device={device} now={now} onBack={props.onBack} onRetry={() => void model.refresh()}
+    <AgentBody bridge={bridge} agentId={agentId} state={state} device={device} now={now} onBack={props.onBack} backTo={props.backTo} onRetry={() => void model.refresh()}
       {...(props.onZoomOut === undefined ? {} : { onZoomOut: props.onZoomOut })}
       terminal={{ handle, leaseHeld, ended, handleRef: terminalHandle, onLeaseChange: setLeaseHeld, onExit: () => setEnded(true) }} />
   );
@@ -275,16 +301,6 @@ function useSwipe(wanted: "up" | "down", act: () => void) {
   };
 }
 
-const CHEVRON = { up: "M5 15l7-7 7 7", down: "M5 9l7 7 7-7", left: "M15 5l-7 7 7 7" } as const;
-
-function Chevron(props: { to: keyof typeof CHEVRON }) {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={CHEVRON[props.to]} />
-    </svg>
-  );
-}
-
 const SLIDE_MS = 180;
 
 export type TerminalSlot = {
@@ -304,6 +320,8 @@ export function AgentBody(props: {
   device: DeviceAccess;
   now: number;
   onBack: () => void;
+  /** What Back returns to, for its name: the Tasks tab, or the Agent tab's list of agents. */
+  backTo?: "Tasks" | "Agents" | undefined;
   onRetry: () => void;
   terminal: TerminalSlot;
   /** KAI-186: the task's session grid. */
@@ -344,12 +362,12 @@ export function AgentBody(props: {
   const view = ownView ?? chatDefault;
   const switchable = vm !== null && vm.agent.runtime !== null && chatSupported(vm.agent.provider);
   const chat = switchable && view === "chat";
-  const back = <button className="m-back" onClick={props.onBack} aria-label="Back to Tasks"><Chevron to="left" /></button>;
+  const back = <IconButton className="m-back" variant="ghost" label={`Back to ${props.backTo ?? "Tasks"}`} icon={<ChevronLeftIcon />} onClick={props.onBack} />;
   const tools = !switchable && props.onZoomOut === undefined ? null : (
     <div className="m-agent-nav" {...(vm === null ? {} : swipeUp)}>
       {switchable ? <AgentViewSwitch view={view} onChange={setOwnView} /> : null}
       {props.onZoomOut !== undefined ? (
-        <button className="m-grid-open" onClick={props.onZoomOut} aria-label="All sessions of this task" title="All sessions (pinch to zoom out)"><GridIcon /><span>Sessions</span></button>
+        <Button variant="ghost" icon={<LayoutGridIcon />} onClick={props.onZoomOut} aria-label="All sessions of this task" title="All sessions (pinch to zoom out)">Sessions</Button>
       ) : null}
     </div>
   );
@@ -359,7 +377,7 @@ export function AgentBody(props: {
         <div className="m-agent-line">{back}</div>
         {tools}
         {error !== null ? (
-          <div className="banner bad" role="alert">Could not load this agent: {error} <button onClick={props.onRetry}>Retry</button></div>
+          <Banner role="alert" tone="danger" actions={<Button variant="link" onClick={props.onRetry}>Retry</Button>}>Could not load this agent: {error}</Banner>
         ) : <Empty>Loading…</Empty>}
       </div>
     );
@@ -389,35 +407,33 @@ export function AgentBody(props: {
   return (
     <div ref={screenRef} className={`m-screen m-agent-screen${state.stale ? " stale" : ""}${expanded ? " expanded" : ""}`}>
       {expanded ? (
-        <button className="m-agent-strip" onClick={() => fold(false)} aria-label="Show task info" aria-expanded={false} {...swipeDown}>
+        <button type="button" className="m-agent-strip" onClick={() => fold(false)} aria-label="Show task info" aria-expanded={false} {...swipeDown}>
           <span className="m-strip-title">{task.title}</span>
           <span className={`m-dim tone-${statusTone(status, allRecords)}`}>{statusText ?? ""}</span>
-          <Chevron to="down" />
+          <ChevronDownIcon size={16} aria-hidden />
         </button>
       ) : (
         <>
           <div className="m-agent-line" {...swipeUp}>
             {back}
             <h2><span className="m-line-task">{task.title}</span><span className="m-line-agent">{joinDisplayParts(["", agentName])}</span></h2>
-            <button type="button" className="m-fold" onClick={() => fold(true)} aria-label="Hide task info" title="Hide task info (or swipe up)" aria-expanded={true}><Chevron to="up" /></button>
+            <IconButton className="m-fold" variant="secondary" label="Hide task info" tooltip="Hide task info (or swipe up)" aria-expanded={true} icon={<ChevronUpIcon />} onClick={() => fold(true)} />
           </div>
           {tools}
         </>
       )}
       <header className="m-agent-head" {...swipeUp}>
-        {badge !== null ? <p><span className={`m-host-badge${badge.offline ? " offline" : ""}`} title={badge.title} data-testid="agent-host">{badge.text}</span></p> : null}
+        {badge !== null ? <p><Badge tone={badge.offline ? "warning" : "neutral"} dot={badge.offline} title={badge.title} data-testid="agent-host">{badge.text}</Badge></p> : null}
         <p className={`m-status tone-${statusTone(status, allRecords)}`}>{agent.title != null ? <span className="m-dim">{joinDisplayParts([cli, ""])}</span> : null}<span data-testid="agent-status">{statusText ?? (host === null ? "status unknown" : `last reported: ${hostStateText(host, now) ?? "nothing yet"}`)}</span></p>
         {latest !== null ? (
           <p className="m-latest"><span>{latest.text}</span> <span className="m-dim">{latest.meta}</span></p>
         ) : null}
-        {error !== null ? <div className="banner bad" role="alert">{error} <button onClick={props.onRetry}>Retry</button></div> : null}
+        {error !== null ? <Banner role="alert" tone="danger" actions={<Button variant="link" onClick={props.onRetry}>Retry</Button>}>{error}</Banner> : null}
       </header>
-
       {records.length > 0 ? (
         <section className="m-att" aria-label="Needs attention" {...swipeUp}>
-          <h3>Needs attention</h3>
           <ul>
-            {records.map((r) => <AttentionItem key={String(r["attention_id"])} bridge={bridge} record={r} canDismiss={canDismiss} now={now} onDone={props.onRetry} />)}
+            {records.map((r) => <AttentionItem key={String(r["attention_id"])} bridge={bridge} record={r} lone={records.length === 1} canDismiss={canDismiss} canAnswer={canOperate && runtime !== null} now={now} onDone={props.onRetry} />)}
           </ul>
           {!canDismiss ? <p className="m-access-note">{blocked ?? accessReason(device, "respond")}</p> : null}
         </section>

@@ -11,7 +11,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { formatStatus } from "@kairos/domain/format-status";
 import { statusTone } from "../dist/renderer/queue/AgentRow.js";
-import { MARKER_NOTE_MAX, MARKER_OPTIONS, StatusMarkerPopover, isShownOption, markerNote } from "../dist/renderer/StatusMarker.js";
+import { MARKER_NOTE_MAX, MARKER_OPTIONS, StatusMarkerForm, isShownOption, markerNote } from "../dist/renderer/StatusMarker.js";
 import { statusView } from "./fake-bridge.mjs";
 
 const NOW = Date.parse("2026-11-21T00:01:00.000Z");
@@ -52,9 +52,12 @@ test("the marker's shown option matches state and wait reason", () => {
   assert.equal(isShownOption(questionOption, idle), false);
   assert.equal(isShownOption(questionOption, question), true);
   assert.equal(isShownOption(MARKER_OPTIONS.find((o) => o.id === "waiting_approval"), approval), true);
-  const html = renderToStaticMarkup(createElement(StatusMarkerPopover, { bridge: null, agentId: "a", surface: "sidebar", shown: question, onClose: () => {} }));
-  assert.match(html, /Asked me a question \(shown\)/);
+  // The popover renders in a portal; its form is its own component.
+  const html = renderToStaticMarkup(createElement(StatusMarkerForm, { bridge: null, agentId: "a", surface: "sidebar", shown: question, onClose: () => {} }));
+  assert.match(html, /<option value="question">Asked me a question \(shown\)<\/option>/);
   assert.doesNotMatch(html, /Idle, ready for my next prompt \(shown\)/);
+  assert.equal((html.match(/<option value="[a-z_]+">/g) ?? []).length, MARKER_OPTIONS.length, "every option is offered");
+  assert.match(html, /<button [^>]*type="submit"[^>]*disabled=""[^>]*><span class="ui-button-label">Save/, "Save waits for a choice");
 });
 
 test("the marker note carries the chosen reason as a tag, within 280 characters", () => {

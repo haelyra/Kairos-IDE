@@ -12,12 +12,8 @@ import type { StrategyId } from "@kairos/domain/task-matching";
 import { uuidv7 } from "../uuid.js";
 import { orchestratorSettingsChanged } from "../qchat/model.js";
 import { isProviderPermissionMode, type PermissionMode, type PermissionProvider } from "../launch-options.js";
-import type { AccentStyle, ThemeChoice } from "../theme/appearance-prefs.js";
-import type { BackgroundChoice } from "../theme/background-theme.js";
-import type { HighlightChoice } from "../theme/highlight-color.js";
+import type { ThemeChoice } from "../theme/appearance-prefs.js";
 import type { TerminalAppearance } from "../terminal-appearance.js";
-import type { ViewStyle } from "../shell/view-prefs.js";
-import type { CardMode } from "../queue/density-prefs.js";
 
 export type CoreProvider = "claude" | "codex" | "copilot";
 export type CoreSettings = {
@@ -95,17 +91,13 @@ export type CoreSettings = {
   "sessions.idle_suspend_minutes"?: number | null;
   /** KAI-178: Settings › Maximum agents (1 to 400); null or absent is Auto. Absent from a kairosd before KAI-178. */
   "sessions.max_agents"?: number | null;
-  /** KAI-161: shared Appearance settings synced between Mac and paired phones. Absent from an older kairosd. */
+  /**
+   * KAI-161: the Appearance settings the Mac and its paired phones share (theme/appearance-sync.ts).
+   * Absent from an older kairosd. Its other appearance.* keys are for options the app no longer offers.
+   */
+
   "appearance.theme"?: ThemeChoice;
-  "appearance.accent"?: AccentStyle;
-  "appearance.opaque"?: boolean;
-  "appearance.background"?: BackgroundChoice | null;
-  "appearance.highlight"?: HighlightChoice | null;
   "appearance.terminal"?: TerminalAppearance | null;
-  "appearance.view_style"?: ViewStyle;
-  "appearance.task_layout"?: CardMode;
-  "appearance.task_view"?: CardMode;
-  "appearance.supervise_panes"?: CardMode;
   "appearance.task_notices"?: boolean;
   "appearance.capacity_panel"?: boolean;
 } & Partial<NotifySettings>;

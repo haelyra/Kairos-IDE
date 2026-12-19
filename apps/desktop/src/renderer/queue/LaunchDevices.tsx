@@ -7,11 +7,15 @@
 // Add it in Settings › Devices"). A launch there goes through this Mac's kairosd (`owner.request`).
 // KAI-191 (M12 section 13): under a desktop, its `nodes` are the computers Kairos reaches only over SSH.
 // A launch for a node stays with this Mac's kairosd and names it in provider_options.node.
-import { Fragment, useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
-import { errorCode, isUnavailable } from "../api/analytics.js";
+import { errorCode } from "../api/analytics.js";
+import { isMissingService } from "../service-version.js";
 import { NodeScreens } from "../nodes/NodeScreens.js";
 import { uuidv7 } from "../uuid.js";
+import { timeAgo } from "../format.js";
+import { readStored, writeStored } from "../storage.js";
+import { Button, RadioGroup, RadioItem } from "../ui/index.js";
 import { LOCAL_HOST, THIS_HOST, remoteHost } from "@kairos/domain/host";
 
 /** KAI-191: one SSH node. `gateway`: reached through the desktop it is listed under; false when it is that desktop. */
@@ -109,23 +113,10 @@ export function chosenNode(devices: readonly LaunchDevice[], remembered: string 
 }
 
 export function rememberedDevice(): string | null {
-  try { return globalThis.localStorage?.getItem(DEVICE_KEY) ?? null; } catch { return null; }
+  return readStored(DEVICE_KEY);
 }
 export function rememberDevice(deviceId: string): void {
-  try { globalThis.localStorage?.setItem(DEVICE_KEY, deviceId); } catch { /* per-device convenience only */ }
-}
-
-/** "3 days ago" style text for an offline device's last-seen time. */
-export function lastSeenText(iso: string | null, now: number): string | null {
-  const at = iso === null ? NaN : Date.parse(iso);
-  if (!Number.isFinite(at)) return null;
-  const minutes = Math.max(0, Math.round((now - at) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.round(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
+  writeStored(DEVICE_KEY, deviceId);
 }
 
 export const TAILSCALE_LABELS: Record<TailscaleState, string> = {
@@ -162,7 +153,7 @@ export function useLaunchDevices(bridge: KairosBridge, enabled: boolean, project
       if (!live) return;
       const code = errorCode(error);
       if (code === "E_ROLE_FORBIDDEN" || code === "E_ACCESS_LEVEL") { setState({ phase: "hidden", devices: [THIS_MAC], tailscale: null }); return; }
-      setState({ phase: "failed", devices: [THIS_MAC], tailscale: null, note: isUnavailable(error) ? "Update Kairos to list other devices" : "Kairos could not read the device list" });
+      setState({ phase: "failed", devices: [THIS_MAC], tailscale: null, note: isMissingService(error) ? "Listing other devices needs the updated Kairos service" : "Kairos could not read the device list" });
     });
     return () => { live = false; };
   }, [bridge, enabled, nonce, projectId]);
@@ -216,72 +207,44 @@ export function ownerBridge(bridge: KairosBridge, hostId: string): KairosBridge 
 
 const OS_LABELS: Record<string, string> = { macos: "Mac", linux: "Linux", windows: "Windows" };
 
-function DeviceRow(props: { device: LaunchDevice; checked: boolean; disabled: boolean; onSelect(): void; now: number }) {
+function DeviceRow(props: { device: LaunchDevice; now: number }) {
   const { device } = props;
   const can = selectable(device);
-  const seen = device.online ? null : lastSeenText(device.lastSeen, props.now);
+  const seen = device.online ? null : timeAgo(device.lastSeen, props.now);
   const facts = [OS_LABELS[device.os.toLowerCase()] ?? device.os, device.online ? "Online" : "Offline", seen === null ? null : `seen ${seen}`].filter((f): f is string => f !== null && f !== "");
   const detail = device.self ? (device.name === THIS_MAC.name ? null : THIS_MAC.name) : can ? null : device.online ? device.reason : null;
   return (
-    <button type="button" role="radio" aria-checked={props.checked} disabled={props.disabled || !can}
-      className={`fq-device${props.checked ? " on" : ""}${can ? "" : " unavailable"}`} onClick={props.onSelect}
-      title={can ? `Launch on ${device.name}` : device.reason ?? "Not available"} tabIndex={props.checked ? 0 : -1}>
-      <span className={`fq-dot${device.online ? " online" : ""}`} aria-hidden="true" />
+    <RadioItem value={device.deviceId} disabled={!can} className="fq-device" title={can ? `Launch on ${device.name}` : device.reason ?? "Not available"}>
       <span className="fq-device-name">{device.name}</span>
       <span className="fq-device-meta">{facts.map((f) => <span key={f}>{f}</span>)}</span>
       {detail !== null ? <span className="fq-device-detail">{detail}</span> : null}
-    </button>
+    </RadioItem>
   );
 }
 
 /** A desktop that cannot launch but leads to nodes that may: their heading, not a row that failed. */
 function GatewayHeading(props: { device: LaunchDevice; now: number }) {
   const { device } = props;
-  const seen = device.online ? null : lastSeenText(device.lastSeen, props.now);
+  const seen = device.online ? null : timeAgo(device.lastSeen, props.now);
   return (
-    <div className="fq-device-heading">
-      <span className={`fq-dot${device.online ? " online" : ""}`} aria-hidden="true" />
+    <div className="fq-device fq-device-heading">
       <span className="fq-device-name" title={device.name}>{device.name}</span>
       <span className="fq-device-meta">{["Gateway", device.online ? "Online" : "Offline", seen === null ? null : `seen ${seen}`].filter((f) => f !== null).map((f) => <span key={f}>{f}</span>)}</span>
     </div>
   );
 }
 
-function NodeRow(props: { node: ClusterNode; device: LaunchDevice; checked: boolean; disabled: boolean; onSelect(): void }) {
+/** KAI-191: one SSH node, a choice in the Device group (its value is nodeKey). */
+function NodeRow(props: { node: ClusterNode; device: LaunchDevice }) {
   const { node } = props;
   const detail = node.launchable ? (node.gateway ? null : `${props.device.name} itself, over SSH`) : node.reason;
   return (
-    <button type="button" role="radio" aria-checked={props.checked} disabled={props.disabled || !node.launchable}
-      className={`fq-device fq-node${props.checked ? " on" : ""}${node.launchable ? "" : " unavailable"}`} onClick={props.onSelect}
-      title={node.launchable ? `Launch for ${node.node}` : node.reason ?? "Not available"} tabIndex={props.checked ? 0 : -1}>
-      <span className={`fq-dot${node.launchable ? " online" : ""}`} aria-hidden="true" />
+    <RadioItem value={nodeKey(node.node)} disabled={!node.launchable} className="fq-device fq-node" title={node.launchable ? `Launch for ${node.node}` : node.reason ?? "Not available"}>
       <span className="fq-device-name">{node.node}</span>
       <span className="fq-device-meta"><span>{node.link?.state === "connected" ? "Linked" : "SSH"}</span>{node.host === node.node ? null : <span>{node.host}</span>}</span>
       {detail !== null ? <span className="fq-device-detail">{detail}</span> : null}
-    </button>
+    </RadioItem>
   );
-}
-
-/** The row an arrow, Home, or End key moves to among the box's selectable rows, or null for any other key. */
-export function nextRow(key: string, current: number, count: number): number | null {
-  if (count === 0) return null;
-  switch (key) {
-    case "ArrowDown": case "ArrowRight": return (current + 1) % count;
-    case "ArrowUp": case "ArrowLeft": return current <= 0 ? count - 1 : current - 1;
-    case "Home": return 0;
-    case "End": return count - 1;
-    default: return null;
-  }
-}
-function moveChoice(event: KeyboardEvent<HTMLDivElement>): void {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
-  // Devices and nodes are one list in document order, so the keys cross both levels.
-  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button[role=radio]:not(:disabled)")];
-  const next = nextRow(event.key, rows.findIndex((row) => row === event.target), rows.length);
-  if (next === null) return;
-  event.preventDefault();
-  rows[next]!.focus();
-  rows[next]!.click();
 }
 
 /** What a launch for the chosen node does: an agent needs this Mac's internet and sign-ins, a terminal does not. */
@@ -304,6 +267,8 @@ export function LaunchDeviceField(props: {
   const node = props.devices.node ?? null;
   const [now] = useState(() => Date.now());
   if (state.phase === "hidden") return null;
+  // No Tailscale and no other device: the box would offer this Mac alone and say twice that Tailscale is missing.
+  if (state.phase === "ready" && state.tailscale.state === "not_installed" && state.devices.every((d) => d.self && (d.nodes ?? []).length === 0)) return null;
   const headline = state.phase === "loading" ? "Reading Tailscale…" : state.phase === "failed" ? state.note : TAILSCALE_LABELS[state.tailscale.state];
   const tone = state.phase === "ready" && state.tailscale.state === "running" ? "live" : state.phase === "loading" ? "connecting" : "down";
   return (
@@ -312,25 +277,26 @@ export function LaunchDeviceField(props: {
         <span className="fq-device-title">Device</span>
         <span className={`fq-connection tone-${tone}`}><span className="fq-dot" aria-hidden="true" />{headline}</span>
         <span className="spacer" />
-        <button type="button" className="fq-link" onClick={props.devices.refresh} disabled={props.disabled || state.phase === "loading"}>Refresh</button>
+        <Button variant="link" onClick={props.devices.refresh} disabled={props.disabled || state.phase === "loading"}>Refresh</Button>
       </div>
-      <div className="fq-device-list" role="radiogroup" aria-label="Device" onKeyDown={moveChoice}>
+      {/* KAI-191: a desktop's nodes are radio items of the same group, so the arrow keys cross both levels. */}
+      <RadioGroup aria-label="Device" value={node !== null ? nodeKey(node.node) : selected.deviceId} onValueChange={props.devices.select} disabled={props.disabled === true}>
         {state.devices.map((d) => {
           const nodes = d.nodes ?? [];
-          const row = nodes.length > 0 && !selectable(d) ? <GatewayHeading key={d.deviceId} device={d} now={now} />
-            : <DeviceRow key={d.deviceId} device={d} checked={node === null && d.deviceId === selected.deviceId} disabled={props.disabled === true} now={now} onSelect={() => props.devices.select(d.deviceId)} />;
+          const row = nodes.length > 0 && !selectable(d) ? <GatewayHeading key={d.deviceId} device={d} now={now} /> : <DeviceRow key={d.deviceId} device={d} now={now} />;
           if (nodes.length === 0) return row;
           return (
             <Fragment key={d.deviceId}>
               {row}
               <div className="fq-node-list" role="group" aria-label={`Computers behind ${d.name}`}>
-                {nodes.map((n) => <NodeRow key={n.node} node={n} device={d} checked={node?.node === n.node} disabled={props.disabled === true} onSelect={() => props.devices.select(nodeKey(n.node))} />)}
+                {nodes.map((n) => <NodeRow key={n.node} node={n} device={d} />)}
               </div>
             </Fragment>
           );
         })}
-      </div>
+      </RadioGroup>
       {node !== null ? <small className="fq-node-launch" role="status">{nodeLaunchText(node.node, props.terminal === true, node)}</small> : null}
+
       {node !== null && props.bridge !== undefined
         ? <NodeScreens key={`${node.node}:${props.devices.refreshes ?? 0}`} bridge={props.bridge} node={node.node} disabled={props.disabled === true} /> : null}
       <small className="muted">{state.phase === "ready" && state.tailscale.note !== null

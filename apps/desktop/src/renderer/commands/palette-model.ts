@@ -3,7 +3,8 @@
 // open panels (focus). Pure: the host passes the loaded list, the open panels, and the
 // actions, so node tests cover ranking and keyboard navigation without a DOM.
 import type { AgentView } from "@kairos/ksp/ksp";
-import { fuzzyMatch } from "./fuzzy.js";
+import { fuzzyMatch, isWordStart } from "./fuzzy.js";
+import { agentDisplayTitle, cliLabel } from "../queue/agent-labels.js";
 
 export type PaletteGroup = "command" | "panel" | "agent" | "task";
 export const GROUP_ORDER: readonly PaletteGroup[] = ["command", "panel", "agent", "task"];
@@ -26,20 +27,6 @@ export type PaletteItem = {
 
 export type RankedItem = PaletteItem & { titleIndices: number[] };
 
-/** The agent's label: its title, else the first 8 characters of its ID (FQ agent rows). */
-export function agentLabel(agent: Pick<AgentView, "agent_id"> & { title?: string | null }): string {
-  return typeof agent.title === "string" && agent.title.trim() !== "" ? agent.title : agent.agent_id.slice(0, 8);
-}
-
-/** The agent's own title from the loaded list, or null when it has none (agent panel tabs). */
-export function namedAgentTitle(state: { tasks: readonly { agents?: readonly (Pick<AgentView, "agent_id"> & { title?: string | null })[] }[] }, agentId: string): string | null {
-  for (const task of state.tasks) {
-    const agent = task.agents?.find((a) => a.agent_id === agentId);
-    if (agent !== undefined) return typeof agent.title === "string" && agent.title.trim() !== "" ? agent.title : null;
-  }
-  return null;
-}
-
 export type PaletteTask = { task_id: string; title: string; key?: string; status: string; agents?: (AgentView & { title?: string | null; description?: string | null })[] };
 export type PalettePanel = { id: string; title: string; kind: string; detail?: string };
 
@@ -55,21 +42,24 @@ export type PaletteSources = {
 
 export function paletteItems(src: PaletteSources): PaletteItem[] {
   const items: PaletteItem[] = src.commands.map((c) => ({
-    id: `command:${c.id}`, group: "command", title: c.title, detail: c.group ?? null,
-    ...(c.keywords === undefined ? {} : { keywords: c.keywords }),
+    // A command's category only repeats the Commands heading, so the row is one line; the category
+    // still matches a search ("layout").
+    id: `command:${c.id}`, group: "command", title: c.title, detail: null,
+    ...(c.keywords === undefined && c.group === undefined ? {} : { keywords: [c.keywords, c.group].filter((w) => w !== undefined).join(" ") }),
     ...(c.shortcut === undefined ? {} : { shortcut: c.shortcut }),
     enabled: c.enabled, run: c.run,
   }));
   for (const panel of src.panels) {
     if (panel.id === src.activePanelId || panel.kind === "welcome") continue; // Already in front, or nothing to go to.
-    items.push({ id: `panel:${panel.id}`, group: "panel", title: panel.title, detail: panel.detail ?? panel.kind, keywords: panel.kind, enabled: true, run: () => src.focusPanel(panel.id) });
+    items.push({ id: `panel:${panel.id}`, group: "panel", title: panel.title, detail: panel.detail ?? null, keywords: panel.kind, enabled: true, run: () => src.focusPanel(panel.id) });
   }
   for (const task of src.tasks) {
     for (const agent of task.agents ?? []) {
       const description = typeof agent.description === "string" && agent.description.trim() !== "" ? agent.description : null;
       items.push({
-        id: `agent:${agent.agent_id}`, group: "agent", title: agentLabel(agent),
-        detail: description ?? `${agent.provider} on ${task.key ?? task.title}`,
+        // Named as the queue names it (never a short ID): its title, a lone agent's task, else "<CLI> agent".
+        id: `agent:${agent.agent_id}`, group: "agent", title: agentDisplayTitle(agent, { title: task.title, agentCount: task.agents?.length ?? 0 }),
+        detail: description ?? `${cliLabel(agent)} on ${task.key ?? task.title}`,
         keywords: `${agent.agent_id} ${agent.provider} ${task.title}`,
         enabled: true, run: () => src.openAgent(agent.agent_id),
       });
@@ -130,9 +120,14 @@ export function moveSelection(items: readonly { enabled: boolean }[], from: numb
 /** The row a fresh list selects: the first enabled one. */
 export const firstEnabled = (items: readonly { enabled: boolean }[]): number => items.findIndex((item) => item.enabled);
 
-/** Splits a title into plain and matched runs for highlighting. */
+/**
+ * Splits a title into plain and matched runs for highlighting. Only letters that explain the match
+ * are marked: runs of two or more and word initials ("Toggle queue rail" for "tqr"). A lone letter
+ * inside a word ("re*b*ase" for "rbom") still matched, but marking it scatters dots over the title.
+ */
 export function highlightRuns(text: string, indices: readonly number[]): { text: string; hit: boolean }[] {
-  const hits = new Set(indices);
+  const matched = new Set(indices);
+  const hits = new Set(indices.filter((i) => matched.has(i - 1) || matched.has(i + 1) || isWordStart(text, i)));
   const runs: { text: string; hit: boolean }[] = [];
   for (let i = 0; i < text.length; i += 1) {
     const hit = hits.has(i);

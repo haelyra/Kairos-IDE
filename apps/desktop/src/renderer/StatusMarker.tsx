@@ -3,10 +3,11 @@
 // a verdict, an optional corrected state, and an optional note of at most 280
 // characters. The record never holds terminal output, prompt text, or
 // transcript text. A failed send shows "Mark not saved"; the user may retry.
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { StatusView } from "@kairos/ksp/ksp";
 import type { KairosBridge } from "./bridge.js";
-import { useDismiss } from "./queue/Menu.js";
+import { composing } from "./commands/keyboard.js";
+import { Button, Field, Popover, PopoverAnchor, PopoverContent, Select, TextArea } from "./ui/index.js";
 
 export type MarkerSurface = "header" | "sidebar";
 
@@ -62,26 +63,22 @@ export async function sendFeedback(bridge: KairosBridge, feedback: Feedback): Pr
   });
 }
 
-export function StatusMarkerPopover(props: {
+type MarkerProps = {
   bridge: KairosBridge;
   agentId: string;
   surface: MarkerSurface;
   /** The StatusView the surface rendered; sent verbatim as `shown`. */
   shown: StatusView;
   onClose: (saved: boolean) => void;
-}) {
-  const [selected, setSelected] = useState<string | null>(null);
+};
+
+/** The marker's form: the state the agent is really in, an optional note, Save. Its own component so tests render it. */
+export function StatusMarkerForm(props: MarkerProps) {
+  const [selected, setSelected] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
   const locked = useRef(false);
-
-  useEffect(() => {
-    ref.current?.focus();
-  }, []);
-  // KAI-296: a click outside closes it unsaved, like the menus (its own keys handle Escape).
-  useDismiss(true, ref, (reason) => { if (reason === "outside") props.onClose(false); });
 
   const save = async () => {
     const option = MARKER_OPTIONS.find((o) => o.id === selected);
@@ -106,52 +103,54 @@ export function StatusMarkerPopover(props: {
   };
 
   return (
-    <div
-      className="popover"
-      role="dialog"
-      aria-label="Status marker"
-      tabIndex={-1}
-      ref={ref}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") props.onClose(false);
-        else if (e.key === "Enter" && (e.target as HTMLElement).tagName !== "TEXTAREA") void save();
-      }}
-    >
-      <ul>
-        {MARKER_OPTIONS.map((option) => {
-          const shown = isShownOption(option, props.shown);
-          return (
-            <li key={option.id}>
-              <button className={shown ? "shown" : ""} aria-pressed={selected === option.id} onClick={() => setSelected(option.id)}>
-              {selected === option.id ? "● " : ""}
-              {option.label}
-              {shown ? " (shown)" : ""}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <textarea
-        rows={2}
-        maxLength={MARKER_NOTE_MAX}
-        placeholder="Note (optional)"
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            void save();
-          }
-          e.stopPropagation();
-        }}
-      />
-      <div className="row">
-        <button onClick={() => void save()} disabled={selected === null || saving}>
-          Save
-        </button>
-        <button onClick={() => props.onClose(false)}>Cancel</button>
-        {error ? <span className="mark-error">Mark not saved</span> : null}
+    // Return saves from the select too (a select does not submit its form).
+    <form className="status-marker" onSubmit={(event) => { event.preventDefault(); void save(); }}
+      onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLSelectElement) { event.preventDefault(); void save(); } }}>
+      <Field label="What is the agent doing?">
+        {(id) => (
+          <Select id={id} value={selected} onChange={(event) => setSelected(event.target.value)}>
+            <option value="" disabled>Choose…</option>
+            {MARKER_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}{isShownOption(option, props.shown) ? " (shown)" : ""}</option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      <Field label="Note (optional)">
+        {(id) => (
+          <TextArea id={id} rows={2} maxLength={MARKER_NOTE_MAX} value={note} onChange={(event) => setNote(event.target.value)}
+            onKeyDown={(event) => {
+              // Return saves; Shift-Return starts a new line.
+              if (event.key === "Enter" && !event.shiftKey && !composing(event.nativeEvent)) {
+                event.preventDefault();
+                void save();
+              }
+              event.stopPropagation();
+            }} />
+        )}
+      </Field>
+      <div className="status-marker-actions">
+        {error ? <span className="status-marker-error" role="alert">Mark not saved</span> : null}
+        <Button variant="ghost" onClick={() => props.onClose(false)}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={selected === "" || saving}>Save</Button>
       </div>
-    </div>
+    </form>
+  );
+}
+
+/**
+ * The marker as a popover, open while mounted. It opens below the point where its parent mounts it
+ * (beside the status line, or at the pointer). Escape, Cancel or a click outside closes it.
+ */
+export function StatusMarkerPopover(props: MarkerProps) {
+  return (
+    <Popover open onOpenChange={(open) => { if (!open) props.onClose(false); }}>
+      <PopoverAnchor asChild><span className="status-marker-anchor" /></PopoverAnchor>
+      {/* The status that opened it toggles it (its own click closes it), so a press there is not an outside press. */}
+      <PopoverContent aria-label="Status marker" align="start"
+        onInteractOutside={(e) => { if (e.target instanceof Element && e.target.closest("[data-marker-trigger]") !== null) e.preventDefault(); }}>
+        <StatusMarkerForm {...props} />
+      </PopoverContent>
+    </Popover>
   );
 }

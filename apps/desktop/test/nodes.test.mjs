@@ -11,9 +11,10 @@ import { nodePlan, profilePlan, rememberedChoices, placedLaunchBody } from "../d
 import { ListModel } from "../dist/renderer/load.js";
 import { NodeScreensView } from "../dist/renderer/nodes/NodeScreens.js";
 import { openNodeScreen, parseNodeScreens, readNodeScreens } from "../dist/renderer/nodes/node-status.js";
-import { choiceKey, chosenNode, defaultDevice, LaunchDeviceField, launchTarget, nextRow, nodeHost, nodeKey, nodeLaunchText, parseLaunchDevices } from "../dist/renderer/queue/LaunchDevices.js";
+import { choiceKey, chosenNode, defaultDevice, LaunchDeviceField, launchTarget, nodeHost, nodeKey, nodeLaunchText, parseLaunchDevices } from "../dist/renderer/queue/LaunchDevices.js";
+
 import { launchInput } from "../dist/renderer/queue/launch-schedule.js";
-import { AgentLaunchFields, NewAgentSheet, NewTaskSheet } from "../dist/renderer/queue/Sheets.js";
+import { AgentChip, NewAgentForm, NewTaskForm } from "../dist/renderer/queue/Sheets.js";
 import { viewPrefs } from "../dist/renderer/shell/view-prefs.js";
 import { FakeBridge, taskView } from "./fake-bridge.mjs";
 import { settle } from "./workbench-fakes.mjs";
@@ -57,12 +58,14 @@ test("nodes parse under their desktop, and only a launchable one is chosen", () 
 
 test("the Device box: a gateway reads as a heading, its nodes as rows, and one line says what a launch does", () => {
   const html = renderToStaticMarkup(createElement(LaunchDeviceField, { devices: choice(nodeKey("build-2")) }));
-  assert.match(html, /class="fq-device-heading">.*Gateway MacBook Pro.*<span>Gateway<\/span><span>Online<\/span>/);
+  assert.match(html, /class="fq-device fq-device-heading">.*Gateway MacBook Pro.*<span>Gateway<\/span><span>Online<\/span>/);
   assert.doesNotMatch(html, /Shared from another Tailscale account/, "not an error");
   assert.equal((html.match(/role="radio"/g) ?? []).length, 5, "two desktops and three nodes; the gateway is no choice");
   assert.equal((html.match(/aria-checked="true"/g) ?? []).length, 1, "one choice across both levels");
-  assert.match(html, /aria-checked="true" class="fq-device fq-node on" title="Launch for build-2" tabindex="0"/);
-  assert.match(html, /disabled="" class="fq-device fq-node unavailable" title="SSH asks for a password"/);
+  assert.match(html, /aria-checked="true"[^>]*class="ui-radio-item fq-device fq-node" title="Launch for build-2"/);
+  assert.match(html, /aria-checked="false"[^>]*disabled=""[^>]*class="ui-radio-item fq-device fq-node" title="SSH asks for a password"/);
+  // One ui RadioGroup holds desktops and nodes, so its arrow keys cross both levels and wrap.
+  assert.equal((html.match(/role="radiogroup"/g) ?? []).length, 1);
   assert.match(html, /studio itself, over SSH/);
   assert.match(html, new RegExp(String.raw`The agent runs on this ${THIS_HOST} and sends its heavy work to build-2\.`));
   const terminal = renderToStaticMarkup(createElement(LaunchDeviceField, { devices: choice(nodeKey("build-2")), terminal: true }));
@@ -71,18 +74,6 @@ test("the Device box: a gateway reads as a heading, its nodes as rows, and one l
   const here = renderToStaticMarkup(createElement(LaunchDeviceField, { devices: choice("n1"), bridge: new FakeBridge() }));
   assert.doesNotMatch(here, /fq-node-launch|fq-node-screens/, "nothing about nodes while a device is chosen");
   assert.equal(nodeLaunchText("build-2", true), "The terminal opens on build-2.");
-});
-
-test("arrow keys cross both levels and wrap", () => {
-  assert.equal(nextRow("ArrowDown", 0, 4), 1);
-  assert.equal(nextRow("ArrowRight", 3, 4), 0);
-  assert.equal(nextRow("ArrowUp", 0, 4), 3);
-  assert.equal(nextRow("ArrowLeft", 2, 4), 1);
-  assert.equal(nextRow("ArrowDown", -1, 4), 0);
-  assert.equal(nextRow("Home", 2, 4), 0);
-  assert.equal(nextRow("End", 0, 4), 3);
-  assert.equal(nextRow("Enter", 0, 4), null);
-  assert.equal(nextRow("ArrowDown", 0, 0), null);
 });
 
 test("a launch for a node keeps this Mac's bridge and names the node; another Mac still routes", () => {
@@ -109,8 +100,10 @@ test("a launch for a node keeps this Mac's bridge and names the node; another Ma
 
 test("Shell says where it opens", () => {
   const choices = { profile: "shell", choices: rememberedChoices("shell"), choose() {}, setChoices() {} };
-  assert.match(renderToStaticMarkup(createElement(AgentLaunchFields, { choices, node: "build-2" })), /Shell opens a login shell on build-2/);
-  assert.match(renderToStaticMarkup(createElement(AgentLaunchFields, { choices })), /agent&#x27;s worktree/);
+  // The agent chip's menu says it in its closing note.
+  const notes = (props) => AgentChip(props).props.items().filter((item) => item.kind === "note").map((item) => item.label);
+  assert.ok(notes({ choices, node: "build-2" }).includes("Shell opens a login shell on build-2; the prompt is not sent to it."));
+  assert.deepEqual(notes({ choices }), ["Shell opens your login shell in the agent's worktree; the prompt is not sent to it."], "this Mac's shell keeps its own note");
 });
 
 class ManualTimers {
@@ -172,7 +165,7 @@ test("the panel leads with the node's name and words its advice for the node", (
   const state = { snapshot: { ...snapshot, tokensLast5Hours: 0 }, trend, advice: nodeAdvice("build-2", snapshot, trend), tipIndex: 0, note: null };
   const html = renderToStaticMarkup(createElement(CapacityPanelView, { state, node: "build-2", scheduledCount: 2 }));
   assert.match(html, /aria-label="Capacity estimate for build-2"/);
-  assert.match(html, /class="capacity-node" title="build-2">build-2<\/span><span class="capacity-headline">Comfortable</);
+  assert.match(html, /class="capacity-node" title="build-2">build-2<\/span><span class="capacity-title"><span class="capacity-headline">Comfortable</);
   assert.match(html, /2 Kairos jobs/);
   assert.doesNotMatch(html, /2 live|scheduled/);
   const bridge = new FakeBridge();
@@ -185,12 +178,12 @@ test("the panel leads with the node's name and words its advice for the node", (
 test("New Agent has the capacity panel too, only while Settings turns it on", (t) => {
   t.after(() => viewPrefs.update({ capacityPanel: false }));
   const bridge = new FakeBridge();
-  const render = () => renderToStaticMarkup(createElement(NewAgentSheet, { bridge, task: taskView(), onClose() {}, onLaunched() {}, onPhase() {} }));
+  const render = () => renderToStaticMarkup(createElement(NewAgentForm, { bridge, task: taskView(), onClose() {}, onLaunched() {}, onPhase() {}, defaultOptionsOpen: true }));
   assert.doesNotMatch(render(), /capacity-panel/);
   viewPrefs.update({ capacityPanel: true });
   const on = render();
-  assert.ok(on.indexOf("capacity-panel") > -1 && on.indexOf("capacity-panel") < on.indexOf("<form"), "at the top of New Agent");
-  assert.match(renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {} })), /capacity-panel/);
+  assert.ok(on.indexOf("capacity-panel") > on.indexOf('class="fq-composer-options"'), "in New Agent's Options, as in New Task");
+  assert.match(renderToStaticMarkup(createElement(NewTaskForm, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, defaultOptionsOpen: true })), /capacity-panel/);
 });
 
 const STATUS = { node: "build-2", reachable: true, note: null, screens: [
@@ -213,7 +206,7 @@ test("node.status becomes the Screens list, or one sentence", async () => {
   bridge.on("node.status", async () => Object.assign(new Error("x"), { code: "E_NODE_UNREACHABLE" }));
   assert.equal((await readNodeScreens(bridge, "build-2")).note, "Kairos cannot reach build-2 over SSH right now.");
   bridge.on("node.status", async () => Object.assign(new Error("x"), { code: "E_UNKNOWN_TYPE" }));
-  assert.match((await readNodeScreens(bridge, "build-2")).note, /Update Kairos/);
+  assert.match((await readNodeScreens(bridge, "build-2")).note, /needs the updated Kairos service/);
 });
 
 test("Open screen asks for the tunnel, then opens exactly the address kairosd answered", async () => {

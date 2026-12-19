@@ -61,9 +61,9 @@ test("lateDecision: no window fires; within the window fires; past it skips or m
 });
 
 test("late texts name kairosd's fire time and the window's end in local time", () => {
-  assert.equal(lateText.skipped(FIRE + 42 * MIN, FIRE + 30 * MIN, NY, null), "Late: kairosd fired at 2026-12-07 03:12 EST, after the window ended at 2026-12-07 03:00 EST. Skipped.");
-  assert.equal(lateText.skipped(FIRE + 42 * MIN, FIRE + 30 * MIN, NY, FIRE + DAY), "Late: kairosd fired at 2026-12-07 03:12 EST, after the window ended at 2026-12-07 03:00 EST. Skipped; the next fire is 2026-12-08 02:30 EST.");
-  assert.equal(lateText.moved(FIRE + 42 * MIN, FIRE + 30 * MIN, FIRE + DAY, NY), "Late: kairosd fired at 2026-12-07 03:12 EST, after the window ended at 2026-12-07 03:00 EST. Moved to 2026-12-08 02:30 EST.");
+  assert.equal(lateText.skipped(FIRE + 42 * MIN, FIRE + 30 * MIN, NY, null), "Late: the Kairos service fired at 2026-12-07 03:12 EST, after the window ended at 2026-12-07 03:00 EST. Skipped.");
+  assert.equal(lateText.skipped(FIRE + 42 * MIN, FIRE + 30 * MIN, NY, FIRE + DAY), "Late: the Kairos service fired at 2026-12-07 03:12 EST, after the window ended at 2026-12-07 03:00 EST. Skipped; the next fire is 2026-12-08 02:30 EST.");
+  assert.equal(lateText.moved(FIRE + 42 * MIN, FIRE + 30 * MIN, FIRE + DAY, NY), "Late: the Kairos service fired at 2026-12-07 03:12 EST, after the window ended at 2026-12-07 03:00 EST. Moved to 2026-12-08 02:30 EST.");
 });
 
 test("command options: argv and an absolute cwd only; shown as a shell line; wrapped in script(1) with cd", () => {

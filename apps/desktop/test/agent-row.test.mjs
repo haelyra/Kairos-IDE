@@ -62,7 +62,7 @@ test("activity: emphasized while running, muted otherwise, cut at 60 characters,
 test("the row renders title, label line, Whole task scope, and a live activity line", () => {
   const agent = agentView({ provider: "generic", cli: "claude", model: "claude-opus-5-5", effort: "xhigh", activity: "redesigning the agent row…", activity_at: new Date().toISOString() });
   const html = renderToStaticMarkup(createElement(AgentRow, { bridge: new FakeBridge(), agent, selected: false, onOpen() {}, task: lone }));
-  assert.match(html, /<span class="agent-title"[^>]*>Label agents in task cards<\/span>/);
+  assert.match(html, /<button type="button" class="agent-title"[^>]*>Label agents in task cards<\/button>/);
   assert.match(html, /<span class="fq-agent-label" title="Claude · Opus 5.5 · xhigh"><span class="fq-agent-cli">Claude<\/span> · Opus 5.5 · xhigh<\/span>/);
   assert.match(html, /<span class="fq-agent-scope-tag">Whole task: <\/span>Show each agent&#x27;s CLI, model, and scope./);
   assert.match(html, /class="fq-agent-activity live"/);
@@ -72,7 +72,7 @@ test("the row renders title, label line, Whole task scope, and a live activity l
 
 test("of several agents, one without a title or scope shows '<CLI> agent' and no scope or activity line", () => {
   const html = renderToStaticMarkup(createElement(AgentRow, { bridge: new FakeBridge(), agent: agentView({ provider: "generic" }), selected: false, onOpen() {}, task: pair }));
-  assert.match(html, /<span class="agent-title"[^>]*>Command agent<\/span>/);
+  assert.match(html, /<button type="button" class="agent-title"[^>]*>Command agent<\/button>/);
   assert.doesNotMatch(html, /fq-agent-desc|fq-agent-activity/);
 });
 
@@ -84,7 +84,7 @@ test("KAI-231: the status pill is the state and its age, below the title in ever
     const html = render(status);
     assert.match(titleLine(html), /<span class="fq-badge stage" title="Stage: implementation">implementation<\/span>/);
     assert.doesNotMatch(titleLine(html), /fq-status-pill/);
-    assert.match(metaLine(html), /<span class="status fq-status-pill tone-working" title="running · hook[^"]+">running · \d+ [a-z]+<\/span>/, "the tooltip keeps the full status");
+    assert.match(metaLine(html), /<button type="button" data-marker-trigger="true" aria-haspopup="dialog" aria-label="running · \d+ [a-z]+\. Mark the status wrong" class="status fq-status-pill tone-working" title="running · hook[^"]+">running · \d+ [a-z]+<\/button>/, "the tooltip keeps the full status");
   }
 });
 
@@ -127,16 +127,26 @@ test("KAI-127: each status renders its color on the row's pill and badge", () =>
   assert.equal(pill(render(statusView({ state: "sleeping", source: "process", ended: "exited", exit_code: 0 }))), "tone-idle");
 });
 
-test("the title keeps at least 60% of the title line; the pill and stage badge shrink first", async () => {
+test("the agent's name takes the line's free space and truncates; the status sits on its own line", async () => {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../src/renderer/queue/queue.css", import.meta.url), "utf8");
-  assert.match(css, /\.fq-agent-line \.agent-title \{ flex: 1 1 auto; min-width: 60%; \}/);
-  assert.match(css, /\.fq-agent-line \.fq-status-pill, \.queue-rail \.fq-agent-line \.fq-badge\.stage \{ flex: 0 1 auto; min-width: 0;[^}]*text-overflow: ellipsis; \}/);
+  assert.match(css, /\.queue-rail \.fq-agent \.agent-title \{ flex: 1 1 auto; min-width: 0;[^}]*text-overflow: ellipsis;/);
+  assert.match(css, /\.queue-rail \.fq-agent-line \{ display: flex;/);
+});
+
+test("an agent that needs you shows its request in its own words; other states show none", async () => {
+  const { agentAsk } = await import("../dist/renderer/queue/AgentRow.js");
+  const open = (kind, summary, extra = {}) => ({ attention_id: `r-${kind}`, kind, reason: null, summary, resolved_at: null, acknowledged_at: null, raised_at: "2026-12-16T12:00:00.000Z", updated_at: "2026-12-16T12:00:00.000Z", ...extra });
+  assert.equal(agentAsk("needs-you", [open("waiting_approval", "Approve running pnpm run ci:quick.")]), "Approve running pnpm run ci:quick.");
+  assert.equal(agentAsk("error", [open("blocked", "  Needs a release build.  ")]), "Needs a release build.");
+  assert.equal(agentAsk("working", [open("waiting_approval", "Approve it.")]), null, "only when the row says it needs you");
+  assert.equal(agentAsk("needs-you", [open("waiting_approval", "")]), null, "no empty line");
+  assert.equal(agentAsk("needs-you", []), null);
 });
 
 // KAI-300: the computer each agent runs on. Minimal (the one-line row): the status pill's tooltip.
 // Maximal (the full row): shown in the row's bottom right corner, beside the orchestrator's icon, not in the tooltip.
-test("KAI-300: a full row shows the device in its bottom right corner; a one-line row puts it on the status tooltip", async (t) => {
+test("KAI-300: every row's status tooltip names the computer; another Mac's agent also shows its badge", async (t) => {
   const { agentDevice, setThisDeviceLabel, thisDeviceLabel } = await import("../dist/renderer/device-origin.js");
   t.after(() => setThisDeviceLabel(null));
   const row = (agent, compact) => renderToStaticMarkup(createElement(AgentRow, { bridge: new FakeBridge(), agent, selected: false, onOpen() {}, task: lone, compact }));
@@ -152,16 +162,12 @@ test("KAI-300: a full row shows the device in its bottom right corner; a one-lin
   assert.deepEqual(agentDevice(agentView({}), "Mac Studio"), { label: "Mac Studio", host: null });
   assert.equal(agentDevice(far, "Mac Studio").label, "MacBook", "another Mac's agent runs on its owner");
 
-  const full = row(agentView({ cli: "claude", role: "orchestrator", role_source: "appointed" }), false);
-  assert.match(full, /<div class="fq-agent-tail">[\s\S]*<span class="fq-agent-corner"><span class="fq-device fq-device-self" title="Runs on Mac Studio.">Mac Studio<\/span><span class="role-badge"/,
-    "the device, then the orchestrator's icon, in the corner");
-  assert.doesNotMatch(pillTitle(full), /Runs on/, "Maximal: not on the status hover");
-  const fullFar = row(far, false);
-  assert.match(fullFar, /<span class="fq-agent-corner"><span class="fq-badge fq-host-badge fq-device"[^>]*>on MacBook<\/span>/, "another Mac's badge moves to the corner");
-  assert.doesNotMatch(fullFar.match(/<div class="fq-agent-line">[\s\S]*?<\/div>/)[0], /fq-host-badge/, "and leaves the title line");
-
-  const compact = row(agentView({ cli: "claude" }), true);
-  assert.match(pillTitle(compact), /^Runs on Mac Studio\n/, "Minimal: the status hover names the device first");
-  assert.doesNotMatch(compact, /fq-agent-corner|fq-device/);
-  assert.match(pillTitle(row(far, true)), /^Runs on MacBook\n/);
+  for (const compact of [false, true]) {
+    const own = row(agentView({ cli: "claude" }), compact);
+    assert.match(pillTitle(own) ?? own, /\nRuns on Mac Studio\n/, "the status first, then the computer");
+    assert.doesNotMatch(own, /fq-host-badge|fq-device-self/, "this Mac's own agents carry no label");
+    const remote = row(far, compact);
+    assert.match(remote, /\nRuns on MacBook\n/);
+    assert.match(remote, /fq-host-badge[^"]*"[^>]*>on\u00a0<span class="fq-host-name">MacBook<\/span></, "another Mac's agent names it in the row");
+  }
 });

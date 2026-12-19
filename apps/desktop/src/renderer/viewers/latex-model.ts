@@ -11,6 +11,7 @@
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import type { LatexResult } from "../api/latex.js";
 import type { FileRoot } from "../workbench/intents.js";
+import { plural } from "../format.js";
 
 /** A compile answer as the views see it: everything but the PDF's bytes. */
 export type LatexShown = Omit<LatexResult, "pdf"> & { pdf_key: string | null };
@@ -143,7 +144,6 @@ export class LatexCompiles {
 }
 
 /** "1 error", "3 errors". */
-export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
 /** The status line under the views' bar: what ran, how long, from the cache or not. */
 export function describeResult(result: LatexShown): string {

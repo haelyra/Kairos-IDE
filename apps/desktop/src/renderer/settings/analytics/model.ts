@@ -146,11 +146,11 @@ export const TOKEN_STEPS: readonly TokenStep[] = [
   { key: "contract_generator", title: "Contract generator", slot: 4, inAgentTotals: false, modelCall: true, optional: false,
     detail: "Drafts a project's engineering and orchestrator contracts from its planning documents, on demand." },
   { key: "extraction", title: "Data extraction", slot: 3, inAgentTotals: false, modelCall: true, optional: true,
-    detail: "Reviews a prompt for durable facts to save." },
+    detail: "Reviews a prompt for facts to save." },
   // M10 section 5 rule 5: one `scoped_placement` row per fact the P4 `project` stage writes into a
   // task's or project's data, with only the fact's length; provider and model are null. It is text,
   // not a model call: it reaches agents later inside the launch prompt's task data.
-  { key: "data_placement", title: "Data placement", slot: "muted", inAgentTotals: false, modelCall: false, optional: false,
+  { key: "data_placement", title: "Memory", slot: "muted", inAgentTotals: false, modelCall: false, optional: false,
     detail: "Facts saved into a task's or project's data. Kairos records each fact's length, not a model call; agents read the facts in their launch prompt's task data." },
 ];
 
@@ -164,13 +164,13 @@ export const QCHAT_STEPS: readonly TokenStep[] = [
   { key: "qchat_watch", title: "Watcher (experimental)", slot: 2, inAgentTotals: false, modelCall: true, optional: false,
     detail: "Orchestrator turns Kairos starts on its own when a supervised agent stops (Watch on)." },
   { key: "qchat_orchestrator", title: "Orchestrator", slot: 1, inAgentTotals: false, modelCall: true, optional: false,
-    detail: "Orchestrator turns you send, in the Orchestrator tab or a task's chat." },
+    detail: "Orchestrator turns you send, in Queue chat or a task's chat." },
   { key: "qchat_assistant", title: "App assistant", slot: 5, inAgentTotals: false, modelCall: true, optional: false,
-    detail: "Turns in QChat's other tabs: questions about Kairos, its settings, and open tasks." },
+    detail: "Turns in Queue chat's App assistant tabs: questions about Kairos, its settings, and open tasks." },
 ];
 const QCHAT_SOURCES: ReadonlySet<string> = new Set(QCHAT_STEPS.map((s) => s.key));
 
-/** The kairosd source that records agent launches and data placement. */
+/** The kairosd source that records agent launches and memory (data placement). */
 export const KAIROSD_SOURCE = "kairosd";
 const LAUNCH_COMPONENT = "agent_launch";
 /** Launch components that estimate the provider's instruction files rather than Kairos text. */
@@ -195,7 +195,7 @@ function stepsFor(cells: readonly UsageCell[]): TokenStep[] {
   const extra = [...seen].filter((k) => k.startsWith("source:")).sort().map((key, i): TokenStep => {
     const source = key.slice("source:".length);
     return { key, title: source.replaceAll("_", " "), slot: EXTRA_SLOTS[i % EXTRA_SLOTS.length] ?? 7, inAgentTotals: false, modelCall: true, optional: true,
-      detail: `Model calls kairosd records under source “${source}”.` };
+      detail: `Model calls the Kairos service records under source “${source}”.` };
   });
   return [...known, ...extra];
 }

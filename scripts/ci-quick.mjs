@@ -82,6 +82,7 @@ async function runSnapshot(root, selection, { started, onSpawn }) {
     return result;
   };
   await step("lint", "pnpm", [PNPM_NO_INSTALL, "run", "lint"]);
+  await step("design system", "pnpm", [PNPM_NO_INSTALL, "run", "check:design"]);
   await step("typecheck", "pnpm", [PNPM_NO_INSTALL, "run", "typecheck"]);
   // Tests import dist. Build only selected workspaces and their runtime inputs,
   // including inputs pulled in by non-manifest test imports.

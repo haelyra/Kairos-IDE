@@ -6,21 +6,21 @@
 // the phone reads `qchat.get` (remote observe) but does not send to it.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { TaskView } from "@kairos/ksp/ksp";
-import { formatStateAge, joinDisplayParts, statusTone } from "@kairos/domain/format-status";
-import { QCHAT_ORCHESTRATOR_COLOR_DEFAULT } from "@kairos/domain/qchat";
+import { formatStateAge, joinDisplayParts, statusTone, type StatusTone } from "@kairos/domain/format-status";
 import type { KairosBridge } from "../bridge.js";
 import { useNow } from "../hooks.js";
 import { agentTitle } from "../queue/AgentRow.js";
+import { cliLabel } from "../queue/agent-labels.js";
 import { qchatFeedFor, type QChatView } from "../qchat/model.js";
 import { noticeWords, useAgentNotices } from "../agent-notices.js";
 import type { ListModel } from "../load.js";
 import { AgentTerminal } from "../chat/AgentTerminal.js"; // KAI-158: tiles follow Settings › Appearance › Agent view
 import { MarkdownView } from "../viewers/MarkdownView.js";
-import { Empty } from "./common.js";
+import { BackButton, Empty, uiTone } from "./common.js";
+import { Banner, Button, Spinner, StatusDot } from "../ui/index.js";
 import { isDemoBridge } from "./demo-bridge.js";
 import { gridTiles, pinchVerdict, taskContext, touchDistance, type GridTile } from "./review-model.js";
 import { terminalColorVars, useTerminalTheme } from "./terminal-theme.js";
-import { cliLabel } from "../queue/agent-labels.js";
 import { remoteHost } from "@kairos/domain/host";
 
 /**
@@ -71,16 +71,6 @@ export function usePinch(handlers: { onIn?: () => void; onOut?: () => void }): (
   return setEl;
 }
 
-/** The grid button's icon: four tiles. */
-export function GridIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
-      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
-    </svg>
-  );
-}
-
 function useTaskChat(bridge: KairosBridge, key: string): QChatView {
   const feed = useMemo(() => qchatFeedFor(bridge, { kind: "task", key }), [bridge, key]);
   return useSyncExternalStore(feed.subscribe, feed.getSnapshot, feed.getSnapshot);
@@ -109,13 +99,14 @@ export function orchestratorPreview(view: QChatView): { text: string; working: b
   return { text: view.state === null ? "Loading…" : "No messages yet. The Orchestrator writes here when it supervises this task.", working: false };
 }
 
-function Tile(props: { label: string; current: boolean; tone?: string; accent?: string; title: string; meta: string; onOpen: () => void; children: ReactNode; testId: string }) {
+/** One session as a tile: a focusable row-like element (role=button) whose whole face opens it. */
+function Tile(props: { label: string; current: boolean; status: ReactNode; title: string; meta: string; onOpen: () => void; children: ReactNode; testId: string }) {
   return (
     <div role="button" tabIndex={0} aria-label={props.label} data-testid={props.testId}
-      className={`m-grid-tile${props.current ? " current" : ""}`} style={props.accent === undefined ? undefined : { ["--m-tile-accent" as string]: props.accent }}
+      className={`m-grid-tile${props.current ? " current" : ""}`}
       onClick={props.onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.onOpen(); } }}>
       <div className="m-grid-head">
-        <span className={`m-grid-dot${props.tone === undefined ? "" : ` tone-${props.tone}`}`} aria-hidden="true" />
+        {props.status}
         <span className="m-grid-title">{props.title}</span>
       </div>
       <div className="m-grid-body">{props.children}</div>
@@ -124,14 +115,19 @@ function Tile(props: { label: string; current: boolean; tone?: string; accent?: 
   );
 }
 
+/** Working spins; every other state is a dot in its status color. */
+function StatusMark(props: { tone: StatusTone }) {
+  return props.tone === "working" ? <Spinner label="Working" /> : <StatusDot tone={uiTone(props.tone)} />;
+}
+
 function OrchestratorTile(props: { bridge: KairosBridge; tile: Extract<GridTile, { kind: "orchestrator" }>; onOpen: () => void }) {
   const view = useTaskChat(props.bridge, props.tile.key);
   const preview = orchestratorPreview(view);
-  const color = view.state?.orchestrator?.color ?? QCHAT_ORCHESTRATOR_COLOR_DEFAULT;
   return (
-    <Tile label={`Open the Orchestrator of ${props.tile.key}`} current={false} accent={color} title="Orchestrator" testId="grid-orchestrator"
+    <Tile label={`Open the Orchestrator of ${props.tile.key}`} current={false} title="Orchestrator" testId="grid-orchestrator"
+      status={preview.working ? <Spinner label="Working" /> : <StatusDot tone="neutral" />}
       meta={joinDisplayParts([props.tile.key, preview.working ? "working" : `${view.state?.conversation.total ?? 0} messages`])} onOpen={props.onOpen}>
-      <p className={`m-grid-chat${preview.working ? " working" : ""}`}>{preview.text}</p>
+      <p className="m-grid-chat">{preview.text}</p>
     </Tile>
   );
 }
@@ -146,7 +142,7 @@ function AgentTile(props: { bridge: KairosBridge; task: TaskView; tile: Extract<
   const notices = useAgentNotices(props.model, agent);
   const live = props.tile.live && runtime != null && !props.demo;
   return (
-    <Tile label={`Open ${agentTitle(agent, taskContext(props.task))}`} current={props.tile.current} tone={statusTone(status, records)} title={agentTitle(agent, taskContext(props.task))}
+    <Tile label={`Open ${agentTitle(agent, taskContext(props.task))}`} current={props.tile.current} status={<StatusMark tone={statusTone(status, records)} />} title={agentTitle(agent, taskContext(props.task))}
       meta={joinDisplayParts([...noticeWords(notices), cliLabel(agent), statusText])} onOpen={props.onOpen} testId={`grid-agent-${agent.agent_id}`}>
       {live ? (
         <div className="m-terminal m-grid-term" style={terminalColorVars(termTheme)} aria-hidden="true">
@@ -184,7 +180,7 @@ export function SessionGrid(props: {
           <span className="m-strip-title">{props.task.title}</span>
           <span className="m-dim">{joinDisplayParts([...(props.task.key != null ? [props.task.key] : []), `${agents} ${agents === 1 ? "agent" : "agents"}`])}</span>
         </div>
-        <button className="m-small" onClick={props.onClose}>Done</button>
+        <Button onClick={props.onClose}>Done</Button>
       </div>
       {tiles.length === 0 ? <Empty>This task has no sessions yet.</Empty> : (
         <div className="m-grid">
@@ -198,26 +194,25 @@ export function SessionGrid(props: {
   );
 }
 
-const ROLE_LABEL = { user: "You", agent: "Orchestrator", watch: "Kairos" } as const;
+const ROLE_LABEL = { user: "You", agent: "Orchestrator", watch: "Kairos watch" } as const;
 
 /** A task's Orchestrator chat, read-only: the messages, and the running turn's live output. */
 export function OrchestratorView(props: { bridge: KairosBridge; taskKey: string; taskTitle: string; onBack: () => void }) {
   const ref = usePinch({ onIn: props.onBack });
   const view = useTaskChat(props.bridge, props.taskKey);
   const c = view.state?.conversation ?? null;
-  const color = view.state?.orchestrator?.color ?? QCHAT_ORCHESTRATOR_COLOR_DEFAULT;
   const endRef = useRef<HTMLDivElement>(null);
   const count = view.messages.length;
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [count, c?.responding]);
   return (
-    <div ref={ref} className="m-screen m-orch" style={{ ["--m-tile-accent" as string]: color }} data-testid="orchestrator-view">
-      <button className="m-back" onClick={props.onBack}>‹ Sessions</button>
+    <div ref={ref} className="m-screen m-orch" data-testid="orchestrator-view">
+      <BackButton onClick={props.onBack}>Sessions</BackButton>
       <header className="m-agent-head">
         <h2>Orchestrator</h2>
         <p className="m-dim">{joinDisplayParts([props.taskKey, props.taskTitle])}</p>
-        <p className="m-status">{c === null ? (view.note ?? "Loading…") : c.responding ? "Working…" : "Idle"}</p>
+        <p className="m-status">{c?.responding === true ? <><Spinner /> Working…</> : c === null ? (view.note ?? "Loading…") : "Idle"}</p>
       </header>
-      {view.note !== null && c !== null ? <div className="banner" role="note">{view.note}</div> : null}
+      {view.note !== null && c !== null ? <Banner role="note">{view.note}</Banner> : null}
       {c !== null && view.messages.length === 0 && !c.responding ? <Empty>No messages yet. The Orchestrator writes here when it supervises this task.</Empty> : null}
       <ol className="m-orch-list">
         {view.messages.map((m) => (
@@ -235,7 +230,7 @@ export function OrchestratorView(props: { bridge: KairosBridge; taskKey: string;
         ) : null}
       </ol>
       <div ref={endRef} />
-      <p className="m-access-note">Read-only on the phone. Message the Orchestrator from QChat on the {remoteHost()}.</p>
+      <p className="m-access-note">Read-only on the phone; message the Orchestrator from the task's chat on the {remoteHost()}.</p>
     </div>
   );
 }

@@ -11,6 +11,8 @@
 mod accounts; // KAI-102: walkthrough provider sign-in (M13 section 9.3).
 #[cfg(windows)]
 mod accounts_windows; // KAI-240: the same sign-in through cmd.exe.
+#[cfg(target_os = "macos")]
+mod app_menu; // The menu bar: no Close Window in the workbench, so ⌘W stays its Close pane.
 #[cfg(desktop)]
 mod commands;
 #[cfg(desktop)]
@@ -108,7 +110,14 @@ async fn open_compact_queue(webview: Webview, shell: tauri::State<'_, Shell>) ->
         .inner_size(340.0, 560.0)
         .min_inner_size(260.0, 220.0)
         .always_on_top(true);
-    guarded(builder, shell.app_origins.clone()).build().map_err(|e| IpcError::sender(format!("could not open the compact queue: {e}")))?;
+    let window = guarded(builder, shell.app_origins.clone()).build().map_err(|e| IpcError::sender(format!("could not open the compact queue: {e}")))?;
+    // A new window takes focus before its window events reach on_window_event, so its menu is set here.
+    #[cfg(target_os = "macos")]
+    if window.is_focused().unwrap_or(false) {
+        app_menu::follow_focus(app, QUEUE);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
     Ok(())
 }
 
@@ -124,59 +133,6 @@ fn focus_workbench(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<(
         return Err(IpcError::sender("the workbench window is not open"));
     }
     Ok(())
-}
-
-#[cfg(desktop)]
-/// KAI-223: Settings › Appearance › Background › Liquid Glass. `on` makes the
-/// caller's window see-through, so the apps behind show through the renderer's
-/// translucent fills at the opacity Settings sets; `off` makes it solid again.
-/// No native material goes behind the webview: over a whole window
-/// `NSGlassEffectView` draws nearly solid, and any blur re-renders with what is
-/// behind. Windows and Linux need only the same clear window. The
-/// workbench and the compact queue each set their own window. macOS only:
-/// elsewhere it fails and the renderer keeps its window layer opaque.
-#[tauri::command]
-fn window_glass(webview: Webview, shell: tauri::State<'_, Shell>, on: bool) -> Result<(), IpcError> {
-    shell.check_relay(&webview)?;
-    #[cfg(target_os = "macos")]
-    return set_see_through(&webview, on).map_err(|e| IpcError::sender(format!("window glass failed: {e}")));
-    #[cfg(not(target_os = "macos"))]
-    Err(IpcError::sender(format!("window glass ({on}) needs macOS")))
-}
-
-#[cfg(target_os = "macos")]
-/// KAI-223: every layer that can hide the apps behind, in one step on the main
-/// thread. The NSWindow: not opaque, with a clear background; its title bar stays
-/// the system's, because a transparent one moves the page up under it. The
-/// WKWebView: `drawsBackground` NO and a clear `underPageBackgroundColor`, which
-/// macOS 26 also paints under the title bar. Off restores AppKit's and WebKit's
-/// defaults, with `underPageBackgroundColor` nil so the title bar follows the
-/// page. wry's `set_background_color(None)` is no reset: it paints that color
-/// white, a white title bar in dark mode.
-fn set_see_through(webview: &Webview, on: bool) -> tauri::Result<()> {
-    webview.with_webview(move |platform| {
-        use objc2::rc::Retained;
-        use objc2::runtime::AnyObject;
-        use objc2::{class, msg_send};
-        use objc2_app_kit::{NSColor, NSWindow};
-        use objc2_foundation::NSString;
-        // SAFETY: `inner()` and `ns_window()` are the live WKWebView and its
-        // NSWindow, and `with_webview` runs this on the main thread; the
-        // selectors exist on WKWebView (macOS 12+).
-        unsafe {
-            let Some(wk) = platform.inner().cast::<AnyObject>().as_ref() else { return };
-            let Some(window) = platform.ns_window().cast::<NSWindow>().as_ref() else { return };
-            let clear = NSColor::clearColor();
-            let draws: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithBool: !on];
-            let key = NSString::from_str("drawsBackground");
-            let _: () = msg_send![wk, setValue: &*draws, forKey: &*key];
-            let _: () = msg_send![wk, setUnderPageBackgroundColor: on.then_some(&*clear)];
-            window.setOpaque(!on);
-            let background = if on { clear } else { NSColor::windowBackgroundColor() };
-            window.setBackgroundColor(Some(&background));
-            window.invalidateShadow();
-        }
-    })
 }
 
 #[cfg(desktop)]
@@ -259,6 +215,8 @@ pub fn run() {
         }))
         // KAI-118: shown from Rust only; no capability grants the webview a notification permission.
         .plugin(tauri_plugin_notification::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(|app| app_menu::menu(app, false));
     // KAI-083: serves the preview origin (M13 section 9.4); gated off by default.
     #[cfg(feature = "preview")]
     let builder = builder.register_uri_scheme_protocol(preview::SCHEME, preview::protocol);
@@ -285,6 +243,8 @@ pub fn run() {
             // KAI-174: Tauri's native drop handler reports dropped files' paths; the renderer routes them.
             // Builds without tauri/unstable report them here, builds with it in the hook below.
             WindowEvent::DragDrop(drop) => drops::forward(window, drop),
+            #[cfg(target_os = "macos")]
+            WindowEvent::Focused(true) => app_menu::follow_focus(window.app_handle(), window.label()),
             _ => {}
         })
         .on_webview_event(|webview, event| {
@@ -351,7 +311,6 @@ pub fn run() {
             notify::notification_clicks,
             open_compact_queue,
             focus_workbench,
-            window_glass,
             drops::file_drops,
             drops::dropped_file_stat,
             drops::dropped_file_read,
@@ -413,7 +372,6 @@ mod tests {
                 "allow-dropped-file-stat",
                 "allow-dropped-file-read",
                 "allow-dropped-file-write",
-                "allow-window-glass",
             ]
         );
         let capability: serde_json::Value = serde_json::from_str(WORKBENCH_CAPABILITY).unwrap();
@@ -423,14 +381,13 @@ mod tests {
     }
 
     /// Outline 3.4: the compact queue webview may use the KSP relay (which
-    /// gives it the read-only allowlist), bring the workbench forward, and set
-    /// its own window's Liquid Glass (KAI-223).
+    /// gives it the read-only allowlist) and bring the workbench forward.
     #[test]
     fn queue_capability_grants_only_the_relay_and_focus() {
         let capability: serde_json::Value = serde_json::from_str(include_str!("../capabilities/queue.json")).unwrap();
         assert_eq!(
             capability["permissions"],
-            serde_json::json!(["allow-ksp-open", "allow-ksp-send", "allow-ksp-credit", "allow-ksp-close", "allow-focus-workbench", "allow-window-glass"])
+            serde_json::json!(["allow-ksp-open", "allow-ksp-send", "allow-ksp-credit", "allow-ksp-close", "allow-focus-workbench"])
         );
         assert_eq!(capability["webviews"], serde_json::json!(["queue"]));
         assert!(capability.get("windows").is_none(), "a window grant would cover child webviews");

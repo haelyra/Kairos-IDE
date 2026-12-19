@@ -290,7 +290,7 @@ export function lintContract(text: string, role: AgentContractRole, directory: s
   }
   const section = readCliSection(text);
   if (cli !== null && section.edited !== null && section.mark !== null && section.mark !== cliDigest(builtInCli(role))) {
-    issues.push({ line: cli[0] + 1, message: "Kairos's own CLI lines changed since you edited this section. Compare it with Settings › Harness Configs › Kairos launch instructions." });
+    issues.push({ line: cli[0] + 1, message: "Kairos's own CLI lines changed since you edited this section. Compare it with Settings › Automation › Kairos launch instructions." });
   }
   all.forEach((line, index) => {
     if (!isRule(line) || inCli(index)) return;

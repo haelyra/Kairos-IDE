@@ -11,6 +11,7 @@ import { joinDisplayParts } from "@kairos/domain/format-status";
 import { channelsForClass, readNotifySettings } from "@kairos/domain/notifications";
 import { escalationNotice, orchestratorHoldSettings } from "@kairos/domain/qchat";
 import { errorCode } from "../api/analytics.js";
+import { isMissingService } from "../service-version.js";
 import type { KairosBridge } from "../bridge.js";
 import { lookingSource, onOrchestratorSettings, parseQChatState, publishLooking, QCHAT_WAIT_MS, type QChatEscalationView } from "../qchat/model.js";
 
@@ -126,8 +127,8 @@ export class OrchestratorNotifier {
         revision = state.revision;
       } catch (error) {
         if (generation !== this.#generation) return;
-        const code = errorCode(error);
-        if (code === "E_UNKNOWN_TYPE" || code === "E_IPC_DENIED" || code === "E_ROLE_FORBIDDEN") { this.#halt(); return; }
+        // An older service has nothing to watch, and a phone (E_ROLE_FORBIDDEN) may not read Queue chat.
+        if (isMissingService(error) || errorCode(error) === "E_ROLE_FORBIDDEN") { this.#halt(); return; }
         pause = RETRY_MS;
       }
       if (pause > 0) {

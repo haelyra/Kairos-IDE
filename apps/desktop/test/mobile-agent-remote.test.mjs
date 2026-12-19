@@ -23,9 +23,10 @@ import { AgentBody, SEND_LABEL, promptInputScale, promptTextSize } from "../dist
 import { DEFAULT_TERMINAL_PREFS, saveTerminalPrefs } from "../dist/renderer/mobile/preferences.js";
 import { demoBridge } from "../dist/renderer/mobile/demo-bridge.js";
 import { accessReason, allows, deviceAccess, scopedProjects } from "../dist/renderer/mobile/device-access.js";
-import { NewTaskSheet } from "../dist/renderer/queue/Sheets.js";
+import { NewAgentForm, NewAgentSheet, NewTaskForm, NewTaskSheet } from "../dist/renderer/queue/Sheets.js";
 import { TasksScreen } from "../dist/renderer/mobile/TasksScreen.js";
 import { FakeBridge, PROJECT, agentView, statusView, taskView } from "./fake-bridge.mjs";
+import { agentChipItems, menuSection } from "./sheet-frame.mjs";
 
 async function until(predicate, what, ms = 5_000) {
   const deadline = Date.now() + ms;
@@ -88,15 +89,19 @@ test("the agent screen on a steady live link shows status, attention with Dismis
   const titled = renderToStaticMarkup(createElement(AgentBody, {
     bridge, agentId: MOCK_IDS.agents[0], state: { ...agent.current, vm: { ...vm, agent: { ...vm.agent, title: "Check the pairing page" } } }, device, now: Date.now(), onBack() {}, onRetry() {},
     terminal: { handle: null, leaseHeld: false, ended: false, handleRef() {}, onLeaseChange() {}, onExit() {} },
-  }));
+  }));  const fromList = renderToStaticMarkup(createElement(AgentBody, {
+    bridge, agentId: MOCK_IDS.agents[0], state: { ...agent.current, vm }, device, now: Date.now(), onBack() {}, backTo: "Agents", onRetry() {},
+    terminal: { handle: null, leaseHeld: false, ended: false, handleRef() {}, onLeaseChange() {}, onExit() {} },
+  }));  assert.match(fromList, /aria-label="Back to Agents"/, "an agent opened from the Agent tab's list goes back to it");
+
   assert.match(titled, /<span class="m-line-task">Tailscale remote access<\/span><span class="m-line-agent"> · Check the pairing page<\/span>/);
   assert.match(titled, /<span class="m-dim">[A-Z][a-z]+ · <\/span><span data-testid="agent-status">needs approval/, "its CLI moves to the status line");
-  assert.match(html, /^<div class="[^"]*m-agent-screen[^"]*"><div class="m-agent-line"><button class="m-back" aria-label="Back to Tasks">/, "that line is the first one");
-  assert.match(html, /<\/h2><button type="button" class="m-fold" aria-label="Hide task info"[^>]*aria-expanded="true"/, "KAI-158: the arrow that folds the task info");
+  assert.match(html, /^<div class="[^"]*m-agent-screen[^"]*"><div class="m-agent-line"><button data-slot="icon-button"[^>]*aria-label="Back to Tasks"[^>]*class="[^"]*m-back/, "that line is the first one");
+  assert.match(html, /<\/h2><button data-slot="icon-button"[^>]*aria-label="Hide task info"[^>]*class="[^"]*m-fold"[^>]*aria-expanded="true"/, "KAI-158: the arrow that folds the task info");
   assert.match(html, /data-testid="agent-status">needs approval · \d+ [a-z]+</);
-  assert.match(html, /Needs attention/);
+  assert.doesNotMatch(html, /<h3>Needs attention/, "the status line already says it needs you");
   assert.match(html, /Run `pnpm run ci:quick` in the lane worktree\?/);
-  assert.match(html, />Dismiss<\/button>/, "Respond may dismiss");
+  assert.match(html, />Dismiss<\/span><\/button>/, "Respond may dismiss");
   assert.match(html, /class="terminal-wrap"/);
   assert.match(html, /Read-only\. Needs Operate access: change it under Devices on your Mac\./);
   assert.doesNotMatch(html, new RegExp(SEND_LABEL));
@@ -124,11 +129,11 @@ test("Operate shows the ⏎ prompt line and Take control; Observe hides Dismiss 
   }));
   const operate = render({ kind: "remote", access: "operate", projectScope: "all", online: true });
   assert.match(operate, new RegExp(`>${SEND_LABEL}</button>`));
-  assert.match(operate, />Take control<\/button>/);
-  assert.match(operate, />Dismiss<\/button>/);
+  assert.match(operate, />Take control<\/span><\/button>/);
+  assert.match(operate, />Dismiss<\/span><\/button>/);
   assert.match(operate, /Waiting on the ci:quick approval<\/span> <span class="m-dim">activity · 2 min/, "latest summary with source and age");
   const observe = render({ kind: "remote", access: "observe", projectScope: "all", online: true });
-  assert.doesNotMatch(observe, />Dismiss<\/button>/);
+  assert.doesNotMatch(observe, />Dismiss<\/span><\/button>/);
   assert.match(observe, /Needs Respond access: change it under Devices on your Mac\./);
   const demo = render(deviceAccess(demoBridge()));
   assert.match(demo, /Demo data: pair with your Mac to use this\./);
@@ -246,18 +251,19 @@ test("New task on the phone is the desktop's NewTaskSheet; without Operate its l
   const bridge = taskBridge();
   const model = new ListModel(bridge);
   await model.load();
-  const sheet = (extra) => renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model, projectId: "p1", projectName: "Kairos", onClose() {}, ...extra }));
+  const props = { bridge, model, projectId: "p1", projectName: "Kairos", onClose() {}, defaultOptionsOpen: true };
+  const sheet = (extra) => renderToStaticMarkup(createElement(NewTaskForm, { ...props, ...extra }));
+  assert.equal(NewTaskSheet(props).props.title, "New task in Kairos");
   const desktop = sheet({});
-  assert.match(desktop, /New task in Kairos/);
-  assert.match(desktop, /Launch an agent now/);
+  assert.match(desktop, /<label for="[^"]+" class="ui-check-label">Start an agent<\/label>/);
   const operate = sheet({ canLaunch: true });
   assert.equal(operate, desktop, "Operate gets the desktop sheet unchanged");
   const respond = sheet({ canLaunch: false, launchNote: "Launching an agent needs Operate access: change it under Devices on your Mac." });
-  assert.match(respond, /New task in Kairos/);
   assert.match(respond, /aria-label="Task prompt"/);
-  assert.doesNotMatch(respond, /Launch an agent now/);
+  assert.doesNotMatch(respond, /Start an agent/);
+  assert.doesNotMatch(respond, /aria-label="Agent: /, "no agent menu without a launch");
   assert.match(respond, /Launching an agent needs Operate access: change it under Devices on your Mac\./);
-  assert.match(respond, /Create Task ⌘↩/);
+  assert.match(respond, /Create task/);
 });
 
 test("the phone's Tasks screen offers New task by access level", async () => {
@@ -267,15 +273,15 @@ test("the phone's Tasks screen offers New task by access level", async () => {
   const withControl = (access) => ({ ksp: bridge.ksp, daemon: bridge.daemon, security: bridge.security, control: {
     state: { state: "online", whoami: { access, project_scope: "all" } }, lastWhoami: null, onState: () => () => {} } });
   const render = (b) => renderToStaticMarkup(createElement(TasksScreen, { bridge: b, model, selectedAgentId: null, onOpenAgent() {} }));
-  assert.match(render(withControl("respond")), />New task<\/button>/);
+  assert.match(render(withControl("respond")), />New task<\/span><\/button>/);
   const observe = render(withControl("observe"));
-  assert.doesNotMatch(observe, />New task<\/button>/);
+  assert.doesNotMatch(observe, />New task<\/span><\/button>/);
   assert.match(observe, /New task: Needs Respond access: change it under Devices on your Mac\./);
   assert.doesNotMatch(render(bridge), /New task/, "the desktop's own bridge keeps its rail's New Task");
 });
 
 // KAI-094 lane D round 3: New agent on an existing task, Operate only, through the desktop's sheet.
-test("the phone's Tasks screen offers New Agent on each task at Operate only, and its sheet is the desktop's launch form", async () => {
+test("the phone's Tasks screen offers New Agent on a tapped task at Operate only, and its sheet is the desktop's launch form", async () => {
   const bridge = taskBridge();
   const empty = taskView({ task_id: "t-empty", title: "Empty task", agents: [] });
   const busy = taskView({ task_id: "t-busy", title: "Busy task", agents: [agentView({ agent_id: "a-1", task_id: "t-busy" })] });
@@ -286,24 +292,52 @@ test("the phone's Tasks screen offers New Agent on each task at Operate only, an
   assert.equal(model.current.phase, "ready", String(model.current.error));
   const withControl = (access) => ({ ksp: bridge.ksp, daemon: bridge.daemon, security: bridge.security, control: {
     state: { state: "online", whoami: { access, project_scope: "all" } }, lastWhoami: null, onState: () => () => {} } });
-  const render = (b) => renderToStaticMarkup(createElement(TasksScreen, { bridge: b, model, selectedAgentId: null, onOpenAgent() {} }));
+  const render = (b) => renderToStaticMarkup(createElement(TasksScreen, { bridge: b, model, selectedAgentId: null, onOpenAgent() {}, initialSelectedTaskId: "t-empty" }));
   const count = (html, re) => (html.match(re) ?? []).length;
+  // The sheet the button opens: the desktop's NewAgentSheet, with the agent menu (provider, model, effort).
+  const props = { bridge, task: empty, onClose() {}, onLaunched() {}, onPhase() {} };
+  assert.equal(NewAgentSheet(props).props.title, "New agent on Empty task");
+  const sheet = renderToStaticMarkup(createElement(NewAgentForm, props));
+  assert.match(sheet, /aria-label="Agent: [^"]+"/);
+  const chip = await agentChipItems(bridge);
+  for (const section of ["Agent", "Model", "Effort"]) assert.ok(menuSection(chip.items, section).length > 0, section);
+  assert.match(sheet, />Launch</);
   // KAI-114: the desktop rail's TaskCard, so its New Agent button, one per task.
   const operate = render(withControl("operate"));
-  assert.equal(count(operate, /<span>New Agent<\/span>/g), 2, "one per task, under the agents list too");
+  const newAgent = />New agent<\/span>/g;
+  // A card shows New agent once it is selected (a tap): here the task with no agents.
+  assert.equal(count(operate, newAgent), 1, "on the tapped task");
   for (const access of ["respond", "observe"]) {
     const html = render(withControl(access));
-    assert.equal(count(html, /<span>New Agent<\/span>/g), 0, access);
-    assert.equal(count(html, /New Agent: Needs Operate access: change it under Devices on your Mac\./g), 2, `${access}: the reason on each task instead`);
+    assert.equal(count(html, newAgent), 0, access);
+    assert.equal(count(html, /New agent: Needs Operate access: change it under Devices on your Mac\./g), 1, `${access}: the reason in its place`);
   }
-  assert.equal(count(render(bridge), /<span>New Agent<\/span>/g), 2, "the desktop's own bridge launches like its rail");
-  // The sheet the button opens: the desktop's NewAgentSheet, with provider, model, and effort.
-  const { NewAgentSheet } = await import("../dist/renderer/queue/Sheets.js");
-  const sheet = renderToStaticMarkup(createElement(NewAgentSheet, { bridge, task: empty, onClose() {}, onLaunched() {} }));
-  assert.match(sheet, /New agent on Empty task/);
-  assert.match(sheet, /aria-label="Provider"/);
-  assert.match(sheet, /Start the agent with this prompt|Kairos runs the installed CLI/);
-  assert.match(sheet, /Launch ⌘↩/);
+  assert.equal(count(render(bridge), newAgent), 1, "the desktop's own bridge launches like its rail");
+});
+
+// A task that already has agents shows New agent once it is selected, as a click selects it on the desktop.
+test("a tapped task card shows its New agent; a selected task that leaves the list is no longer selected", async () => {
+  const bridge = taskBridge();
+  const busy = taskView({ task_id: "t-busy", title: "Busy task", agents: [agentView({ agent_id: "a-1", task_id: "t-busy" })] });
+  const other = taskView({ task_id: "t-other", title: "Other task", agents: [agentView({ agent_id: "a-2", task_id: "t-other" })] });
+  let tasks = [busy, other];
+  bridge.on("task.list", async () => ({ tasks, next_cursor: null }));
+  bridge.on("task.get", async ({ task_id }) => ({ task: tasks.find((t) => t.task_id === task_id) ?? busy }));
+  const model = new ListModel(bridge);
+  await model.load();
+  assert.equal(model.current.phase, "ready", String(model.current.error));
+  const render = (initialSelectedTaskId) => renderToStaticMarkup(createElement(TasksScreen, { bridge, model, selectedAgentId: null, onOpenAgent() {}, initialSelectedTaskId }));
+  const newAgent = />New agent<\/span>/g;
+  const cardOf = (html, title) => html.slice(html.indexOf(`>${title}<`), html.indexOf(">Completed<"));
+  assert.equal((render(null).match(newAgent) ?? []).length, 0, "nothing selected: cards with agents keep New agent out of the way");
+  const tapped = render("t-busy");
+  assert.equal((tapped.match(newAgent) ?? []).length, 1, "the tapped card, and only it");
+  assert.ok(tapped.indexOf(">New agent<") > tapped.indexOf(">Busy task<") && tapped.indexOf(">New agent<") < tapped.indexOf(">Other task<"), "on the tapped card");
+  assert.ok(cardOf(tapped, "Other task").indexOf(">New agent<") < 0);
+  // The task completes elsewhere and leaves the open list: no card stays selected.
+  tasks = [other];
+  await model.load();
+  assert.equal((render("t-busy").match(newAgent) ?? []).length, 0, "a selection of a task no longer listed is cleared");
 });
 
 test("the phone's sheets size to the visible area above the keyboard", async () => {
@@ -321,12 +355,12 @@ test("the phone's sheets size to the visible area above the keyboard", async () 
   assert.equal(typeof trackVisualViewport(undefined, { setProperty() {} }), "function");
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../src/renderer/mobile/mobile.css", import.meta.url), "utf8");
-  assert.match(css, /\.m-shell \.fq-sheet-backdrop \{[^}]*height: var\(--m-viewport-h, 100dvh\)/);
-  assert.match(css, /\.m-shell \.fq-sheet \.fq-row-end \{[^}]*position: sticky; bottom: 0;/);
-  assert.match(css, /\.m-shell \.fq-launch-row \{ flex-direction: column; \}/);
+  // A sheet is a ui/Dialog in a portal on <body>, outside .m-shell, so the rules select on body:has(.m-shell).
+  assert.match(css, /body:has\(\.m-shell\) \.fq-sheet \{[^}]*top: var\(--m-viewport-top, 0\);[^}]*height: var\(--m-viewport-h, 100dvh\)/);
+  assert.match(css, /body:has\(\.m-shell\) \.fq-sheet \.fq-row-end \{[^}]*position: sticky; bottom: calc\(-1 \* var\(--dialog-body-pad-bottom\)\);/, "stuck on the sheet's bottom edge, not inside its padding");
+  assert.match(css, /body:has\(\.m-shell\) \.fq-launch-row \{ flex-direction: column; \}/);
   // The tab bar covered the sheet's Create row on the device (2026-12-02): hidden while a sheet is open.
-  assert.match(css, /\.m-shell:has\(\.fq-sheet-backdrop\) \.m-tabs \{ display: none; \}/);
-  assert.match(css, /\.m-shell \.fq-sheet-backdrop \{[^}]*z-index: 1000;/);
+  assert.match(css, /body:has\(\.m-shell\):has\(\.fq-sheet\) \.m-tabs \{ display: none; \}/);
 });
 
 // KAI-114: the phone switches projects from the top bar's project name, and sorts
@@ -347,13 +381,20 @@ test("the phone's top bar switches projects and the Tasks screen sorts like the 
   const { MobileShell } = await import("../dist/renderer/mobile/MobileShell.js");
   const shell = renderToStaticMarkup(createElement(MobileShell, { bridge: withControl, model, selectedAgentId: null, onOpenAgent() {}, onCloseAgent() {},
     drafts: { files: null, fileContents: {}, plans: [], evidence: [], library: [], canvases: [], reviews: [] }, demo: false, initialTab: "tasks" }));
-  assert.match(shell, /<select aria-label="Project: Kairos"/);
-  assert.match(shell, /<option value="p2">Focus Queue<\/option>/);
+  assert.match(shell, /aria-label="Project: Kairos\. Switch project"[^>]*aria-haspopup="menu"/, "the title is the project menu");
+  assert.doesNotMatch(shell, /m-top-title">Tasks</, "the tab bar names the tab; the title names the project");
+  const { phoneProjectItems } = await import("../dist/renderer/mobile/MobileShell.js");
+  const picked = [];
+  const items = phoneProjectItems([{ project_id: "p1", name: "Kairos" }, other], "p1", (id) => picked.push(id));
+  assert.deepEqual(items.map((i) => [i.label, i.checked]), [["Kairos", true], ["Focus Queue", false]]);
+  items[1].onSelect();
+  assert.deepEqual(picked, ["p2"]);
   assert.doesNotMatch(shell, /role="tablist" aria-label="Projects"/, "no horizontal project strip");
   const screen = renderToStaticMarkup(createElement(TasksScreen, { bridge: withControl, model, selectedAgentId: null, onOpenAgent() {} }));
-  assert.ok(screen.indexOf(">New task</button>") < screen.indexOf('class="m-sort"'), "New task on the left, Sort on the right");
-  assert.match(screen, /<option value="priority">Priority<\/option>/);
-  assert.match(screen, /<option value="updated">Recently updated<\/option>/);
+  assert.ok(screen.indexOf(">New task</span></button>") < screen.indexOf('aria-label="Order: Queue order"'), "New task on the left, the order menu on the right");
+  const { sortItems } = await import("../dist/renderer/mobile/TasksScreen.js");
+  const orders = sortItems(["queue", "priority", "updated"], "queue", () => {});
+  assert.deepEqual(orders.filter((i) => i.kind === "radio").map((i) => [i.label, i.checked]), [["Queue order", true], ["Priority", false], ["Recently updated", false]]);
   assert.ok(screen.indexOf("Older task") < screen.indexOf("Newer task"), "queue order by default");
   globalThis.localStorage = { getItem: () => "updated", setItem() {} };
   try {
@@ -371,8 +412,8 @@ test("KAI-240: the phone says over the terminal why messages do not reach the ag
     terminal: { handle: null, leaseHeld: false, ended: false, handleRef() {}, onLeaseChange() {}, onExit() {} },
   }));
   const html = render({ messages_waiting: { count: 2, text }, hooks_off: off });
-  assert.ok(html.includes(`data-messages-waiting="2">${text}</div>`), "a phone that only reads sees it too");
-  assert.match(html, /<div class="terminal-over"><div class="agent-notice-lines">.*data-hooks-off="after_turn">Messages may wait: run <code[^>]*>fix it<\/code>\.<\/div><\/div><button type="button" aria-expanded="false"/);
+  assert.ok(html.includes(`data-messages-waiting="2">${text}</p>`), "a phone that only reads sees it too");
+  assert.match(html, /<div class="terminal-over"><div class="agent-notice-lines">.*data-hooks-off="after_turn">Messages may wait: run <code class="agent-notice-command">fix it<\/code>\.<\/p><\/div><button[^>]*aria-expanded="false"/);
   assert.deepEqual(noticeWords({ messages_waiting: { count: 2, text }, hooks_off: off }), ["2 messages waiting", "messages may wait"]);
   assert.doesNotMatch(render({}), /agent-notice-lines/);
 });
@@ -388,19 +429,19 @@ test("KAI-158: Chat on the phone follows Settings › Appearance › Agent view;
   const observe = { ...operate, access: "observe" };
   // Terminal stays the default, with the switch above it.
   const terminal = render(operate, { provider: "claude" });
-  assert.match(terminal, /aria-pressed="false"[^>]*>Chat<\/button><button[^>]*aria-pressed="true"[^>]*>Terminal</);
+  assert.match(terminal, /aria-checked="false"[^>]*><span class="ui-segmented-label">Chat<\/span><\/button><button[^>]*aria-checked="true"[^>]*><span class="ui-segmented-label">Terminal</);
   assert.doesNotMatch(terminal, /class="chat/);
-  assert.match(terminal, />Take control<\/button>/);
+  assert.match(terminal, />Take control<\/span><\/button>/);
 
   chatPrefs.update({ view: "chat", size: 18 });
   const chat = render(operate, { provider: "claude" });
-  assert.match(chat, /aria-pressed="true"[^>]*>Chat</);
+  assert.match(chat, /aria-checked="true"[^>]*><span class="ui-segmented-label">Chat</);
   assert.match(chat, /class="agent-surface chat-on"/);
   assert.match(chat, /--chat-size:18px/);
-  assert.match(chat, /placeholder="Message the agent" aria-label="Message the agent"/);
+  assert.match(chat, /placeholder="Message Claude" aria-label="Message Claude"/);
   assert.match(chat, /class="terminal-reflow"/, "the terminal stays mounted under the chat, at the Mac's size");
   assert.doesNotMatch(chat, /Take control/, "raw keys belong to the terminal view");
-  assert.match(render(operate, { provider: "claude" }, { leaseHeld: true }), />Release<\/button>/, "the keyboard can be handed back");
+  assert.match(render(operate, { provider: "claude" }, { leaseHeld: true }), />Release<\/span><\/button>/, "the keyboard can be handed back");
 
   const reader = render(observe, { provider: "claude" });
   assert.match(reader, /role="log" aria-label="Conversation"/, "a phone that only reads sees the chat");
@@ -409,5 +450,5 @@ test("KAI-158: Chat on the phone follows Settings › Appearance › Agent view;
 
   const plain = render(operate, { provider: "generic" });
   assert.doesNotMatch(plain, /agent-view-switch|chat-on/, "a plain command always shows its terminal");
-  assert.match(plain, />Take control<\/button>/);
+  assert.match(plain, />Take control<\/span><\/button>/);
 });

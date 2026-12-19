@@ -15,6 +15,15 @@ import { createScheduleState } from "./demo-schedules.mjs";
 import { createQChatState } from "./demo-qchat.mjs";
 import { invalid, Refusal, refuse, sha256Hex } from "./demo-errors.mjs";
 
+/** kairosd's rule (@kairos/domain placement.ts titleFromPrompt): the first nonblank line, at most 80 characters, cut at a word. */
+function titleFromPrompt(prompt) {
+  const line = prompt.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).find((l) => l.length > 0) ?? "";
+  if (line.length <= 80) return line;
+  const cut = line.slice(0, 80);
+  const space = cut.lastIndexOf(" ");
+  return `${(space >= 40 ? cut.slice(0, space) : cut).replace(/[\s.,;:-]+$/, "")}…`;
+}
+
 const OPEN = ["backlog", "in-progress", "qa"];
 const STATUSES = [...OPEN, "resolved", "cancelled"];
 const PRIORITIES = ["critical", "high", "medium", "low"];
@@ -24,7 +33,7 @@ const MAX_CONTROL_BODY = 262_144;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TASK_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LIMITS = { max_control_body: MAX_CONTROL_BODY, max_binary_body: 1_048_576, client_window: 2_097_152, max_requests_in_flight: 64, max_list_limit: 500, max_subscriptions: 4, max_input_payload: 65_536 };
-const REMEDIATION = "kairosd is not running. This is the demo's failed-start state; Retry starts it.";
+const REMEDIATION = "The Kairos service is not running. This is the demo's failed-start state; Retry starts it.";
 
 const hex = (length) => Array.from(globalThis.crypto.getRandomValues(new Uint8Array(length)), (byte) => (byte & 15).toString(16)).join("");
 const schema = (condition, pointer, message = `the request body does not match its schema at ${pointer}`) => {
@@ -62,6 +71,7 @@ export function createDemoDaemon(options = {}) {
     streamMs = 120,
     daemonState = "ready",
     empty = false,
+    idle = false,
     hostAttention = false,
     sessions: sessionCount = 0,
     tones = false,
@@ -84,7 +94,8 @@ export function createDemoDaemon(options = {}) {
   // ---------------------------------------------------------------- state
   let drainStarted = false;
   const notices = new Map(); // KAI-240: messages_waiting and hooks_off, on agent.get only, as in kairosd
-  const fixtures = createFixtures({ now, empty, hostAttention, sessions: sessionCount, tones, providers, allProject, nodes });
+  const fixtures = createFixtures({ now, empty, idle, hostAttention, sessions: sessionCount, tones, providers, allProject, nodes });
+
   const projects = new Map(fixtures.projects.map((row) => [row.project_id, { ...row }]));
   const repositories = new Map(fixtures.repositories.map((row) => [row.project_id, { ...row }]));
   const tasks = new Map(fixtures.tasks.map((row) => [row.task_id, { ...row }]));
@@ -474,6 +485,13 @@ export function createDemoDaemon(options = {}) {
         return { op: "acknowledge", attention_id: record.attention_id, acknowledged_at: record.acknowledged_at, resolution: record.resolution, changed };
       });
     },
+    // KAI-103: kairosd saves the launch prompt and names blank fields with a model. The demo has no
+    // model, so it records nothing and names nothing, the way kairosd answers with naming off.
+    "prompt.record": (body) => {
+      for (const field of ["task_id", "prompt"]) schema(body[field] !== undefined, `/${field}`);
+      taskOf(body.task_id);
+      return { task_id: body.task_id, agent_id: body.agent_id ?? null, proactive_extraction: false, agent_activity: false, prompt_saved: false, naming: false, replayed: false };
+    },
     "status.feedback": (body) => {
       for (const field of ["agent_id", "verdict", "correct", "note", "surface", "shown"]) schema(body[field] !== undefined, `/${field}`);
       schema(["wrong", "right"].includes(body.verdict), "/verdict");
@@ -482,8 +500,31 @@ export function createDemoDaemon(options = {}) {
       feedback.push({ feedback_id: feedbackId, ...structuredClone(body) });
       return { feedback_id: feedbackId, observation_cursor: null };
     },
-    "session.create": (body) => mutate("session.create", body, ["task_id", "agent_id", "provider", "provider_options", "cols", "rows", "title", "description"], () => {
+    "session.create": (body) => mutate("session.create", body, ["task_id", "agent_id", "provider", "provider_options", "cols", "rows", "title", "description", "placement"], () => {
       checkAgentLabels(body);
+      // New task's launch: kairosd places the prompt (a named task, or a new task titled from its first line).
+      let placement;
+      if (body.task_id === undefined && body.placement !== undefined) {
+        // The demo has no provider CLIs installed, so a placed Codex launch gets a stand-in path.
+        if (body.provider === "codex" && typeof body.provider_options?.binary !== "string") body = { ...body, provider_options: { ...body.provider_options, binary: "/usr/local/bin/codex" } };
+        const place = body.placement;
+        schema(typeof place.prompt === "string" && place.prompt.trim() !== "", "/placement/prompt");
+        let task = typeof place.task_id === "string" ? taskOf(place.task_id) : null;
+        const created = task === null;
+        if (task === null) {
+          const project = projectOf(place.project_id);
+          const taskId = uuidv7();
+          const at = iso();
+          const title = titleFromPrompt(place.prompt);
+          task = { task_id: taskId, project_id: project.project_id, key: `KAI-${100 + tasks.size}`, title, status: "in-progress", order_key: taskId,
+            revision: 0, summary: null, priority: "medium", pinned: false, created_at: at, updated_at: at };
+          tasks.set(taskId, task);
+          files.addRoot(`task:${taskId}`, newTaskFiles(task, project));
+          emit("task.created", { type: "task", id: taskId }, wireTask(task));
+        }
+        placement = { task_id: task.task_id, task_key: task.key, task_title: task.title, task_created: created, reason: created ? "no-task" : "matched-task" };
+        body = { ...body, task_id: task.task_id };
+      }
       for (const field of ["task_id", "provider", "provider_options"]) schema(body[field] !== undefined, `/${field}`);
       schema(Number.isInteger(body.cols) && body.cols >= 2, "/cols");
       schema(Number.isInteger(body.rows) && body.rows >= 1, "/rows");
@@ -517,7 +558,7 @@ export function createDemoDaemon(options = {}) {
       later(() => emit("session.state_changed", { type: "session", id: key.session_id }, {
         session_id: key.session_id, agent_id: agent.agent_id, task_id: task.task_id, runtime_id: agent.status_runtime.runtime_id, runtime_epoch: 1,
         from: "created", to: "starting", terminating: false, source: "process", channel: "kairosd:process", observed_at: now() }));
-      return { ...key, created, agent_id: agent.agent_id };
+      return { ...key, created, agent_id: agent.agent_id, ...(placement !== undefined ? { placement } : {}) };
     }),
     "session.terminate": (body) => mutate("session.terminate", body, ["session_id", "runtime_epoch", "grace_ms"], () => {
       schema(Number.isInteger(body.grace_ms) && body.grace_ms >= 0 && body.grace_ms <= 30_000, "/grace_ms");
@@ -652,6 +693,147 @@ export function createDemoDaemon(options = {}) {
   // KAI-154: with the Orchestrator's tab, watch turn, live view, and Needs-you cards.
   Object.assign(handlers, createQChatState({ now, iso, uuidv7, tasks, ids: IDS }));
 
+  // ---------------------------------------------------------------- KAI-298 demo vault (begin)
+  // The Project Vault (Review › Vault and the Vault Manager). Each project starts with a few
+  // entries, one agent request and an audit log; values live only here. The password of a
+  // protected vault is "demo". `daemon.vault.set(projectId, { empty, locked, protection })` reshapes
+  // one project's vault before the app reads it (scenarios.vault.mjs).
+  const vaultDemo = (() => {
+    const vaults = new Map();
+    const PASSWORD = "demo";
+    const ago = (minutes) => new Date(now() - minutes * 60_000).toISOString();
+    const entry = (key, kind, value, description, uses, lastUsedMinutes) => ({
+      value,
+      meta: { key, kind, description, has_value: true, value_length: value.length, created_at: ago(9_000), updated_at: ago(2_000), last_used_at: lastUsedMinutes === null ? null : ago(lastUsedMinutes), use_count: uses },
+    });
+    const seed = () => ({
+      protection: "standard", locked: false, auto_lock_minutes: 30,
+      entries: new Map([
+        entry("OPENAI_API_KEY", "secret", "sk-proj-demo-not-a-real-key", "Evals and the summarizer", 14, 35),
+        entry("GITHUB_TOKEN", "secret", "ghp_demo_not_a_real_token", "Opens pull requests from release jobs", 3, 600),
+        entry("DATABASE_URL", "secret", "postgres://kairos:demo@localhost:5432/kairos", "", 0, null),
+        entry("NODE_ENV", "env", "production", "", 22, 12),
+        entry("LOG_LEVEL", "env", "info", "Raise to debug when tracing a run", 5, 240),
+      ].map((e) => [e.meta.key, e])),
+      requests: [{ request_id: uuidv7(), key: "SENTRY_DSN", kind: "secret", reason: "Report crashes from the release build to Sentry.", agent_id: IDS.agents.working, task_key: "KAI-091", requested_at: ago(4) }],
+      audit: [
+        { action: "exec", keys: ["OPENAI_API_KEY"], command: "npm run eval -- --suite smoke", exit_code: 0, redactions: 2, minutes: 35 },
+        { action: "request", keys: ["SENTRY_DSN"], command: null, exit_code: null, redactions: 0, minutes: 4 },
+        { action: "exec_denied", keys: ["STRIPE_SECRET_KEY"], command: "node scripts/charge.mjs", exit_code: null, redactions: 0, minutes: 90, denied: "STRIPE_SECRET_KEY is not in the vault" },
+        { action: "reveal", keys: ["GITHUB_TOKEN"], command: null, exit_code: null, redactions: 0, minutes: 300, desktop: true },
+        { action: "exec", keys: ["GITHUB_TOKEN", "NODE_ENV"], command: "gh pr create --fill", exit_code: 1, redactions: 1, minutes: 600 },
+      ].map((a) => ({ id: uuidv7(), at: ago(a.minutes), action: a.action, actor_role: a.desktop === true ? "desktop" : "hook", agent_id: a.desktop === true ? null : IDS.agents.working,
+        task_key: a.desktop === true ? null : "KAI-091", keys: a.keys, command: a.command, exit_code: a.exit_code, redactions: a.redactions, denied_reason: a.denied ?? null })),
+    });
+    const of = (projectId) => {
+      schema(typeof projectId === "string", "/project_id");
+      if (!vaults.has(projectId)) vaults.set(projectId, seed());
+      return vaults.get(projectId);
+    };
+    const statusOf = (projectId) => {
+      const v = of(projectId);
+      const metas = [...v.entries.values()].map((e) => e.meta);
+      return {
+        project_id: projectId, protection: v.protection, locked: v.locked, unlocked_until: v.locked || v.protection === "standard" ? null : new Date(now() + v.auto_lock_minutes * 60_000).toISOString(),
+        auto_lock_minutes: v.auto_lock_minutes, entry_count: metas.length, secret_count: metas.filter((m) => m.kind === "secret").length, env_count: metas.filter((m) => m.kind === "env").length,
+        system_password_supported: true, pending_requests: structuredClone(v.requests),
+      };
+    };
+    const open = (projectId) => {
+      if (of(projectId).locked) refuse("E_VAULT_LOCKED", "the vault is locked; unlock it in Kairos (Project Review › Vault)");
+      return of(projectId);
+    };
+    const audit = (projectId, action, keys = []) => of(projectId).audit.unshift({ id: uuidv7(), at: iso(), action, actor_role: "desktop", agent_id: null, task_key: null, keys, command: null, exit_code: null, redactions: 0, denied_reason: null });
+    const commandId = (body) => schema(typeof body.command_id === "string" && UUID_V7.test(body.command_id), "/command_id", "command_id must be a lowercase UUIDv7");
+    const list = (projectId) => [...open(projectId).entries.values()].map((e) => structuredClone(e.meta)).sort((a, b) => a.key.localeCompare(b.key));
+    const handlersOut = {
+      "vault.status": (body) => ({ status: statusOf(body.project_id) }),
+      "vault.list": (body) => ({ status: statusOf(body.project_id), entries: list(body.project_id).filter((m) => body.kind === undefined || m.kind === body.kind) }),
+      "vault.reveal": (body) => {
+        const e = open(body.project_id).entries.get(body.key) ?? refuse("E_NOT_FOUND", `${body.key} is not in the vault`);
+        audit(body.project_id, "reveal", [body.key]);
+        return { key: body.key, kind: e.meta.kind, value: e.value, reveal_seconds: 30 };
+      },
+      "vault.set": (body) => {
+        commandId(body);
+        const v = open(body.project_id);
+        const prior = v.entries.get(body.key);
+        const value = body.value ?? prior?.value ?? "";
+        const meta = { ...(prior?.meta ?? { created_at: iso(), last_used_at: null, use_count: 0 }), key: body.key, kind: body.kind ?? prior?.meta.kind ?? "secret",
+          description: body.description ?? prior?.meta.description ?? "", has_value: value !== "", value_length: value.length, updated_at: iso() };
+        v.entries.set(body.key, { value, meta });
+        v.requests = v.requests.filter((r) => r.key !== body.key);
+        audit(body.project_id, "set", [body.key]);
+        return { status: statusOf(body.project_id), entry: structuredClone(meta) };
+      },
+      "vault.delete": (body) => {
+        commandId(body);
+        const deleted = open(body.project_id).entries.delete(body.key);
+        if (deleted) audit(body.project_id, "delete", [body.key]);
+        return { status: statusOf(body.project_id), deleted };
+      },
+      "vault.import_env": (body) => {
+        commandId(body);
+        const v = open(body.project_id);
+        let imported = 0;
+        let skipped = 0;
+        for (const item of body.entries) {
+          if (v.entries.has(item.key) && body.overwrite !== true) { skipped += 1; continue; }
+          const kind = item.kind ?? (/TOKEN|KEY|SECRET|PASSWORD/i.test(item.key) ? "secret" : "env");
+          v.entries.set(item.key, entry(item.key, kind, item.value, item.description ?? "", 0, null));
+          imported += 1;
+        }
+        audit(body.project_id, "import", body.entries.map((i) => i.key));
+        return { status: statusOf(body.project_id), imported, skipped, entries: list(body.project_id) };
+      },
+      "vault.configure": (body) => {
+        commandId(body);
+        const v = open(body.project_id);
+        if (v.protection !== "standard" && body.protection !== v.protection && body.current_password !== PASSWORD) refuse("E_VAULT_PASSWORD", "the current password is wrong");
+        v.protection = body.protection;
+        if (body.auto_lock_minutes !== undefined) v.auto_lock_minutes = body.auto_lock_minutes;
+        audit(body.project_id, "configure");
+        return { status: statusOf(body.project_id) };
+      },
+      "vault.unlock": (body) => {
+        commandId(body);
+        const v = of(body.project_id);
+        if (body.password !== PASSWORD) refuse("E_VAULT_PASSWORD", "That password is not right.");
+        v.locked = false;
+        audit(body.project_id, "unlock");
+        return { status: statusOf(body.project_id) };
+      },
+      "vault.lock": (body) => {
+        commandId(body);
+        const v = of(body.project_id);
+        if (v.protection !== "standard") v.locked = true;
+        audit(body.project_id, "lock");
+        return { status: statusOf(body.project_id) };
+      },
+      "vault.dismiss_request": (body) => {
+        commandId(body);
+        const v = of(body.project_id);
+        v.requests = v.requests.filter((r) => r.request_id !== body.request_id);
+        audit(body.project_id, "dismiss_request");
+        return { status: statusOf(body.project_id) };
+      },
+      "vault.audit": (body) => ({ entries: structuredClone(of(body.project_id).audit.slice(0, body.limit ?? 100)) }),
+    };
+    return {
+      handlers: handlersOut,
+      /** Reshapes one project's vault: `empty` drops entries, requests and the log; `locked` and `protection` set its lock. */
+      set(projectId, options = {}) {
+        const v = of(projectId);
+        if (options.empty === true) { v.entries.clear(); v.requests = []; v.audit = []; }
+        if (options.requests === false) v.requests = [];
+        if (options.protection !== undefined) v.protection = options.protection;
+        if (options.locked !== undefined) v.locked = options.locked && v.protection !== "standard";
+      },
+    };
+  })();
+  Object.assign(handlers, vaultDemo.handlers);
+  // ---------------------------------------------------------------- KAI-298 demo vault (end)
+
   function resolve(record, resolution) {
     const at = iso();
     Object.assign(record, { resolved_at: at, resolution, updated_at: at });
@@ -765,6 +947,8 @@ export function createDemoDaemon(options = {}) {
       notices.set(agentId, fields);
       emit("schedule.updated", { type: "schedule", id: uuidv7() }, { task_id: agentOf(agentId).task_id, action: "resume", state: "pending", revision: 1 });
     },
+    /** KAI-298: reshapes a project's demo vault (see the demo vault block above). */
+    vault: { set: vaultDemo.set },
     transcriptTail: (sessionId) => sessions.get(sessionId)?.tail ?? "",
     /** A session's daemon-side view (dims, state, head_seq), or null. */
     sessionView: (sessionId) => sessions.get(sessionId)?.view() ?? null,

@@ -6,6 +6,8 @@ import type { AttentionRecord, ProjectView } from "@kairos/ksp/ksp";
 import type { KairosBridge, LoadMessage } from "./bridge.js";
 import type { QueueAgent, QueueTask } from "./api/tasks.js";
 import { errorCode } from "./api/analytics.js";
+import { isMissingService } from "./service-version.js";
+import { readStored, writeStored } from "./storage.js";
 import { isAppProject } from "@kairos/domain/project-rules";
 
 /** task.get's view: KAI-091 adds summary, priority, pinned, key, created_at, updated_at (Lane 1). */
@@ -19,14 +21,15 @@ export const MAX_ALL_OPEN_TASKS = 500;
 /** task.list's scope for a shown project: All (the app-scope project) lists every project's tasks. */
 const listScope = (projectId: string): { project_id?: string } => isAppProject(projectId) ? {} : { project_id: projectId };
 const openTaskLimit = (projectId: string | null): number => isAppProject(projectId) ? MAX_ALL_OPEN_TASKS : MAX_OPEN_TASKS;
+const tooManyTasks = (max: number): string => `This project has more than ${max} open tasks, the most Kairos can show. Complete or archive some, then retry.`;
 const PAGE_LIMIT = 100;
 const PROJECT_KEY = "kairos.queue.project";
 /** The project this device last showed; a fresh launch reopens it instead of the first. */
 export function rememberedProject(): string | null {
-  try { return globalThis.localStorage?.getItem(PROJECT_KEY) ?? null; } catch { return null; }
+  return readStored(PROJECT_KEY);
 }
 function rememberProject(projectId: string): void {
-  try { globalThis.localStorage?.setItem(PROJECT_KEY, projectId); } catch { /* a per-device convenience */ }
+  writeStored(PROJECT_KEY, projectId);
 }
 const OPEN_STATUSES = ["backlog", "in-progress", "qa"];
 const CLOSED_STATUSES = ["resolved", "cancelled"];
@@ -62,8 +65,8 @@ export function parseHostSlots(body: unknown): HostSlots | null {
     ...(memory !== null && memoryStrained(memory.snapshot) ? { memoryStrained: true as const } : {}),
   };
 }
-/** Codes that mean this connection never answers capacity.get (an older kairosd or app, or a phone): stop asking. */
-const SLOTS_UNSUPPORTED = new Set(["E_UNKNOWN_TYPE", "E_IPC_DENIED", "E_ROLE_FORBIDDEN", "E_ACCESS_LEVEL", "E_CAPABILITY_REQUIRED"]);
+/** Beyond an older service, these codes mean a phone or limited connection that may never read capacity.get: stop asking. */
+const SLOTS_REFUSED = new Set(["E_ROLE_FORBIDDEN", "E_ACCESS_LEVEL", "E_CAPABILITY_REQUIRED"]);
 export interface ListState {
   phase: ListPhase;
   loadId: string | null;
@@ -175,7 +178,7 @@ export class ListModel {
         if (msg.kind === "event" && msg.load_id === this.state.loadId) this.route(msg);
       }
     } catch (error) {
-      if (this.isCurrent(generation)) this.patch({ phase: "failed", stale: true, subscriptionActive: false, error: `Coordinator unavailable: ${(error as Error).message}` });
+      if (this.isCurrent(generation)) this.patch({ phase: "failed", stale: true, subscriptionActive: false, error: (error as Error).message });
     }
   }
   private async projects(generation: number): Promise<ProjectView[]> {
@@ -205,7 +208,7 @@ export class ListModel {
       const page = await this.read("task.list", { ...listScope(projectId), statuses: OPEN_STATUSES, cursor, limit: PAGE_LIMIT }, generation) as unknown as { tasks: TaskView[]; next_cursor: string | null };
       listed.push(...page.tasks); cursor = page.next_cursor;
       const max = openTaskLimit(projectId);
-      if (listed.length > max || (cursor !== null && listed.length === max)) throw new Error("Project exceeds the Phase 1 open-task limit");
+      if (listed.length > max || (cursor !== null && listed.length === max)) throw new Error(tooManyTasks(max));
     } while (cursor !== null);
     const tasks: TaskView[] = [];
     for (let i = 0; i < listed.length; i += MAX_READS_IN_FLIGHT) {
@@ -237,7 +240,7 @@ export class ListModel {
     } catch (error) {
       if (error instanceof SupersededLoad) return;
       const code = errorCode(error);
-      if (code !== null && SLOTS_UNSUPPORTED.has(code)) this.hostSlotsUnsupported = true;
+      if (isMissingService(error) || (code !== null && SLOTS_REFUSED.has(code))) this.hostSlotsUnsupported = true;
       if (this.isCurrent(generation)) this.patch({ hostSlots: null });
     }
   }
@@ -415,7 +418,7 @@ export class ListModel {
     if (shown !== undefined && shown.revision > task.revision) return;
     if (OPEN_STATUSES.includes(task.status)) {
       const tasks = this.state.tasks.some((row) => row.task_id === taskId) ? this.state.tasks.map((row) => row.task_id === taskId ? task : row) : [...this.state.tasks, task];
-      if (tasks.length > openTaskLimit(this.state.selectedProjectId)) throw new Error("Project exceeds the Phase 1 open-task limit");
+      if (tasks.length > openTaskLimit(this.state.selectedProjectId)) throw new Error(tooManyTasks(openTaskLimit(this.state.selectedProjectId)));
       // A reopened task leaves the loaded Completed list in the same publish.
       const closedTasks = this.state.closedTasks?.some((row) => row.task_id === taskId) ? this.state.closedTasks.filter((row) => row.task_id !== taskId) : this.state.closedTasks;
       this.patch({ tasks: tasks.sort(byOrderKey), closedTasks });

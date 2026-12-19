@@ -8,7 +8,7 @@ import { VIEWPORT_PRESETS, type CanvasViewport } from "@kairos/domain/canvas";
 import type { KairosBridge, PreviewHost } from "../bridge.js";
 import { ViewportPicker } from "../canvas/CanvasPanel.js";
 import { fitPreview } from "../canvas/model.js";
-import { SelectionInspector, type CanvasSelection } from "../canvas/SelectionInspector.js";
+import { EditTools, SelectionInspector, type CanvasSelection } from "../canvas/SelectionInspector.js";
 import { toBufferText, type EditorSession, type EditorSnapshot } from "./editor-session.js";
 import { pausePage, savedPage } from "./page-scripts.js";
 
@@ -143,14 +143,7 @@ export function PageView({ bridge, session, snapshot, design, visible, ref }: { 
     <div className="cv-panel files-page">
       <div className="cv-edit-bar">
         <ViewportPicker key={`${viewport.width}x${viewport.height}`} value={viewport} onChange={setViewport} />
-        {design ? (
-          <>
-            <button type="button" disabled={!editable || !state.canUndo} onClick={() => command({ type: "uc:undo" })}>Undo</button>
-            <button type="button" disabled={!editable || !state.canRedo} onClick={() => command({ type: "uc:redo" })}>Redo</button>
-            <button type="button" disabled={!editable || selection === null} onClick={() => command({ type: "uc:remove" })}>Remove</button>
-            <button type="button" disabled={!editable || state.edits === 0} onClick={() => command({ type: "uc:reset" })}>Reset</button>
-          </>
-        ) : null}
+        {design ? <EditTools canUndo={state.canUndo} canRedo={state.canRedo} hasSelection={selection !== null} edits={state.edits} disabled={!editable} command={command} /> : null}
         <span className="cv-status">{design ? (state.status !== "" ? state.status : "Click to select, double-click text to change it. Scripts are paused here. Save writes the file.") : "Running page. Choose Design or Source to edit the file."}</span>
       </div>
       {problem !== null ? <p className="cv-error" role="alert">{problem}</p> : null}

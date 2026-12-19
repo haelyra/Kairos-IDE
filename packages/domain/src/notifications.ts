@@ -41,7 +41,7 @@ export const NOTIFY_CLASS_HELP: Readonly<Record<NotifyClass, string>> = {
   blocked: "Needs approval, asked a question, is blocked, or failed.",
   idle: "A turn ended; the agent's output waits for your review or your next prompt.",
   requested: "An agent asked for attention, or Kairos lost track of a runtime.",
-  orchestrator: "The QChat orchestrator watching your agents needs a decision, an answer, or help it cannot give.",
+  orchestrator: "The Orchestrator watching your agents needs a decision, an answer, or help it cannot give.",
   notice: "An agent or a script sent you a message with kairos notify, often with a report attached.",
 };
 export const NOTIFY_CHANNEL_LABELS: Readonly<Record<NotifyChannel, string>> = { os: `This ${THIS_HOST}`, email: "Email", imessage: "iMessage" };

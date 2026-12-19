@@ -66,8 +66,7 @@ export const phoneSettingsPort: DeviceSettingsPort = {
     const terminal = stores.terminal.subscribe(listener);
     const offs = [
       onTerminalPrefs(listener), separateThemePrefs.subscribe(listener),
-      stores.appearance.subscribe(listener), stores.background.subscribe(listener), stores.highlight.subscribe(listener),
-      stores.density.subscribe(listener), stores.view.subscribe(listener),
+      stores.appearance.subscribe(listener), stores.view.subscribe(listener),
       () => forceDom.dispose(), () => terminal.dispose(),
     ];
     return () => { for (const off of offs) off(); };

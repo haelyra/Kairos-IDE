@@ -7,33 +7,48 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { githubRepositoryName as domainRepositoryName, githubSignInCommand as domainSignIn, normalizeRemote } from "@kairos/domain/project-rules";
 import { ListModel } from "../dist/renderer/load.js";
-import { ProjectWizard, DEVELOPMENT_HELP, GUIDELINES_HELP } from "../dist/renderer/queue/ProjectWizard.js";
-import { NewProjectSheet } from "../dist/renderer/queue/Sheets.js";
+import { ProjectWizard, ProjectWizardForm, DEVELOPMENT_HELP, GUIDELINES_HELP } from "../dist/renderer/queue/ProjectWizard.js";
+import { NewProjectSheet, RepositoryForm, RepositorySheet } from "../dist/renderer/queue/Sheets.js";
 import {
   canContinue, checkMessage, checksRepository, documentationSummary, githubCheckInput, githubRepositoryName, githubSignInCommand, GITHUB_IDLE,
   nameOrPrefixInUse, newProjectDraft, normalizedRemote, repositoryNameFrom, resetDiscovery, reviewRows, setUpProjectFromDraft, validateDraft,
   withCreateRepository, withProjectName, withRepositoryName, wizardSteps, workingFolder, WIZARD_STEPS,
 } from "../dist/renderer/api/projects.js";
 import { FakeBridge } from "./fake-bridge.mjs";
+import { elementTree, sheetDialog } from "./sheet-frame.mjs";
 
 const ready = (patch = {}) => ({ ...newProjectDraft("01900000-0000-7000-8000-000000000001"), name: "Garden", task_prefix: "gdn", folder_path: "/Users/me/garden", purpose: "Grow things.", ...patch });
-const render = (initial, bridge = new FakeBridge()) => renderToStaticMarkup(createElement(ProjectWizard, { bridge, model: new ListModel(bridge), onClose() {}, initial }));
-const continueButton = (html) => html.match(/<button type="button" class="primary"[^>]*>(Continue|Create project)<\/button>/)?.[0] ?? assert.fail("no primary button");
+const render = (initial, bridge = new FakeBridge()) => renderToStaticMarkup(createElement(ProjectWizardForm, { bridge, model: new ListModel(bridge), onClose() {}, initial }));
+const continueButton = (html) => html.match(/<button data-slot="button" data-variant="primary"[^>]*><span class="ui-button-label">(Continue|Create project)<\/span><\/button>/)?.[0] ?? assert.fail("no primary button");
+/** The wizard's checkboxes as [label, description, checked, disabled]; a description counts only when the checkbox's aria-describedby points at it. */
+const checks = (html) => [...html.matchAll(/(<button type="button" role="checkbox" aria-checked="(true|false)"[^>]*>)[\s\S]*?<label for="[^"]+" class="ui-check-label">([^<]+)<\/label>(?:<span id="([^"]+)" class="ui-check-description">([^<]+)<\/span>)?/g)]
+  .map((m) => [m[3], m[5] !== undefined && m[1].includes(`aria-describedby="${m[4]}"`) ? m[5] : null, m[2] === "true", m[1].includes(' disabled=""')]);
+const check = (html, label) => checks(html).find((c) => c[0] === label) ?? assert.fail(`no checkbox ${label}`);
 const enabled = (html) => !/ disabled=""/.test(continueButton(html));
 const escaped = (text) => text.replaceAll("'", "&#x27;");
 const checked = (input, check, account = "octocat") => ({ ...GITHUB_IDLE, account, check, checked: input });
 
 test("New project opens the wizard with Focus Queue's header, and Add repository keeps its form", () => {
   const bridge = new FakeBridge();
-  const html = renderToStaticMarkup(createElement(NewProjectSheet, { bridge, model: new ListModel(bridge), onClose() {} }));
-  assert.match(html, /class="fq-sheet wide pw-wizard"/, "keeps .fq-sheet for the walkthrough");
-  assert.match(html, /<h2>Create a project<\/h2>/);
+  const model = new ListModel(bridge);
+  const wizard = NewProjectSheet({ bridge, model, onClose() {} });
+  assert.equal(wizard.type, ProjectWizard);
+  const frame = elementTree(ProjectWizard, wizard.props);
+  assert.equal(frame.props.title, "Create a project");
+  assert.equal(frame.props.children.type, ProjectWizardForm);
+  const dialog = sheetDialog(frame);
+  assert.match(dialog.props.className, /\bfq-sheet\b/, "keeps .fq-sheet for the walkthrough");
+  assert.equal(dialog.props.size, "lg");
+  const html = render(undefined, bridge);
+  assert.match(html, /class="pw-wizard"/);
   const header = html.match(/<ol class="pw-steps"[^>]*>(.*?)<\/ol>/)[1].replace(/<[^>]+>/g, "");
   assert.equal(header, "1. Project› 2. Repository› 3. Purpose› 4. Documents› 5. Review");
   assert.match(html, /aria-current="step">1\. Project</);
-  const adding = renderToStaticMarkup(createElement(NewProjectSheet, { bridge, model: new ListModel(bridge), existing: { project_id: "p1", name: "Kairos" }, onClose() {} }));
-  assert.match(adding, /Add a repository to Kairos/);
-  assert.doesNotMatch(adding, /pw-wizard/);
+  const adding = NewProjectSheet({ bridge, model, existing: { project_id: "p1", name: "Kairos" }, onClose() {} });
+  assert.equal(adding.type, RepositorySheet);
+  const addingFrame = RepositorySheet(adding.props);
+  assert.equal(addingFrame.props.title, "Add a repository to Kairos");
+  assert.equal(addingFrame.props.children.type, RepositoryForm);
 });
 
 test("step 1 (Project): Focus Queue's questions, Required outlines, and Continue only with a name, a 2-5 letter prefix, and an absolute folder", () => {
@@ -42,7 +57,7 @@ test("step 1 (Project): Focus Queue's questions, Required outlines, and Continue
     "The letters before each task number. For example, APP creates APP-001 and APP-002. Use letters only, without spaces or numbers.",
     "Working folder", "Create new folder", 'placeholder="Existing project folder"', "Choose…",
     "We will look for Git remotes, a PRD, and other documentation in this folder."]) assert.ok(empty.includes(text), text);
-  assert.equal(empty.match(/pw-required missing/g).length, 3, "name, prefix and folder are outlined");
+  assert.equal(empty.match(/pw-required missing/g).length, 3, "name, prefix and folder are marked Required");
   assert.equal(enabled(empty), false);
   assert.doesNotMatch(empty, />Back</, "no Back on the first step");
 
@@ -86,7 +101,7 @@ test("step 2 (Repository): an optional valid URL, or a private repository GitHub
   // Discovered remotes: suggested and selectable. Creating a repository is chosen on step 1 (KAI-194).
   const discovery = { repository_path: "/Users/me/garden", remotes: [{ name: "origin", url: "git@github.com:me/garden.git" }], suggested_remote: { name: "origin", url: "git@github.com:me/garden.git" }, documents: [] };
   const found = render({ step: "repository", draft: { ...draft, repository_path: "/Users/me/garden", remote: "git@github.com:me/garden.git" }, discovery });
-  for (const text of ["Which repository belongs to this project?", "✓ Git repository found", "Suggested main repository", "origin", 'aria-pressed="true"',
+  for (const text of ["Which repository belongs to this project?", "✓ Git repository found", "Suggested main repository", "origin", 'aria-checked="true"',
     "Continue without a repository URL", "Check again"]) assert.ok(found.includes(text), text);
   assert.doesNotMatch(found, /Create new GitHub repository/);
   assert.match(found, /aria-current="step"><span class="pw-sep" aria-hidden="true">› <\/span>2\. Repository</);
@@ -136,7 +151,7 @@ test("KAI-194 step 1 (Project): a new GitHub repository creates its own folder o
   assert.equal(canContinue("folder", create, checked(input, available), githubCheckInput("folder", create, 1)), false, "Check again invalidates the last answer");
 
   const html = render({ draft: create, github: checked(input, available) });
-  assert.match(html, /<input type="checkbox" checked=""\/><span>Create new GitHub repository \(private\)/);
+  assert.equal(check(html, "Create new GitHub repository (private)")[2], true);
   assert.doesNotMatch(html, /Create new folder|placeholder="New folder name"/, "no separate folder choice beside a new repository");
   assert.match(html, /placeholder="Parent folder for the new project"/);
   assert.match(html, /placeholder="Repository name, owner\/name, or GitHub URL"/);
@@ -161,7 +176,7 @@ test("KAI-194 step 1 (Project): a new GitHub repository creates its own folder o
 
   // Turning it off brings back the folder choice, keeping the folder it would have made.
   const off = render({ draft: withCreateRepository(create, false) });
-  assert.match(off, /<input type="checkbox" checked=""\/><span>Create new folder/);
+  assert.equal(check(off, "Create new folder")[2], true);
   assert.match(off, /Create: \/Users\/me\/Documents\/Github\/fileoptimizer/);
 });
 
@@ -193,7 +208,7 @@ test("steps 3 and 4 (Purpose, Documents): the purpose is required; documents are
     "An imported Markdown PRD takes precedence over the starter. You can skip documentation and add it later."]) assert.ok(none.includes(text), text);
   const discovery = { remotes: [], documents: ["/Users/me/garden/docs/prd.md", "/Users/me/garden/README.md"] };
   const some = render({ step: "documentation", draft: ready({ documents: ["/Users/me/garden/docs/prd.md", "/Users/me/notes/extra.md"] }), discovery });
-  assert.deepEqual([...some.matchAll(/<input type="checkbox"( checked="")?\/><span><span>([^<]+)<\/span><small class="muted">([^<]+)</g)].map((m) => [m[2], m[3], m[1] !== undefined]), [
+  assert.deepEqual(checks(some).filter((c) => c[1] !== null).map(([label, where, on]) => [label, where, on]), [
     ["README.md", "/Users/me/garden", false],
     ["prd.md", "/Users/me/garden/docs", true],
     ["extra.md", "/Users/me/notes", true],
@@ -201,7 +216,8 @@ test("steps 3 and 4 (Purpose, Documents): the purpose is required; documents are
   assert.deepEqual(resetDiscovery(ready({ remote: "x", repository_path: "/r", create_repository: true, documents: ["/d"] })), ready({ remote: "", repository_path: "", create_repository: false, documents: [] }));
 });
 
-test("step 5 (Review): Focus Queue's summary, Development process on by default, and Planning guidelines marked Experimental", () => {
+test("step 5 (Review): Focus Queue's summary; the experimental Development process and Planning guidelines only with experimental features on", async () => {
+  const { viewPrefs } = await import("../dist/renderer/shell/view-prefs.js");
   const draft = ready({ audience: "Gardeners", success_criteria: "Tomatoes", documents: ["/a.md", "/b.pdf"], create_prd: true, remote: "git@github.com:me/garden.git" });
   assert.deepEqual(reviewRows(draft), [
     { label: "Task IDs", value: "GDN-###" },
@@ -214,21 +230,24 @@ test("step 5 (Review): Focus Queue's summary, Development process on by default,
   assert.equal(documentationSummary(ready()), "0 selected file(s)");
   assert.equal(canContinue("review", draft, GITHUB_IDLE, null), true);
 
+  const hidden = render({ step: "review", draft });
+  assert.doesNotMatch(hidden, /Development process|Planning guidelines/, "experimental features off: not offered");
+  viewPrefs.update({ experimental: true });
   const html = render({ step: "review", draft });
   const text = html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
   for (const row of ["|Task IDs|GDN-###|", "|Folder|/Users/me/garden|", "|Repository|git@github.com:me/garden.git|", "|Grow things.|", "|Audience|Gardeners|", "|Success|Tomatoes|",
     "|Documentation|2 selected file(s) + PRD starter if needed|"]) assert.ok(text.includes(row), row);
   assert.match(html, /Ready to create Garden\?/);
-  assert.match(html, /<input type="checkbox" checked=""\/><span>Development process<\/span>/);
-  assert.match(html, /<span>Development process<\/span><\/label><span class="pw-badge">Experimental<\/span>/);
+  assert.equal(check(html, "Development process (experimental)")[2], true);
   assert.ok(html.includes(escaped(DEVELOPMENT_HELP)), "Development process help");
-  assert.match(html, /<input type="checkbox"\/><span>Planning guidelines<\/span><\/label><span class="pw-badge">Experimental<\/span>/);
+  assert.equal(check(html, "Planning guidelines (experimental)")[2], false);
   assert.ok(html.includes(escaped(GUIDELINES_HELP)), "Planning guidelines help");
   assert.match(html, /You can edit the project and its documents after setup./);
   assert.match(continueButton(html), />Create project</);
   assert.equal(enabled(html), true);
   const off = render({ step: "review", draft: { ...draft, enable_development_process: false } });
-  assert.match(off, /<label class="fq-toggle pw-toggle disabled"><input type="checkbox" disabled=""\/><span>Planning guidelines/, "guidelines need the process");
+  assert.equal(check(off, "Planning guidelines (experimental)")[3], true, "guidelines need the process");
+  viewPrefs.update({ experimental: false });
   assert.deepEqual(WIZARD_STEPS, ["folder", "repository", "purpose", "documentation", "review"]);
   const defaults = newProjectDraft();
   assert.deepEqual([defaults.enable_development_process, defaults.planning_guidelines, defaults.folder_mode], [true, false, "existing"]);

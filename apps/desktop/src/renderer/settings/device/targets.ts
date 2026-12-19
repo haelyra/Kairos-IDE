@@ -3,7 +3,8 @@
 // reads (devices-sync/store.ts and launch.devices).
 import { remoteHost, remoteHostPlural } from "@kairos/domain/host";
 import type { SyncView } from "../../devices-sync/store.js";
-import { lastSeenText, type LaunchDevice } from "../../queue/LaunchDevices.js";
+import { timeAgo } from "../../format.js";
+import type { LaunchDevice } from "../../queue/LaunchDevices.js";
 
 export type SettingsTarget =
   | { kind: "this"; key: string; label: string; status: null }
@@ -15,7 +16,7 @@ export const THIS_KEY = "this";
 export const thisTarget = (): SettingsTarget => ({ kind: "this", key: THIS_KEY, label: `This ${remoteHost()}`, status: null });
 
 const away = (word: string, lastSeenAt: string | null, now: number): string => {
-  const seen = lastSeenText(lastSeenAt, now);
+  const seen = timeAgo(lastSeenAt, now);
   return seen === null ? word : `${word}, last seen ${seen}`;
 };
 

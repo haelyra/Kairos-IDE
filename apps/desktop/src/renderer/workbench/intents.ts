@@ -70,8 +70,9 @@ export interface WorkbenchIntents {
    * multiplexer's highlight. Highlight only: nothing opens or takes focus.
    * KAI-179: agentId is null when the task has no agent to highlight; Review
    * then shows that task (its Evidence and plan) instead of another task's agent.
+   * pick: a click on the card itself (not on a control in it), which closes a floating rail.
    */
-  selectTask?(taskId: string, agentId: string | null): void;
+  selectTask?(taskId: string, agentId: string | null, options?: { pick?: boolean }): void;
   /** KAI-295 addition: shows a task of any project in the sidebar, and leaves what is open beside it (Settings) alone. */
   revealTask?(taskId: string): void;
 }

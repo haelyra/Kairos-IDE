@@ -19,5 +19,5 @@ export { PdfCanvas, PdfView, PdfInfoView } from "./PdfView.js";
 export { ImageView, ImageInfoView, InfoTable, BytesStatus } from "./ImageView.js";
 export { HtmlView, HtmlFrame, sandboxedDocument } from "./HtmlView.js";
 export { SourceView } from "./SourceView.js";
-export { ServiceNote, isMissingService } from "./service-note.js";
+export { ServiceNote } from "./service-note.js";
 export { useFileBytes, loadBytes } from "./file-bytes.js";

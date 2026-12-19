@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
+import { capital, THIS_HOST } from "@kairos/domain/host";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SettingsPage } from "../dist/renderer/settings/SettingsPage.js";
-import { styledSnapshot } from "../dist/renderer/settings/appearance-editor.js";
 import { DevicePicker } from "../dist/renderer/settings/device/DevicePicker.js";
 import { NodeSettings } from "../dist/renderer/settings/device/NodeSettings.js";
 import { ComputerSettingsStore } from "../dist/renderer/settings/device/computer-store.js";
@@ -20,7 +20,6 @@ import { AppearanceTab } from "../dist/renderer/settings/sections/AppearanceTab.
 import { GeneralTab } from "../dist/renderer/settings/sections/GeneralTab.js";
 import { HarnessTab } from "../dist/renderer/settings/sections/HarnessTab.js";
 import { saveCoreSettings } from "../dist/renderer/api/core-agents.js";
-import { DEFAULT_APPEARANCE_SNAPSHOT } from "../dist/renderer/theme/appearance-sync.js";
 import { FakeBridge } from "./fake-bridge.mjs";
 
 const NOW = Date.parse("2026-12-18T12:00:00.000Z");
@@ -29,6 +28,10 @@ const html = (component, props) => renderToStaticMarkup(createElement(component,
 const listModel = { current: { projects: [], selectedProjectId: null }, subscribe: () => () => {} };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
 const titles = (markup) => [...markup.matchAll(/<h3>(.*?)<\/h3>/g)].map((m) => m[1]);
+/** The opening tag of the element named `label`, whatever order its attributes come in. */
+const named = (markup, label) => markup.match(new RegExp(`<[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "";
+/** The chosen option of a segmented control. */
+const chosen = (label) => new RegExp(`aria-checked="true"[^>]*><span class="ui-segmented-label">${label}<`);
 
 const SYNC = {
   phones: [
@@ -50,19 +53,18 @@ const targets = settingsTargets(SYNC, DEVICES, NOW);
 test("the menu: this Mac first, then phones, other Macs and nodes, each with its state; each node once", () => {
   assert.deepEqual(targets.map((t) => t.key), ["this", "phone:a", "phone:b", "host:h1", "host:h2", "node:n1", "node:n2"]);
   const menu = html(DevicePicker, { targets, value: "phone:b", onChange() {} });
-  assert.match(menu, /<select aria-label="Show settings for">/, "a native select: keyboard and type-ahead come with it");
+  assert.match(menu, /<select class="ui-select-control" aria-label="Show settings for">/, "a native select: keyboard and type-ahead come with it");
   assert.deepEqual([...menu.matchAll(/<optgroup label="(.*?)"/g)].map((m) => m[1]), targetGroups(targets).map((g) => g.title));
   assert.match(menu, /<option value="phone:b" selected="">Phone B \(not connected, last seen 2 h ago\)<\/option>/);
-  assert.match(menu, /<option value="host:h2">Laptop \(offline, last seen yesterday\)<\/option>/);
+  assert.match(menu, /<option value="host:h2">Laptop \(offline, last seen 24 h ago\)<\/option>/);
   assert.match(menu, /<option value="node:n2">n2 \(unreachable\)<\/option>/);
   assert.doesNotMatch(html(DevicePicker, { targets: settingsTargets(null, [], NOW), value: "this", onChange() {} }), /optgroup/, "nothing paired: this Mac alone");
 });
 
-test("Settings opens on this Mac, names it in the menu, and adds no line about another device", () => {
+test("Settings opens on this Mac and, with no other device to pick, shows no device menu or line about one", () => {
   const page = html(SettingsPage, { bridge: new FakeBridge(), model: listModel, intents: {}, onClose() {} });
   assert.match(page, /role="region" aria-label="Settings"/);
-  assert.match(page, /<option value="this" selected="">This /);
-  assert.ok(page.indexOf("Show settings for") < page.indexOf('role="tablist"'), "above the tabs");
+  assert.doesNotMatch(page, /Show settings for/, "a menu with one choice offers nothing");
   assert.doesNotMatch(page, /settings-whose/);
 });
 
@@ -83,26 +85,26 @@ test("a phone's page: its own settings are controls, the shared ones are only na
   const page = phonePage(record());
   assert.deepEqual(titles(page).map((t) => t.replace(/this (Mac|PC|computer)$/, "this host")), ["Terminals on this phone", "Theme on this phone", "Shared with this host"]);
   assert.match(page, /Phone A is connected\. Changes apply on it at once\./);
-  assert.match(page, /role="radiogroup" aria-label="Line breaks"/);
+  assert.match(named(page, "Line breaks"), /role="radiogroup"/);
   assert.match(page, /aria-label="Wrapped text size"/);
-  assert.match(page, /aria-label="Separate theme"/);
+  assert.match(page, /class="ui-check-label">Separate theme<\/label>/);
   const shared = page.slice(page.indexOf('aria-label="Shared with'));
   assert.match(shared, /Agent permissions/);
   assert.doesNotMatch(shared, /<select|<input/, "no shared setting looks like the phone's own");
-  assert.doesNotMatch(page, /aria-label="Background"/, "its look is this Mac's while Separate theme is off");
+  assert.doesNotMatch(page, /aria-label="Colors"/, "its look is this Mac's while Separate theme is off");
 });
 
 test("with Separate theme on, the appearance cards show the phone's values, not this window's", () => {
   const values = { ...OWN, "appearance.separate": true, "appearance.theme": "light", "appearance.view_style": "maximal" };
   const page = phonePage(record({ values }));
-  assert.match(page, /aria-checked="true"[^>]*>☀︎ Light</);
-  assert.match(page, /How Kairos looks on Phone A/);
+  assert.match(page, chosen("Light"));
+  assert.match(page, /System follows Phone A&#x27;s own light or dark setting/);
   assert.match(page, /How agent terminals look on Phone A/);
-  assert.equal((page.match(/aria-label="Use GPU/g) ?? []).length, 1, "GPU rendering once, in the phone's own card");
+  assert.equal((page.match(/Use GPU \(WebGL\) rendering/g) ?? []).length, 1, "GPU rendering once, in the phone's own card");
   // Turned on from here while the phone is away: its theme is not known yet, so no controls for it.
   const waiting = phonePage(record({ connected: false, pending: { "appearance.separate": true } }));
   assert.match(waiting, /appears here once it has turned this on/);
-  assert.doesNotMatch(waiting, /aria-label="Background"/);
+  assert.doesNotMatch(waiting, /aria-label="Colors"/);
 });
 
 test("an offline phone: the page says when changes apply, and names those that wait", () => {
@@ -203,26 +205,19 @@ test("another Mac's tabs: its saved settings are controls; what only its own app
     settings: { "appearance.theme": "light", "permissions.claude": "bypass" }, change() {}, openAnalytics() {}, close() {}, otherDevice: "Mini",
   };
   const agents = html(AgentConfigsTab, { ctx });
-  assert.deepEqual(titles(agents), ["Permissions", "Kairos sandboxing", "Set on Mini itself"]);
+  assert.deepEqual(titles(agents), ["Permissions", "Set on Mini itself"]);
   assert.match(agents, /Provider sign-in/);
   const look = html(AppearanceTab, { ctx });
-  assert.match(look, /aria-checked="true"[^>]*>☀︎ Light</, "its theme, not this window's");
-  assert.deepEqual(titles(look), ["Appearance", "Task appearance", "Capacity and scheduling", "Terminal", "Set on Mini itself"]);
+  assert.match(look, chosen("Light"), "its theme, not this window's");
+  assert.deepEqual(titles(look), ["Colors", "Queue", "Terminal", "Set on Mini itself"]);
   assert.doesNotMatch(look, /Use GPU rendering/);
   const general = html(GeneralTab, { ctx });
-  assert.deepEqual(titles(general), ["Mac restarts", "Idle agents", "Notifications", "Set on Mini itself"]);
+  assert.deepEqual(titles(general), ["Notifications", "Idle agents", `${capital(THIS_HOST)} restarts`, "Set on Mini itself"]);
   assert.match(general, /<th scope="col">Mini<\/th>/, "the banner column names that Mac");
   assert.doesNotMatch(general.slice(0, general.indexOf("Set on Mini itself")), /[Tt]his (Mac|PC|computer)/);
   const harness = html(HarnessTab, { ctx });
   assert.deepEqual(titles(harness).slice(-1), ["Set on Mini itself"]);
   assert.doesNotMatch(harness, /Edit in Review|Clean up tasks|QChat position"/);
-});
-
-test("Style on another device changes what it changes here", () => {
-  const minimal = styledSnapshot(DEFAULT_APPEARANCE_SNAPSHOT, "minimal");
-  assert.deepEqual([minimal.viewStyle, minimal.taskLayout, minimal.taskView, minimal.supervisePanes, minimal.capacityPanel], ["minimal", "minimal", "minimal", "minimal", false]);
-  assert.equal(styledSnapshot(minimal, "maximal").capacityPanel, true);
-  assert.deepEqual(styledSnapshot(minimal, "custom"), { ...minimal, viewStyle: "custom" });
 });
 
 test("a node says it has no Kairos settings and whose its agents use", () => {

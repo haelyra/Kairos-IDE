@@ -8,11 +8,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createBridge } from "../dist/renderer/bridge/create.js";
 import { tauriHost } from "../dist/renderer/bridge/tauri.js";
-import { PairBody, qrPayload } from "../dist/renderer/remote/PairModal.js";
+import { DEFAULT_CHOICE, PairBody, PairFooter, qrPayload } from "../dist/renderer/remote/PairModal.js";
 import { encodeQr, qrSvgPath } from "../dist/renderer/remote/qr.js";
-import { RemotePanel } from "../dist/renderer/remote/RemotePanel.js";
+import { RemotePanel, SHARING_WARNING } from "../dist/renderer/remote/RemotePanel.js";
 import { RemotePill } from "../dist/renderer/remote/RemotePill.js";
-import { ago, countdown, displayChecks, liveLine, pillLabel } from "../dist/renderer/remote/format.js";
+import { ago, checkedLine, countdown, displayChecks, liveLine, pillLabel } from "../dist/renderer/remote/format.js";
 import { PairFlow, REMOTE_POLL_MS, RemoteStore } from "../dist/renderer/remote/store.js";
 import { CHECK_ORDER } from "../dist/renderer/remote/types.js";
 import { ListModel } from "../dist/renderer/load.js";
@@ -84,27 +84,45 @@ async function loaded({ remote = status(), devices = [], offers = [], clock = ma
   return { bridge, store, clock };
 }
 
+/** A ui/ Switch's aria-checked, found through its visible label. */
+function switchState(html, label) {
+  const id = new RegExp(`<label for="([^"]+)" class="ui-check-label">${label}</label>`).exec(html)?.[1];
+  assert.ok(id !== undefined, `a switch labeled ${label}`);
+  return new RegExp(`role="switch" aria-checked="(true|false)"[^>]*id="${id}"`).exec(html)?.[1];
+}
+
 const render = (store, extra = {}) => renderToStaticMarkup(createElement(RemotePanel, { store, projects: PROJECTS, ...extra }));
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 // ---- Checklist ----
 
-test("the checklist renders every check state, with one fix control on the failed row only", async () => {
+test("the checklist lists only failed and running checks, with one fix control on the failed row", async () => {
   const rows = checks("https_certs", { kind: "open_url", label: "Open DNS settings", value: "https://login.tailscale.com/admin/dns" }, { magicdns: "pending" });
   const { store } = await loaded({ remote: status({ phase: "degraded", checks: rows }) });
   const html = render(store);
-  for (const state of ["ok", "pending", "fail", "skipped"]) assert.match(html, new RegExp(`data-state="${state}"`), state);
-  assert.match(html, /data-check="https_certs" data-state="fail"/);
-  assert.match(html, /data-check="route_reachable" data-state="skipped"/);
+  for (const state of ["pending", "fail"]) assert.match(html, new RegExp(`data-state="${state}"`), state);
+  for (const state of ["ok", "skipped"]) assert.doesNotMatch(html, new RegExp(`data-state="${state}"`), state);
+  assert.match(html, /data-check="https_certs" data-state="fail"><span data-slot="status-dot" data-tone="warning"[^>]*aria-label="failed"/);
   assert.equal(html.match(/Open DNS settings/g)?.length, 1);
-  assert.match(html, /aria-label="checking"/);
+  assert.match(html, /data-slot="spinner"[^>]*role="img" aria-label="checking"/, "a pending check shows the shared spinner, named");
+  assert.match(html, /<span>Checked [^<]*<\/span><button[^>]*data-flush=""/, "with a failure the line says only when it was checked; Check again is flush, so it lines up under the line when it wraps");
+});
+
+test("when every check passes the checklist is one line, with when it was checked", async () => {
+  const { store } = await loaded();
+  const html = render(store);
+  assert.doesNotMatch(html, /remote-checklist|data-check=/);
+  assert.match(html, new RegExp(`All ${CHECK_ORDER.length} checks passed, checked `));
+  assert.equal(checkedLine([], null, 0), "Checked never");
+  const skipped = checks().map((c, i) => (i === 0 ? { ...c, state: "skipped" } : c));
+  assert.match(checkedLine(skipped, null, 0), new RegExp(`^${CHECK_ORDER.length - 1} of ${CHECK_ORDER.length} checks passed, 1 skipped`));
 });
 
 test("each fix kind renders its control: open URL, open app, copy command, change port", async () => {
   const cases = [
     ["tailscale_installed", { kind: "open_url", label: "Download Tailscale", value: "https://tailscale.com/download/mac" }, />Download Tailscale</],
     ["logged_in", { kind: "open_app", label: "Open Tailscale", value: "io.tailscale.ipn.macsys" }, />Open Tailscale</],
-    ["daemon_running", { kind: "copy_command", label: "Copy command", value: "brew services start tailscale" }, /<code>brew services start tailscale<\/code><button>Copy command</],
+    ["daemon_running", { kind: "copy_command", label: "Copy command", value: "brew services start tailscale" }, /<code>brew services start tailscale<\/code><button data-slot="button"[^>]*><span class="ui-button-label">Copy command</],
     ["funnel_off", { kind: "copy_command", label: "Copy command", value: "tailscale funnel --https=8443 off" }, /<code>tailscale funnel --https=8443 off<\/code>/],
     ["port_available", { kind: "action", label: "Change port", value: "change_port" }, />Change port</],
     ["node_online", null, /node_online failed/],
@@ -133,7 +151,7 @@ test("panel order: the switch, then the certificate notice, then Devices, the ch
   assert.ok(at('role="switch"') < at('data-notice="ct"'));
   assert.ok(at('data-notice="ct"') < at("<h3>Devices</h3>"));
   assert.ok(at("<h3>Devices</h3>") < at("<h3>Setup checklist</h3>"));
-  assert.ok(at("<h3>Setup checklist</h3>") < at("<summary>Advanced</summary>"));
+  assert.ok(at("<h3>Setup checklist</h3>") < at(">Advanced</summary>"));
 });
 
 test("the switch shows saved intent, never live health", async () => {
@@ -141,16 +159,21 @@ test("the switch shows saved intent, never live health", async () => {
   const html = render(broken.store);
   assert.match(html, /role="switch" aria-checked="true"/);
   assert.doesNotMatch(html, /role="switch"[^>]*disabled/, "a failed check never locks the switch");
-  assert.match(html, /On, but not reachable: https_certs failed/);
+  assert.match(html, />Not reachable</);
+  assert.equal(html.match(/https_certs failed/g)?.length, 1, "the failed check is named once, in the checklist with its fix");
 
   const off = await loaded({ remote: status({ enabled: false, phase: "on" }) });
   assert.match(render(off.store), /role="switch" aria-checked="false"/);
   assert.match(render(off.store), /Turning off…/);
 
   const on = await loaded();
-  assert.match(render(on.store), /On · <a href="https:\/\/mac.example-tailnet.ts.net:8443"/);
+  assert.match(render(on.store), /<div class="remote-live" data-tone="on"><a href="https:\/\/mac.example-tailnet.ts.net:8443"/, "on shows the address alone: the switch already says On");
+  assert.doesNotMatch(render((await loaded({ remote: status({ enabled: false, phase: "off" }) })).store), /remote-live/, "off adds nothing to the switch");
   assert.equal(liveLine(status({ enabled: false, phase: "off" })).text, "Off");
   assert.equal(liveLine(status({ phase: "starting", url: null })).text, "Starting…");
+  // The live line's mark: none when on (a steady state), turning on or off spins, degraded is the warning.
+  assert.match(render(off.store), /<div class="remote-live" data-tone="busy"><span data-slot="spinner"[^>]*><\/span>Turning off…/);
+  assert.match(html, /<div class="remote-live" data-tone="degraded"><span data-slot="status-dot" data-tone="warning"/);
 });
 
 test("turning the switch off sends remote.configure enabled false and adopts the returned saved intent", async () => {
@@ -183,7 +206,7 @@ test("the CT notice shows until acknowledged, and gates the first enable", async
 
 // ---- Devices and advanced ----
 
-test("devices list active devices with login, access, projects, and last seen; revoked ones hide", async () => {
+test("devices list active devices with login, projects, and when an offline one was last seen; revoked ones hide", async () => {
   const devices = [
     device({ connected: true }),
     device({ device_id: "d2", label: "Work laptop", access: "observe", project_scope: ["p1"], last_seen_at: "2026-11-25T14:00:00.000Z" }),
@@ -191,30 +214,39 @@ test("devices list active devices with login, access, projects, and last seen; r
   ];
   const { store } = await loaded({ devices });
   const html = render(store);
-  assert.match(html, /Alex&#x27;s iPhone<\/span><span class="connected">● connected/);
-  assert.match(html, /owner@example.com · Respond · All projects · last seen now/);
-  assert.match(html, /Work laptop[\s\S]*owner@example.com · Observe · Kairos · last seen/);
+  assert.match(html, /Alex&#x27;s iPhone<\/span><\/div>|Alex&#x27;s iPhone<\/span><div class="meta">/, "connected is the normal case and carries no mark");
+  assert.doesNotMatch(html, /> connected</);
+  assert.match(html, /owner@example.com · All projects</);
+  assert.doesNotMatch(html, /last seen now|· Respond ·/, "the access menu already says it, and a connected device needs no last-seen");
+  assert.match(html, /Work laptop[\s\S]*owner@example.com · Kairos · last seen/);
+  assert.match(html, />Revoke all</, "two devices: Revoke all is offered");
   assert.doesNotMatch(html, /Old phone/);
   assert.equal(html.match(/>Revoke</g)?.length, 2);
+  assert.equal(html.match(/<select class="ui-select-control"[^>]*aria-label="Access for [^"]+"/g)?.length, 2, "each device's access is a ui/ Select");
   assert.match(html, />Pair a device</);
-  assert.doesNotMatch(html, /<button class="primary"[^>]*disabled[^>]*>Pair a device/);
+  assert.doesNotMatch(html, /<button[^>]*data-variant="primary"[^>]*disabled[^>]*><span class="ui-button-label">Pair a device/);
 
   const empty = await loaded({ remote: status({ phase: "degraded", checks: checks("https_certs", null) }) });
   const emptyHtml = render(empty.store);
   assert.match(emptyHtml, /No paired devices yet/);
-  assert.match(emptyHtml, /disabled="" title="Remote access must be on and reachable">Pair a device/);
-  assert.match(emptyHtml, /disabled="">Revoke all/);
+  assert.match(emptyHtml, /data-variant="primary"[^>]*disabled="" title="Remote access must be on and reachable"[^>]*><span class="ui-button-label">Pair a device/);
+  assert.doesNotMatch(emptyHtml, /Revoke all/, "with no devices there is nothing to revoke");
 });
 
 test("advanced holds the port, keep-awake, and the other-people warning; change_port opens it", async () => {
   const { store } = await loaded({ remote: status({ https_port: 9443, keep_awake: true, owner_only: false }) });
   assert.doesNotMatch(render(store), /<details[^>]*open/);
   const html = render(store, { initial: { advancedOpen: true } });
-  assert.match(html, /<details class="remote-advanced" open="">/);
-  assert.match(html, /id="remote-port"[^>]*value="9443"/);
-  assert.match(html, /id="remote-keep-awake" type="checkbox" checked=""/);
-  assert.match(html, /id="remote-others" type="checkbox" checked=""/);
-  assert.match(html, new RegExp(String.raw`Anyone you share this ${THIS_HOST} with on Tailscale could pair if they see a code`));
+  assert.match(html, /<details data-slot="disclosure" class="ui-disclosure remote-advanced" open="">/);
+  assert.match(html, /<label class="ui-field-label" for="([^"]+)">HTTPS port<\/label><input data-slot="input"[^>]*id="\1"[^>]*type="number"[^>]*value="9443"/);
+  assert.equal(switchState(html, `Keep this ${THIS_HOST} awake while remote access is on`), "true");
+  assert.equal(switchState(html, "Allow other people on my tailnet"), "true");
+  // The sharing warning is that switch's description, shown only while it is on.
+  assert.ok(html.includes(SHARING_WARNING.replace(/'/g, "&#x27;")), "the warning under the switch");
+  assert.match(html, new RegExp(String.raw`aria-describedby="([^"]+)"[\s\S]*?id="\1"[^>]*>Anyone you share this ${THIS_HOST} with`));
+  const ownerOnly = render((await loaded({ remote: status({ owner_only: true }) })).store, { initial: { advancedOpen: true } });
+  assert.equal(switchState(ownerOnly, "Allow other people on my tailnet"), "false");
+  assert.doesNotMatch(ownerOnly, new RegExp(`Anyone you share this ${THIS_HOST} with`));
 });
 
 test("revoke and revoke all send device.revoke with a command_id, then reread devices", async () => {
@@ -229,22 +261,27 @@ test("revoke and revoke all send device.revoke with a command_id, then reread de
 
 // ---- Pill ----
 
-test("the pill reads off, on with a device count, or needs attention; it hides without remote support", async () => {
+test("the pill shows only while remote access starts or needs attention; off, on and healthy, or unsupported show none", async () => {
   const label = async (opts) => pillLabel((await loaded(opts)).store.current);
-  assert.deepEqual(await label({ remote: status({ enabled: false, phase: "off" }) }), { text: "Remote off", tone: "off" });
-  assert.deepEqual(await label({ devices: [device(), device({ device_id: "d2" })] }), { text: "Remote on · 2 devices", tone: "on" });
-  assert.deepEqual(await label({ devices: [device()] }), { text: "Remote on · 1 device", tone: "on" });
+  assert.equal(await label({ remote: status({ enabled: false, phase: "off" }) }), null, "off");
+  assert.equal(await label({ devices: [device(), device({ device_id: "d2" })] }), null, "on and healthy");
+  assert.deepEqual(await label({ remote: status({ phase: "starting", url: null }) }), { text: "Remote starting…", tone: "busy" });
   assert.deepEqual(await label({ remote: status({ phase: "degraded", checks: checks("route_reachable", null) }) }), { text: "Remote needs attention", tone: "attention" });
   const unsupported = await loaded({ remote: Object.assign(new Error("remote.status: unknown type"), { code: "E_UNKNOWN_TYPE" }) });
   assert.equal(unsupported.store.current.phase, "unsupported");
   assert.equal(renderToStaticMarkup(createElement(RemotePill, { store: unsupported.store, onOpen: () => {} })), "");
-  assert.match(render(unsupported.store), /does not offer remote access yet/);
+  assert.match(render(unsupported.store), /Remote access needs the updated Kairos service\./);
   const on = await loaded();
-  assert.match(renderToStaticMarkup(createElement(RemotePill, { store: on.store, onOpen: () => {} })), /<button class="remote-pill on" data-tone="on"[^>]*>Remote on · 0 devices<\/button>/);
+  assert.equal(renderToStaticMarkup(createElement(RemotePill, { store: on.store, onOpen: () => {} })), "", "on and healthy: no pill");
+  const starting = await loaded({ remote: status({ phase: "starting", url: null }) });
+  assert.match(renderToStaticMarkup(createElement(RemotePill, { store: starting.store, onOpen: () => {} })),
+    /<button data-slot="button" data-variant="ghost"[^>]*data-tone="busy"[^>]*><span data-slot="spinner"[^>]*><\/span><span class="ui-button-label">Remote starting…<\/span><\/button>/);
+  const attention = await loaded({ remote: status({ phase: "degraded", checks: checks("route_reachable", null) }) });
+  assert.match(renderToStaticMarkup(createElement(RemotePill, { store: attention.store, onOpen: () => {} })), /data-tone="attention"[^>]*><span data-slot="status-dot" data-tone="warning"/, "only needs attention is the warning color");
 });
 
 test("the pill sits in the queue rail's footer, after the task list; no footer prop renders none", async () => {
-  const on = await loaded();
+  const on = await loaded({ remote: status({ phase: "degraded", checks: checks("route_reachable", null) }) });
   const bridge = new FakeBridge();
   bridge.on("project.list", async () => ({ projects: [PROJECT], next_cursor: null }));
   bridge.on("task.list", async () => ({ tasks: [], next_cursor: null }));
@@ -254,7 +291,10 @@ test("the pill sits in the queue rail's footer, after the task list; no footer p
   const intents = { openAgent() {}, openDocument() {}, openFiles() {}, setMode() {} };
   const rail = (footer) => renderToStaticMarkup(createElement(QueueRail, { bridge, model, intents, selectedAgentId: null, ...footer }));
   const html = rail({ footer: createElement(RemotePill, { store: on.store, onOpen: () => {} }) });
-  assert.match(html, /<div class="rail-footer"><button class="remote-pill on"[^>]*>Remote on · 0 devices<\/button><\/div>/);
+  assert.match(html, /<div class="rail-footer"><button data-slot="button"[^>]*data-tone="attention"[^>]*>.*?Remote needs attention<\/span><\/button><\/div>/);
+  // Healthy, the footer is empty (remote.css hides an empty footer).
+  const healthy = await loaded();
+  assert.match(rail({ footer: createElement(RemotePill, { store: healthy.store, onOpen: () => {} }) }), /<div class="rail-footer"><\/div>/);
   assert.ok(html.indexOf('class="rail-footer"') > html.indexOf("No open tasks"), "the footer follows the list");
   assert.doesNotMatch(rail({}), /rail-footer/);
 });
@@ -325,19 +365,40 @@ async function pairing(devices = [], offers = []) {
   return { ...env, flow };
 }
 
-const body = (flow, projects = PROJECTS) => renderToStaticMarkup(createElement(PairBody, {
-  state: flow.current, remainingMs: flow.remainingMs(), projects, onBegin() {}, onAgain() {}, onClose() {},
-}));
+/** The dialog's body and its footer buttons, as the dialog lays them out. */
+const body = (flow, projects = PROJECTS, choice = DEFAULT_CHOICE) => renderToStaticMarkup(createElement(PairBody, {
+  state: flow.current, remainingMs: flow.remainingMs(), projects, choice, onChoice() {},
+})) + renderToStaticMarkup(createElement("footer", null, createElement(PairFooter, { state: flow.current, choice, onBegin() {}, onAgain() {}, onClose() {} })));
 
 test("the modal starts on the access choice with Operate (the maintainer 2026-12-07, KAI-159) and All projects selected", async () => {
   const { flow } = await pairing();
   const html = body(flow);
-  assert.match(html, /Observe<small>See tasks, agents, and terminals/);
-  assert.match(html, /Respond<small>…and answer approvals and questions/);
-  assert.match(html, /checked=""[^>]*\/><span>Operate<small>…and type into terminals and start or stop agents/);
-  assert.doesNotMatch(html, /checked=""[^>]*\/><span>Respond/);
-  assert.match(html, /checked=""[^>]*\/><span>All projects/);
-  assert.match(html, />Show code</);
+  // Access and Projects are segmented controls; each access level explains itself in its tooltip,
+  // and the chosen one's explanation shows under the control.
+  const option = (label) => new RegExp(`<button[^>]*role="radio" aria-checked="(true|false)"[^>]*><span class="ui-segmented-label">${label}</span></button>`).exec(html)?.[1];
+  assert.match(html, /aria-label="Access"/);
+  assert.match(html, /title="See tasks, agents, and terminals\."[^>]*><span class="ui-segmented-label">Observe</);
+  assert.match(html, /title="See tasks, agents, and terminals, answer approvals and questions, and create tasks\."[^>]*><span class="ui-segmented-label">Respond</);
+  assert.match(html, /title="Everything Respond allows, plus typing into terminals and starting or stopping agents\."[^>]*><span class="ui-segmented-label">Operate</);
+  assert.equal(option("Operate"), "true");
+  assert.equal(option("Respond"), "false");
+  assert.match(html, /<p class="remote-choice-hint">Everything Respond allows, plus typing into terminals and starting or stopping agents\.<\/p>/);
+  assert.equal(option("All projects"), "true");
+  assert.equal(option("Only these projects"), "false");
+  assert.match(html, /<footer><button[^>]*data-variant="ghost"[^>]*><span class="ui-button-label">Cancel<\/span><\/button><button[^>]*data-variant="primary"[^>]*><span class="ui-button-label">Show code</);
+  // The buttons live in the dialog's footer, not in its body.
+  assert.doesNotMatch(renderToStaticMarkup(createElement(PairBody, { state: flow.current, remainingMs: null, projects: PROJECTS, choice: DEFAULT_CHOICE, onChoice() {} })), /Show code|Cancel/);
+  // Show code reads the choice held by the dialog; picking projects with none checked disables it.
+  let begun = null;
+  const footer = (choice) => PairFooter({ state: flow.current, choice, onBegin: (access, scope) => { begun = [access, scope]; }, onAgain() {}, onClose() {} });
+  assert.match(renderToStaticMarkup(footer({ ...DEFAULT_CHOICE, allProjects: false })), /data-variant="primary"[^>]*disabled=""/);
+  const picked = footer({ access: "observe", allProjects: false, picked: new Set(["p1"]) });
+  assert.doesNotMatch(renderToStaticMarkup(picked), /disabled/);
+  picked.props.children[1].props.onClick();
+  assert.deepEqual(begun, ["observe", ["p1"]]);
+  const some = body(flow, PROJECTS, { access: "respond", allProjects: false, picked: new Set(["p1"]) });
+  assert.match(some, /role="checkbox" aria-checked="true"/);
+  assert.match(some, /<p class="remote-choice-hint">See tasks, agents, and terminals, answer approvals/);
 });
 
 test("waiting shows the app QR code, the code, the Safari URL with Copy, a 10:00 countdown, and the hint", async () => {
@@ -354,7 +415,7 @@ test("waiting shows the app QR code, the code, the Safari URL with Copy, a 10:00
   assert.match(html, /<div class="remote-code">K7QM-2XRD<\/div>/);
   assert.match(html, />10:00</);
   assert.match(html, /Waiting for your device…/);
-  assert.match(html, /<div class="remote-safari">Pair in Safari instead<\/div><div class="remote-url-row"><code>https:\/\/mac.example-tailnet.ts.net:8443\/pair#c=K7QM-2XRD<\/code><button>Copy</);
+  assert.match(html, /<div class="remote-safari">Pair in Safari instead<\/div><div class="remote-url-row"><code>https:\/\/mac.example-tailnet.ts.net:8443\/pair#c=K7QM-2XRD<\/code><button data-slot="button"[^>]*><span class="ui-button-label">Copy</);
   assert.match(html, /Scan with your iPhone&#x27;s camera to open the Kairos app. Your phone must be signed in to the same Tailscale account./);
   clock.advance(61_000);
   await flush();
@@ -435,12 +496,11 @@ test("a failed pair_begin returns to the choice with the error", async () => {
 
 // ---- Formatting and bridge ----
 
-test("ages read just now, minutes, hours, and days", () => {
+test("ages read as the shared timeAgo, and never without a time", () => {
   assert.equal(ago(null, NOW), "never");
-  assert.equal(ago(new Date(NOW - 20_000).toISOString(), NOW), "just now");
+  assert.equal(ago("not a time", NOW), "unknown");
   assert.equal(ago(new Date(NOW - 2 * 60_000).toISOString(), NOW), "2 min ago");
-  assert.equal(ago(new Date(NOW - 3 * 3_600_000).toISOString(), NOW), "3 h ago");
-  assert.equal(ago(new Date(NOW - 49 * 3_600_000).toISOString(), NOW), "2 days ago");
+  assert.equal(ago(new Date(NOW - 49 * 3_600_000).toISOString(), NOW), "2 d ago");
 });
 
 test("the bridge offers the seven remote types and open_external through the Tauri host", async () => {

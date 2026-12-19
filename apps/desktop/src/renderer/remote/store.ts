@@ -10,6 +10,7 @@
 import type { KairosBridge, LoadMessage } from "../bridge.js";
 import { asCommandError, runCommand, type CommandPhase } from "../commands.js";
 import { eventMeaning } from "../load.js";
+import { isMissingService } from "../service-version.js";
 import type { Access, Device, DeviceList, OfferSummary, PairOffer, ProjectScope, RemoteConfigurePatch, RemoteStatus } from "./types.js";
 
 export const REMOTE_POLL_MS = 5_000;
@@ -37,7 +38,6 @@ export type RemoteView = {
   error: string | null;
 };
 
-const UNSUPPORTED = new Set(["E_UNKNOWN_TYPE", "E_IPC_DENIED"]);
 const DEVICE_EVENTS = new Set(["device.paired", "device.updated", "device.revoked", "pairing.opened", "pairing.closed"]);
 
 export function isRemoteStatus(body: unknown): body is RemoteStatus {
@@ -140,7 +140,7 @@ export class RemoteStore {
       else this.patch({ phase: "failed", error: "remote.status returned an unexpected shape" });
     } catch (error) {
       const e = asCommandError(error);
-      if (UNSUPPORTED.has(e.code)) this.patch({ phase: "unsupported" });
+      if (isMissingService(e.code)) this.patch({ phase: "unsupported" });
       else this.patch({ phase: this.view.status === null ? "failed" : this.view.phase, error: `${e.code}: ${e.message}` });
     } finally {
       this.statusInFlight = false;
@@ -155,7 +155,7 @@ export class RemoteStore {
       return list;
     } catch (error) {
       const e = asCommandError(error);
-      if (!UNSUPPORTED.has(e.code)) this.patch({ error: `${e.code}: ${e.message}` });
+      if (!isMissingService(e.code)) this.patch({ error: `${e.code}: ${e.message}` });
       return null;
     }
   }

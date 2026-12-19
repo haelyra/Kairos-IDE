@@ -18,6 +18,7 @@ import {
   type QChatEscalationReason, type QChatLiveKind, type QChatMode, type QChatProvider, type QChatSender,
 } from "@kairos/domain/qchat";
 import { errorCode } from "../api/analytics.js";
+import { isMissingService } from "../service-version.js";
 import { uuidv7 } from "../uuid.js";
 import { remoteHost } from "@kairos/domain/host";
 
@@ -227,17 +228,16 @@ export function parseQChatState(body: unknown): QChatState | null {
 
 /** A read failure as the panel's note; `stop` means retrying cannot help until Kairos updates. */
 export function qchatNote(error: unknown): { text: string; stop: boolean } {
+  if (isMissingService(error)) return { text: "Queue chat needs the updated Kairos service.", stop: true };
   switch (errorCode(error)) {
-    case "E_UNKNOWN_TYPE": return { text: "This kairosd has no QChat. Update Kairos to use QChat.", stop: true };
-    case "E_IPC_DENIED": return { text: "This Kairos app does not pass QChat requests to kairosd. Update Kairos to use QChat.", stop: true };
-    case "E_ROLE_FORBIDDEN": case "E_ACCESS_LEVEL": return { text: `QChat runs only in the Kairos app on the ${remoteHost()} that runs kairosd.`, stop: true };
-    default: return { text: "Kairos is not connected to kairosd. QChat reconnects on its own.", stop: false };
+    case "E_ROLE_FORBIDDEN": case "E_ACCESS_LEVEL": return { text: `Queue chat runs only in the Kairos app on the ${remoteHost()}.`, stop: true };
+    default: return { text: "The Kairos service is not reachable. Queue chat reconnects on its own.", stop: false };
   }
 }
 
 /** A command failure in the words the composer shows. */
 export function qchatCommandError(error: unknown): string {
-  if (errorCode(error) === "E_BUSY") return "QChat is still answering in this conversation. Wait, or press Stop.";
+  if (errorCode(error) === "E_BUSY") return "Queue chat is still answering in this conversation. Wait, or press Stop.";
   const note = qchatNote(error);
   if (note.stop) return note.text;
   return error instanceof Error ? error.message : String(error);
@@ -386,7 +386,7 @@ export class QChatFeed {
           // A changed revision answers at once by design; an unchanged one should have waited.
           pause = this.#view.state?.revision === asked && this.#now() - started < MIN_WAITED_MS;
         } else {
-          this.#emit({ ...this.#view, note: "kairosd sent an unreadable QChat state." });
+          this.#emit({ ...this.#view, note: "The Kairos service sent an unreadable Queue chat state." });
         }
       } catch (error) {
         if (generation !== this.#generation) return;

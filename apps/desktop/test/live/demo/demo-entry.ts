@@ -25,6 +25,8 @@ export function installTauriBridge(): boolean {
     warn: (message: string) => { warnings.push(message); console.warn(message); },
     daemonState: query.get("daemon") ?? "ready",
     empty: query.get("empty") === "1",
+    // `?idle=1`: the projects and tasks with no agents, so Supervise shows the new-task composer.
+    idle: query.get("idle") === "1",
     hostAttention: query.get("host") === "1",
     // KAI-119: `?sessions=30` seeds running agents up to that many live sessions (F3 no-polling check).
     sessions: Number(query.get("sessions") ?? 0),
@@ -55,6 +57,11 @@ export function installTauriBridge(): boolean {
     const agentId = select === null ? undefined : (demo.daemon.ids.agents as Record<string, string>)[select];
     // The 1.9a shell restores the selected agent from this key (App.tsx).
     if (agentId !== undefined) globalThis.localStorage.setItem("kairos.selectedAgent", agentId);
+    // `?tour=0` starts with the first-run walkthrough already dismissed (the screenshot default).
+    if (query.get("tour") === "0") globalThis.localStorage.setItem("kairos.walkthrough.completedAt", new Date().toISOString());
+    // Every provider's meter, not only those near a limit (Settings › Appearance › Always show usage meters).
+    // Through the store: it read localStorage when its module loaded, before this runs.
+    if (query.get("allUsage") === "1") viewPrefs.update({ allUsage: true });
     // KAI-128 lane 3: `?schedule=1` defaults the Schedule page to every project so the demo's
     // two projects both draw, and skips the first-run walkthrough so the page is unobstructed.
     if (query.get("nodes") === "1") viewPrefs.update({ capacityPanel: true });

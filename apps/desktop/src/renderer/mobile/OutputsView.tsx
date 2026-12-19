@@ -9,8 +9,10 @@ import type { KairosBridge } from "../bridge.js";
 import { errorMessage, listOutputs, readWholeOutput, type OutputsListing } from "../api/files.js";
 import { MarkdownView } from "../viewers/MarkdownView.js";
 import { OUTPUTS_DIR, OutputsPoller, formatModified, isMarkdown, outputFolder, outputRows } from "../viewers/outputs.js";
-import { isMissingService } from "../viewers/service-note.js";
-import { Empty, formatBytes } from "./common.js";
+import { isMissingService } from "../service-version.js";
+import { BackButton, Empty } from "./common.js";
+import { formatBytes } from "../format.js";
+import { Button } from "../ui/index.js";
 import { remoteHost } from "@kairos/domain/host";
 
 /** The list alone, for tests: Markdown rows are buttons, other rows are plain and say where they open. */
@@ -66,9 +68,8 @@ function OutputDocument(props: { bridge: KairosBridge; taskId: string; path: str
   return (
     <article className="m-card m-out-doc">
       <div className="m-card-head">
-        <button type="button" className="m-small" onClick={props.onBack} aria-label="Back to the outputs list">Back</button>
-        <span className="spacer" />
-        <button type="button" className="m-small" onClick={() => setReloads((n) => n + 1)}>Reload</button>
+        <BackButton onClick={props.onBack}>Outputs</BackButton>
+        <Button size="sm" className="m-push-end" onClick={() => setReloads((n) => n + 1)}>Reload</Button>
       </div>
       <div className="muted m-path">{OUTPUTS_DIR}/{props.path}</div>
       {state.phase === "loading" ? <Empty>Loading…</Empty> : null}

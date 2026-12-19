@@ -3,7 +3,8 @@
 // day's midnights as `from` and `to`; days then follow the Mac's time zone. `usage.sessions` is one
 // call over the same 30 days. A kairosd without either addition degrades to what it can answer.
 import type { KairosBridge } from "../../bridge.js";
-import { errorCode, isRefused, isUnavailable, loadUsageSessions, queryUsage, type UsageDimension, type UsageSession } from "../../api/analytics.js";
+import { isMissingService } from "../../service-version.js";
+import { errorCode, isRefused, loadUsageSessions, queryUsage, type UsageDimension, type UsageSession } from "../../api/analytics.js";
 import { addDays, dayStart } from "./format.js";
 import { LEGACY_KEY, loadWindow, type AgentUsage, type AnalyticsInput, type Breakdown, type UsageCell } from "./model.js";
 
@@ -78,7 +79,7 @@ async function loadUsage(bridge: KairosBridge, days: string[], timeZone: string,
     const rest = await pool(windows.slice(0, -1), PARALLEL, (w) => ask(w, groupBy));
     return { state: groupBy === FULL_GROUP_BY ? "full" : "legacy", cells: [...rest.flat(), ...first], message: null, dataQuality: [] };
   } catch (error) {
-    return { state: isUnavailable(error) ? "unavailable" : "failed", cells: [], message: message(error), dataQuality: [] };
+    return { state: isMissingService(error) ? "unavailable" : "failed", cells: [], message: message(error), dataQuality: [] };
   }
 }
 
@@ -102,7 +103,7 @@ async function loadSessions(bridge: KairosBridge, timeZone: string, tomorrow: st
     const result = await loadUsageSessions(bridge, { ...sessionsWindow(tomorrow, timeZone), time_zone: timeZone });
     return { state: "ready", agents: result.sessions.map(sessionToAgent), message: null, dataQuality: result.data_quality, filesRead: result.files_read };
   } catch (error) {
-    return { state: isUnavailable(error) ? "unavailable" : "failed", agents: [], message: message(error), dataQuality: [], filesRead: 0 };
+    return { state: isMissingService(error) ? "unavailable" : "failed", agents: [], message: message(error), dataQuality: [], filesRead: 0 };
   }
 }
 

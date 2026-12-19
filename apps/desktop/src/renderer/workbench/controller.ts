@@ -7,11 +7,12 @@
 import { isAppProject } from "@kairos/domain/project-rules";
 import type { FileRoot, WorkMode } from "./intents.js";
 import { CoalescedWriter, layoutStorageKey, restoreLayout, serializeLayout, realTimers, type Timers } from "./layout.js";
-import { CHANGES_LIST_WIDTH, DEFAULT_MODE, FILE_COLUMN_SHARE, FILE_KINDS, REVIEW_PLAN_PATH, SUPERVISE_KINDS, boundElsewhere, hierarchyPanel, modeTemplate, placementFor, prototypeKeepsFile, retargetsTo, shownAgent, shownProject, shownTask, showsAgentSlot, templateFocus, templateSlot, templateUsesTask, type ModeContext, type Placement, type Position } from "./modes.js";
+import { CHANGES_LIST_WIDTH, DEFAULT_MODE, FILE_COLUMN_SHARE, FILE_KINDS, hierarchyWidth, REVIEW_PLAN_PATH, SUPERVISE_KINDS, boundElsewhere, hierarchyPanel, modeTemplate, placementFor, prototypeKeepsFile, retargetsTo, shownAgent, shownProject, shownTask, showsAgentSlot, templateFocus, templateSlot, templateUsesTask, type ModeContext, type Placement, type Position } from "./modes.js";
 import { documentParams, isMarkdownPath, isMockupPath, panelSpec, parseParams, type PanelKind, type PanelParams, type PanelSpec } from "./panels.js";
 import { requestEditorView } from "../files/view-requests.js";
 import { parseSuperviseNav, serializeSuperviseNav, SUPERVISE_HOME, superviseStorageKey, type SuperviseNav, type SuperviseSearch } from "../supervise/model.js";
 import { SuperviseLayouts } from "../supervise/layout.js";
+import { readStored, writeStored, type KeyValueStore } from "../storage.js";
 
 /** The slice of Dockview the controller drives. Panel IDs are panelId(params). */
 export interface WorkbenchSurface {
@@ -45,7 +46,6 @@ export interface WorkbenchSurface {
   setGroupVisible?(id: string, visible: boolean): void;
 }
 
-export type KeyValueStore = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
 
 export type ControllerSnapshot = {
   mode: WorkMode;
@@ -178,10 +178,8 @@ export class WorkbenchController {
   constructor(opts: ControllerOptions) {
     this.opts = opts;
     this.superviseLayouts = new SuperviseLayouts(opts.storage, opts.windowId);
-    let nav: string | null = null;
-    try { nav = opts.storage?.getItem(superviseStorageKey(opts.windowId)) ?? null; } catch { nav = null; }
-    let reviewEdit = false;
-    try { reviewEdit = opts.storage?.getItem(reviewEditStorageKey(opts.windowId)) === "1"; } catch { reviewEdit = false; }
+    const nav = readStored(superviseStorageKey(opts.windowId), opts.storage);
+    const reviewEdit = readStored(reviewEditStorageKey(opts.windowId), opts.storage) === "1";
     this.snapshot = { mode: DEFAULT_MODE, focusAgentId: opts.initialAgentId ?? null, selectedAgentId: null, shownAgentId: null, shownTaskId: null, shownProjectId: null, worktreeOpen: false, worktreeToggleAt: null, pickSeq: 0, activePanelId: null, restoreNote: null, supervise: parseSuperviseNav(nav), superviseSearch: { query: "", page: 0 }, superviseZoom: null, reviewEdit };
     this.writer = new CoalescedWriter(() => this.persist(), opts.writeDelayMs, opts.timers ?? realTimers);
   }
@@ -449,7 +447,7 @@ export class WorkbenchController {
   setReviewEdit(on: boolean): void {
     if (this.snapshot.reviewEdit === on) return;
     this.patch({ reviewEdit: on });
-    try { this.opts.storage?.setItem(reviewEditStorageKey(this.opts.windowId), on ? "1" : "0"); } catch { /* A preference only. */ }
+    writeStored(reviewEditStorageKey(this.opts.windowId), on ? "1" : "0", this.opts.storage);
   }
 
   /**
@@ -487,7 +485,8 @@ export class WorkbenchController {
     if (mode !== "review" && !this.projectKept) this.pickedProjectId = null;
     this.whenAttached(() => {
       // KAI-122 lane F: the Review button while in Review keeps the layout and brings the plan forward.
-      if (mode === this.snapshot.mode) {
+      // A workbench emptied by Close pane has no layout to keep: the mode's button builds it again.
+      if (mode === this.snapshot.mode && this.surface!.panels().length > 0) {
         // KAI-298: in the project view, the project's central plan comes forward instead.
         if (mode === "review" && this.snapshot.shownProjectId !== null) this.revealProjectPlan(this.snapshot.shownProjectId);
         else if (mode === "review") this.revealPlan(this.snapshot.shownAgentId, this.snapshot.shownAgentId === null ? this.snapshot.shownTaskId : null);
@@ -665,6 +664,20 @@ export class WorkbenchController {
     });
   }
 
+  /**
+   * The toolbar's "needs you" button: that agent's pane, alone and focused, so what it asks is on
+   * screen. A task-level tile would show the task's lead agent, which may not be the one asking.
+   */
+  superviseShowAgent(taskId: string, agentId: string): void {
+    if (taskId === "" || agentId === "") return;
+    this.knownTasks.set(agentId, taskId);
+    this.setFocusAgent(agentId);
+    this.setNav({ taskId, page: 0, reveal: agentId });
+    // A search would hide the zoomed pane (zoomScreen ignores the zoom while one is active).
+    this.patch({ superviseZoom: agentId, superviseSearch: { query: "", page: 0 }, pickSeq: this.snapshot.pickSeq + 1 });
+    this.refreshSelection();
+  }
+
   superviseSelectTask(taskId: string, agentId: string): void {
     if (taskId === "" || agentId === "") return;
     // Without a multiplexer there is no tile to highlight; the next template keeps its agent.
@@ -749,11 +762,8 @@ export class WorkbenchController {
 
   private writeNav(nav: SuperviseNav): void {
     this.patch({ supervise: nav });
-    try {
-      this.opts.storage?.setItem(superviseStorageKey(this.opts.windowId), serializeSuperviseNav(nav));
-    } catch {
-      // A lost place only means the multiplexer opens at the tasks level next launch.
-    }
+    // A lost place only means the multiplexer opens at the tasks level next launch.
+    writeStored(superviseStorageKey(this.opts.windowId), serializeSuperviseNav(nav), this.opts.storage);
   }
 
   private whenAttached(run: () => void): void {
@@ -857,7 +867,7 @@ export class WorkbenchController {
       ? group !== hierarchy.group && !before.some((p) => p.group === group && FILE_KINDS.has(p.kind))
       // Without groups: only a new column right of the hierarchy counts as created.
       : position !== undefined && "referenceId" in position && position.direction === "right" && position.referenceId === hierarchy.id;
-    if (created) surface.fitBeside(hierarchy.id, id, CHANGES_LIST_WIDTH, FILE_COLUMN_SHARE);
+    if (created) surface.fitBeside(hierarchy.id, id, hierarchyWidth(hierarchy.kind), FILE_COLUMN_SHARE);
   }
 
   /**
@@ -1083,9 +1093,7 @@ export class WorkbenchController {
 
   private restore(): void {
     const surface = this.surface!;
-    const key = layoutStorageKey(this.opts.windowId);
-    let raw: string | null = null;
-    try { raw = this.opts.storage?.getItem(key) ?? null; } catch { raw = null; }
+    const raw = readStored(layoutStorageKey(this.opts.windowId), this.opts.storage);
     const result = restoreLayout(raw, this.opts.windowId);
     if (result.ok) {
       this.beginApply();
@@ -1133,11 +1141,8 @@ export class WorkbenchController {
   private persist(): void {
     const surface = this.surface;
     if (surface === null || this.opts.storage === null) return;
-    try {
-      this.opts.storage.setItem(layoutStorageKey(this.opts.windowId), serializeLayout(this.opts.windowId, this.snapshot.mode, surface.toJSON()));
-    } catch {
-      // Storage full or blocked: the layout resets next launch, nothing else is lost.
-    }
+    // Storage full or blocked: the layout resets next launch, nothing else is lost.
+    writeStored(layoutStorageKey(this.opts.windowId), serializeLayout(this.opts.windowId, this.snapshot.mode, surface.toJSON()), this.opts.storage);
   }
 
   private activeChanged(id: string | null): void {

@@ -81,6 +81,7 @@ test("lists, tasks, quotes and rules: bullets, checkboxes, a quote bar, a rule w
   assert.equal(shown, "{bullet} one\n{task: } todo\n{task:x} done\n1. first\n\nquoted\n\n{rule}\n\nend");
   assert.equal(classesAt(all, "cm-lp-quote").length, 1);
   assert.equal(classesAt(all, "cm-lp-task-done").length, 1);
+  assert.equal(doc.slice(classesAt(all, "cm-lp-task-done")[0].from, classesAt(all, "cm-lp-task-done")[0].to), "done", "the strike skips the space after the checkbox");
   assert.equal(classesAt(all, "cm-lp-listnum").length, 1);
   // As in Obsidian, typing in the item keeps the checkbox; the cursor on the marker shows it as text.
   assert.match(render(state(doc, doc.indexOf("todo"))).shown, /\{task: \} todo/);

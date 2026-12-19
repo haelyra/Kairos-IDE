@@ -17,9 +17,9 @@ import {
 } from "../dist/renderer/api/vault.js";
 import {
   VAULT_MASK, VaultStore, autoLockLabel, configureInputFrom, draftFromRequest, entryDraftError, filterVaultEntries, importItems, importRows, needsCurrentPassword, revealSecondsLeft,
-  securityDraftError, securityDraftFrom, setInputFromDraft, unlockPrompt, vaultCounts, vaultRunCommand, vaultStatusPill,
+  securityDraftError, securityDraftFrom, setInputFromDraft, unlockPrompt, vaultCounts, vaultRunCommand,
 } from "../dist/renderer/vault/model.js";
-import { VaultPanelView } from "../dist/renderer/vault/VaultPanel.js";
+import { VaultPanelView, vaultEntryMenuItems } from "../dist/renderer/vault/VaultPanel.js";
 import { VaultManagerView } from "../dist/renderer/vault/VaultManagerPanel.js";
 import { FakeBridge } from "./fake-bridge.mjs";
 import { FakeSurface, FakeTimers, MemoryStore, settle } from "./workbench-fakes.mjs";
@@ -209,8 +209,6 @@ test("filters, counts, masks, and the agent command", () => {
   assert.equal(revealSecondsLeft(0, 1_000), 0);
   assert.equal(unlockPrompt("system_password"), "Enter your Mac login password");
   assert.equal(unlockPrompt("passphrase"), "Enter vault password");
-  assert.deepEqual(vaultStatusPill({ locked: true, protection: "system_password" }), { text: "Locked", tone: "locked", badge: "Mac login" });
-  assert.deepEqual(vaultStatusPill({ locked: false, protection: "standard" }), { text: "Unlocked", tone: "unlocked", badge: null });
   assert.equal(autoLockLabel(0), "Never");
   assert.equal(autoLockLabel(240), "4 hours");
 });
@@ -356,13 +354,13 @@ test("the Vault tab masks every value until View, with no value in the page", as
   assert.equal(html.split(VAULT_MASK).length - 1, 2, "both values masked");
   assert.ok(!html.includes(SECRET));
   assert.match(html, />View</);
-  assert.match(html, /All \(2\)/);
-  assert.match(html, /Secrets \(1\)/);
-  assert.match(html, /Env Vars \(1\)/);
   assert.match(html, /STRIPE_KEY/, "the pending request shows");
   assert.match(html, /billing tests/);
-  assert.match(html, /Copy agent cmd/);
-  assert.match(html, /aria-label="Full View"/);
+  // Edit, Copy agent command and Delete sit in each row's menu; the manager in the tab's menu.
+  assert.match(html, /aria-label="Actions for OPENAI_API_KEY"/);
+  assert.match(html, /aria-label="Vault options"/);
+  const noop = () => {};
+  assert.deepEqual(vaultEntryMenuItems(false, { edit: noop, copyCommand: noop, remove: noop }).map((i) => i.label ?? i.kind), ["Edit…", "Copy agent command", "separator", "Delete…"]);
   await store.reveal("OPENAI_API_KEY");
   html = renderToStaticMarkup(createElement(VaultPanelView, { store, snap: store.current, onOpenManager: () => {} }));
   assert.ok(html.includes(SECRET), "View shows the value");
@@ -376,7 +374,7 @@ test("a locked vault shows its unlock screen, and the Mac login prompt for that 
   assert.match(html, /Vault locked/);
   assert.match(html, /type="password"/);
   assert.match(html, /Enter your Mac login password/);
-  assert.match(html, /Unlock Vault/);
+  assert.match(html, />Unlock</);
   assert.ok(!html.includes("OPENAI_API_KEY"), "no entries behind the lock");
 });
 
@@ -386,9 +384,14 @@ test("the Vault Manager: header posture, four sections, and each section's contr
   let html = render();
   assert.match(html, /Kairos Vault/);
   assert.match(html, /Agents run via <code class="mono">kairos vault run<\/code> without seeing values/);
-  for (const label of ["Secrets &amp; Env Vars", "Import .env", "Encryption &amp; Security", "Agent Audit Log"]) assert.ok(html.includes(label), label);
-  assert.match(html, /Add Secret \/ Env Var/);
+  for (const label of ["Secrets &amp; Env Vars", "Import .env", "Security", "Audit Log"]) assert.ok(html.includes(label), label);
+  assert.match(html, />Add</);
   assert.ok(!html.includes(SECRET));
+  // The manager's kind filter is a segmented control: each label, then its count. (The narrow tab
+  // leaves it out; each row's badge names its kind.)
+  assert.match(html, />All<\/span><span class="ui-segmented-count">2</);
+  assert.match(html, />Secrets<\/span><span class="ui-segmented-count">1</);
+  assert.match(html, />Env Vars<\/span><span class="ui-segmented-count">1</);
   assert.match(html, /kairos vault run --keys NODE_ENV,OPENAI_API_KEY -- npm run deploy|kairos vault run --keys OPENAI_API_KEY,NODE_ENV -- npm run deploy/);
   store.setManagerTab("import");
   assert.match(render(), /aria-label=".env text"/);

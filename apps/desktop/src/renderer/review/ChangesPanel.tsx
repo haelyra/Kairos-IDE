@@ -5,12 +5,13 @@
 // and never moves focus by itself (M14 focus rules B).
 // KAI-221: the header is the "Edit files" toggle. While on, a changed file opens editable (its
 // changed lines marked) instead of as a diff; a deleted file, with nothing to edit, still diffs.
+import { PencilIcon, RotateCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
+import { Button, DiffCounts, IconButton } from "../ui/index.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
-import { describeError, groupChanges, rangeLabel, splitPath, STATUS_LETTER, totals, type ErrorLike } from "./changes-model.js";
+import { describeError, groupChanges, rangeLabel, renameParts, splitPath, totals, type ErrorLike } from "./changes-model.js";
 import { listChanges, type DiffEntry, type DiffList } from "./diff-api.js";
-import { EditIcon, RefreshIcon } from "./icons.js";
 
 export type ChangesState =
   | { phase: "loading" }
@@ -30,15 +31,6 @@ export type ChangesViewProps = {
   onRefresh: () => void;
 };
 
-function Counts({ additions, deletions, binary }: { additions: number; deletions: number; binary?: boolean }) {
-  if (binary === true) return <span className="review-counts"><span className="review-tag">bin</span></span>;
-  return (
-    <span className="review-counts">
-      <span className="review-add">+{additions}</span>
-      <span className="review-del">−{deletions}</span>
-    </span>
-  );
-}
 
 /** Pure view: the header, the groups, and the notices. Tested with renderToStaticMarkup. */
 export function ChangesView(props: ChangesViewProps) {
@@ -47,36 +39,38 @@ export function ChangesView(props: ChangesViewProps) {
   const sum = list === null ? null : totals(list.files);
   return (
     <div className="review-changes" role="region" aria-label={props.title} aria-busy={state.phase === "loading" || (state.phase === "ready" && state.refreshing)}>
-      <div className="review-toolbar">
+      {/* With nothing changed the panel is one sentence and its Refresh; editing and the range need files. */}
+      {list !== null && list.files.length === 0 ? null : <div className="review-toolbar">
         <div className="review-heading">
-          <button
-            type="button"
-            className={`review-button review-edit-files${props.editing ? " on" : ""}`}
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<PencilIcon />}
+            className="review-edit-files"
             aria-pressed={props.editing}
             disabled={props.onEditFiles === null}
             title={props.editing ? "Editing: changed files open editable, changed lines marked. Click to open diffs again" : "Open changed files editable instead of as diffs, changed lines marked"}
             onClick={() => props.onEditFiles?.()}
           >
-            <EditIcon /> Edit files
-          </button>
-          {list !== null ? <span className="review-range mono" title={`base ${list.base_oid}${list.head_oid === null ? "" : `, HEAD ${list.head_oid}`}`}>{rangeLabel(list)}</span> : null}
+            Edit files
+          </Button>
         </div>
-        <button type="button" className="review-icon-button" title="Refresh changes" aria-label="Refresh changes" onClick={props.onRefresh}>
-          <RefreshIcon />
-        </button>
-      </div>
-      {sum !== null ? (
-        <div className="review-summary">
-          <span>{sum.files === 1 ? "1 file changed" : `${sum.files} files changed`}</span>
-          <Counts additions={sum.additions} deletions={sum.deletions} />
+        <IconButton size="sm" label="Refresh changes" icon={<RotateCwIcon />} onClick={props.onRefresh} />
+      </div>}
+      {sum !== null && sum.files > 0 ? (
+        // The tab says Changes, so the count needs no verb. The compared commits, rarely needed and too
+        // long for the panel's width, are this line's tooltip.
+        <div className="review-summary" title={list === null ? undefined : `${rangeLabel(list)}\nbase ${list.base_oid}${list.head_oid === null ? "" : `, HEAD ${list.head_oid}`}`}>
+          <span>{sum.files === 1 ? "1 file" : `${sum.files} files`}</span>
+          <DiffCounts additions={sum.additions} deletions={sum.deletions} />
         </div>
       ) : null}
       {state.phase === "loading" ? <div className="review-empty">Loading changes…</div> : null}
       {state.phase === "error" ? <div className="review-notice review-notice-danger" role="alert">{state.message}</div> : null}
       {state.phase === "ready" && state.refreshError !== null ? <div className="review-notice review-notice-danger" role="alert">Refresh failed: {state.refreshError}</div> : null}
-      {list !== null && list.truncated ? <div className="review-notice review-notice-warning" role="status">Showing the first {list.files.length} changed files; more changed than one list can carry.</div> : null}
-      {list !== null && list.counts_truncated === true ? <div className="review-notice review-notice-warning" role="status">Some new files were too many bytes to count; they show +0.</div> : null}
-      {list !== null && list.files.length === 0 ? <div className="review-empty">No changes against the base commit.</div> : null}
+      {list !== null && list.truncated ? <div className="review-notice" role="status">Showing the first {list.files.length} changed files; more changed than one list can carry.</div> : null}
+      {list !== null && list.counts_truncated === true ? <div className="review-notice" role="status">Some new files were too many bytes to count; they show +0.</div> : null}
+      {list !== null && list.files.length === 0 ? <div className="review-empty">No changes against the base commit. <Button variant="link" onClick={props.onRefresh}>Refresh</Button></div> : null}
       {list !== null ? (
         <div className="review-groups">
           {groupChanges(list.files).map((group) => (
@@ -98,13 +92,13 @@ export function ChangesView(props: ChangesViewProps) {
                         title={entry.old_path !== null ? `${entry.old_path} → ${entry.path}` : entry.path}
                         onClick={() => props.onOpen(entry)}
                       >
-                        <span className={`review-letter status-${entry.status}`} aria-label={group.label}>{STATUS_LETTER[entry.status]}</span>
                         <span className="review-path">
                           <span className="review-name">{name}</span>
+                          {/* The old name only, from where the paths part, right after the new one; the folder takes what room is left. */}
+                          {entry.old_path !== null ? <span className="review-from">from {renameParts(entry.old_path, entry.path).from}</span> : null}
                           {dir !== "" ? <span className="review-dir">{dir}</span> : null}
-                          {entry.old_path !== null ? <span className="review-from">from {entry.old_path}</span> : null}
                         </span>
-                        <Counts additions={entry.additions} deletions={entry.deletions} binary={entry.binary} />
+                        <DiffCounts additions={entry.additions} deletions={entry.deletions} binary={entry.binary} />
                       </button>
                     </li>
                   );

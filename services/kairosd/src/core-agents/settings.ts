@@ -46,7 +46,7 @@ export const CLEANER_MODELS: Readonly<Record<CoreProvider, { model: string; effo
 
 export interface CoreSettings extends NotifySettings {
   /**
-   * Settings › Harness Configs › Provider order (the maintainer, 2026-12-16, KAI-152; KAI-301): the backup
+   * Settings › Automation › Provider order (the maintainer, 2026-12-16, KAI-152; KAI-301): the backup
    * provider chain, best first. Task matching starts at the top core provider; QChat, the Orchestrator
    * watcher, and the other core agents start with the provider chosen in their own section, then follow this list.
    */
@@ -129,7 +129,12 @@ export interface CoreSettings extends NotifySettings {
    * default) is Auto, scaled to its memory (launch/slots.ts). Lowering it stops nothing that runs.
    */
   "sessions.max_agents": number | null;
-  /** KAI-161: shared Appearance settings synced between Mac and paired phones unless the phone opts into a separate theme. */
+  /**
+   * KAI-161: shared Appearance settings synced between Mac and paired phones unless the phone opts into a separate theme.
+   * The current app reads and writes only theme, terminal, task_notices and capacity_panel. The other keys stay
+   * valid because older app and phone builds still send them, and settings.update refuses a patch with an unknown key.
+   */
+
   "appearance.theme": AppearanceTheme;
   "appearance.accent": AppearanceAccent;
   "appearance.opaque": boolean;
@@ -200,7 +205,8 @@ export const SETTING_DEFAULTS: Readonly<CoreSettings> = {
   "sessions.resume_after_restart": true,
   "sessions.idle_suspend_minutes": null,
   "sessions.max_agents": null,
-  // KAI-161: shared Appearance defaults (match desktop theme/appearance-prefs, background-theme, highlight-color, view-prefs, density-prefs).
+  // KAI-161: shared Appearance defaults (theme and terminal match desktop theme/appearance-prefs; the queue options, shell/view-prefs).
+
   "appearance.theme": "system",
   "appearance.accent": "vibrant",
   "appearance.opaque": false,

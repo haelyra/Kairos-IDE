@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MAX_AGENTS_CEILING, MAX_AGENTS_CHOICES, maxAgentsSetting } from "../dist/renderer/api/core-agents.js";
-import { GeneralTab, MaxAgentsSetting } from "../dist/renderer/settings/sections/GeneralTab.js";
+import { GeneralTab, MaxAgentsSetting, maxAgentsPatch } from "../dist/renderer/settings/sections/GeneralTab.js";
 import { ListModel } from "../dist/renderer/load.js";
 
 function fakeCtx(overrides = {}) {
@@ -33,16 +33,16 @@ test("General shows it right after Idle agents, on Auto, and Auto says its numbe
   const page = renderToStaticMarkup(createElement(GeneralTab, { ctx: fakeCtx() }));
   const idle = page.indexOf('aria-label="Idle agents"');
   const max = page.indexOf('aria-label="Maximum agents"');
-  assert.ok(idle >= 0 && max > idle && max < page.indexOf('aria-label="Notifications"'));
+  assert.ok(idle >= 0 && max > idle && max < page.search(/aria-label="[^"]* restarts"/), "between Idle agents and Restarts");
   assert.match(html(null), /<option value="auto" selected="">Auto<\/option>/);
   assert.match(html({ used: 3, max: 96, auto: 96, hostMax: 400 }), /<option value="auto" selected="">Auto \(96\)<\/option>/);
-  assert.match(html(null), /cluster node runs here too/);
+  assert.match(html(null), /counting agents launched here for a cluster node/);
 });
 
 test("another device's page sets that device's own limit, by name, and says nothing about this computer's", () => {
   const page = (settings) => renderToStaticMarkup(createElement(GeneralTab, { ctx: fakeCtx({ otherDevice: "Studio", settings }) }));
   const shown = page({ "sessions.max_agents": 128 });
-  assert.match(shown, /How many agents Studio runs at once\. An agent launched there for a cluster node runs on Studio too/);
+  assert.match(shown, /How many agents Studio runs at once, counting agents launched there for a cluster node\./);
   assert.match(shown, /<option value="128" selected="">128<\/option>/);
   assert.match(page({ "sessions.max_agents": null }), /<option value="auto" selected="">Auto<\/option>/, "Studio's Auto number is not known here");
   assert.doesNotMatch(page({}), /Maximum agents/, "a Kairos from before KAI-178 does not have it");
@@ -61,11 +61,6 @@ test("it says so while the running terminal host stops lower than the choice", (
 
 test("the control keeps an unlisted value, can be disabled, and writes only its own key", () => {
   assert.match(html(null, { "sessions.max_agents": 70 }), /<option value="70" selected="">70<\/option>/);
-  assert.match(html(null, null, { disabled: true }), /<select aria-label="Maximum agents" disabled="">/);
-  const changes = [];
-  const card = MaxAgentsSetting({ ctx: fakeCtx({ change: (patch) => changes.push(patch) }), slots: null });
-  const select = card.props.children.props.children;
-  select.props.onChange({ target: { value: "128" } });
-  select.props.onChange({ target: { value: "auto" } });
-  assert.deepEqual(changes, [{ "sessions.max_agents": 128 }, { "sessions.max_agents": null }]);
+  assert.match(html(null, null, { disabled: true }), /<select class="ui-select-control"[^>]*disabled=""/);
+  assert.deepEqual([maxAgentsPatch("128"), maxAgentsPatch("auto")], [{ "sessions.max_agents": 128 }, { "sessions.max_agents": null }]);
 });

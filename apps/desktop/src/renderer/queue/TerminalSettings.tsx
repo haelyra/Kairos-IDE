@@ -5,19 +5,17 @@
 // KAI-127 lane 2: a card on Settings › Appearance, built from the page's primitives; its
 // styles live in settings/sections/appearance.css.
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { Segmented, SettingCaption, SettingRow, SettingsSection, SettingToggle } from "../settings/primitives.js";
+import { SettingCaption, SettingRow, SettingsSection, SettingToggle } from "../settings/primitives.js";
 import { onForceDomChange, readForceDom, writeForceDom } from "../terminal-renderer.js";
+import { Button, Field, SegmentedControl, Select, TextInput } from "../ui/index.js";
+import { composing } from "../commands/keyboard.js";
 import {
   APPEARANCE_KEY, FONT_CHOICES, FONT_SIZE_MAX, FONT_SIZE_MIN, LINE_HEIGHT_MAX, LINE_HEIGHT_MIN, THEME_CHOICES,
   fontRenders, normalizeAppearance, onAppearanceChange, primaryFontFamily, readAppTokens, readAppearance, resetAppearance, resolveTheme, unavailableFontChoices, watchAppTheme, writeAppearance,
-  type AppTokens, type ColorKey, type CursorStyle, type TerminalAppearance, type TerminalTheme,
+  type ColorKey, type CursorStyle, type TerminalAppearance, type TerminalTheme,
 } from "../terminal-appearance.js";
 import { remoteHost } from "@kairos/domain/host";
 import { useAppearanceEditor } from "../settings/appearance-editor.js"; // KAI-306
-import { useShownMode } from "../settings/sections/BackgroundPicker.js";
-import type { AppearanceSnapshot } from "../theme/appearance-sync.js";
-import { tokensFor, type Mode } from "../theme/background-theme.js";
-import { highlightTokensFor } from "../theme/highlight-color.js";
 
 const NO_FONTS: ReadonlySet<string> = new Set();
 
@@ -45,12 +43,12 @@ function toHex(color: string): string {
  * A number field that keeps what the person types until it is a valid value:
  * typing "16" passes through "1", which is below the minimum. Blur clamps it.
  */
-function NumberField(props: { label: string; value: number; min: number; max: number; step: number; onChange: (value: number) => void }) {
+function NumberField(props: { id: string; label: string; value: number; min: number; max: number; step: number; onChange: (value: number) => void }) {
   // Non-null only while the person is editing; otherwise the field shows the saved value.
   const [draft, setDraft] = useState<string | null>(null);
   const valid = (v: number) => Number.isFinite(v) && v >= props.min && v <= props.max;
   return (
-    <input type="number" aria-label={props.label} min={props.min} max={props.max} step={props.step} value={draft ?? String(props.value)}
+    <TextInput type="number" id={props.id} aria-label={props.label} min={props.min} max={props.max} step={props.step} value={draft ?? String(props.value)}
       onChange={(e) => { setDraft(e.target.value); const v = Number(e.target.value); if (e.target.value !== "" && valid(v)) props.onChange(v); }}
       onBlur={() => {
         const v = Number(draft);
@@ -68,7 +66,7 @@ function Preview(props: { appearance: TerminalAppearance; theme: TerminalTheme }
   const { appearance: a, theme: t } = props;
   const box: CSSProperties = {
     background: t.background, color: t.foreground, fontFamily: a.fontFamily, fontSize: a.fontSize,
-    lineHeight: a.lineHeight, padding: "8px 10px", borderRadius: 8, border: "1px solid var(--fq-border)", whiteSpace: "pre", overflow: "hidden",
+    lineHeight: a.lineHeight, padding: "8px 10px", borderRadius: 8, border: "1px solid var(--color-border)", whiteSpace: "pre", overflow: "hidden",
   };
   const cursor: CSSProperties = a.cursorStyle === "block"
     ? { background: t.cursor, color: t.cursorAccent }
@@ -83,21 +81,19 @@ function Preview(props: { appearance: TerminalAppearance; theme: TerminalTheme }
   );
 }
 
-/** KAI-306: the app tokens another device draws with, from its own background and highlight color. */
-function deviceTokens(look: AppearanceSnapshot, mode: Mode): AppTokens {
-  const { bg, text } = tokensFor(look.background, mode);
-  return { bg, text, accent: highlightTokensFor(look.highlight, mode, look.background).accent };
-}
-
-export function TerminalSettings() {
-  const editor = useAppearanceEditor(); // KAI-306: another device's terminal look, or null for this window's
-  const shown = useShownMode();
+/**
+ * mobile (KAI-161): the phone sizes its own text and has no mouse or GPU switch here, so those rows stay on the Mac.
+ * Inside an <AppearanceEditing.Provider> (KAI-306) the card shows and changes another device's terminal look.
+ */
+export function TerminalSettings(props: { mobile?: boolean } = {}) {
+  const mobile = props.mobile === true;
+  const editor = useAppearanceEditor();
   const device = editor?.device ?? `this ${remoteHost()}`;
   const [local, setAppearance] = useState(readAppearance);
   const appearance = editor?.value.terminal ?? local;
   const [forceDom, setForceDom] = useState(readForceDom);
-  const [localTokens, setTokens] = useState(readAppTokens);
-  const tokens = editor === null ? localTokens : deviceTokens(editor.value, shown);
+  // Every device draws the Kairos theme from the same palette, so this window's colors preview another's too.
+  const [tokens, setTokens] = useState(readAppTokens);
   const [customFont, setCustomFont] = useState(() => !FONT_CHOICES.some((f) => f.value === appearance.fontFamily));
   const [fontDraft, setFontDraft] = useState<string | null>(null);
   // Fonts the webview cannot draw fall back silently, which looks like a preview that ignores the font (KAI-146).
@@ -135,17 +131,15 @@ export function TerminalSettings() {
   const fontChoice = customFont ? "custom" : (FONT_CHOICES.find((f) => f.value === appearance.fontFamily)?.value ?? "custom");
 
   return (
-    <SettingsSection title="Terminal" id="terminal-settings" detail={`How agent terminals look on ${device}. Changes apply to open terminals at once.`}>
+    <SettingsSection title="Terminal" id="terminal-settings" detail={editor === null ? "Changes apply to open terminals at once." : `How agent terminals look on ${device}.`}>
       <Preview appearance={appearance} theme={theme} />
 
-      <label className="appearance-field">
-        <span>Theme</span>
-        <select aria-label="Terminal theme" value={appearance.theme}
+      <Field className="appearance-field" label="Theme" {...(appearance.theme === "kairos" ? { hint: "The app's colors, a little darker than the window. It follows light and dark mode." } : {})}>
+        {(id, describedBy) => <Select id={id} aria-describedby={describedBy} aria-label="Terminal theme" value={appearance.theme}
           onChange={(e) => change({ theme: e.target.value as TerminalAppearance["theme"] })}>
           {THEME_CHOICES.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-        </select>
-      </label>
-      {appearance.theme === "kairos" ? <SettingCaption>The app&apos;s colors, a little darker than the window. It follows light and dark mode.</SettingCaption> : null}
+        </Select>}
+      </Field>
 
       <div className="appearance-terminal-colors" role="group" aria-label="Terminal colors">
         {COLOR_ROWS.map((row) => {
@@ -155,18 +149,18 @@ export function TerminalSettings() {
               <input type="color" aria-label={`${row.label} color`} value={toHex(custom ?? row.from(base))}
                 onChange={(e) => change({ colors: { [row.key]: e.target.value } })} />
               <span>{row.label}</span>
+              {/* A color from the theme needs no note; only a custom one offers Reset. */}
               {custom !== null
-                ? <button type="button" className="appearance-link" aria-label={`Use the theme's ${row.label.toLowerCase()} color`} onClick={() => change({ colors: { [row.key]: null } })}>Reset</button>
-                : <SettingCaption>Theme</SettingCaption>}
+                ? <Button variant="link" aria-label={`Use the theme's ${row.label.toLowerCase()} color`} onClick={() => change({ colors: { [row.key]: null } })}>Reset</Button>
+                : null}
             </label>
           );
         })}
       </div>
 
       <div className="appearance-terminal-grid">
-        <label className="appearance-field">
-          <span>Font</span>
-          <select aria-label="Terminal font" value={fontChoice}
+        <Field className="appearance-field" label="Font">
+          {(id) => <Select id={id} aria-label="Terminal font" value={fontChoice}
             onChange={(e) => {
               if (e.target.value === "custom") { setCustomFont(true); return; }
               setCustomFont(false);
@@ -177,46 +171,39 @@ export function TerminalSettings() {
               {f.label}{unavailableFonts.has(f.value) ? " (not available)" : ""}
             </option>)}
             <option value="custom">Custom…</option>
-          </select>
-        </label>
-        <label className="appearance-field">
-          <span>Size</span>
-          <NumberField label="Terminal font size" min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={1} value={appearance.fontSize} onChange={(v) => change({ fontSize: v })} />
-        </label>
-        <label className="appearance-field">
-          <span>Line height</span>
-          <NumberField label="Terminal line height" min={LINE_HEIGHT_MIN} max={LINE_HEIGHT_MAX} step={0.05} value={appearance.lineHeight} onChange={(v) => change({ lineHeight: v })} />
-        </label>
+          </Select>}
+        </Field>
+        {mobile ? null : <Field className="appearance-field" label="Size">
+          {(id) => <NumberField id={id} label="Terminal font size" min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={1} value={appearance.fontSize} onChange={(v) => change({ fontSize: v })} />}
+        </Field>}
+        <Field className="appearance-field" label="Line height">
+          {(id) => <NumberField id={id} label="Terminal line height" min={LINE_HEIGHT_MIN} max={LINE_HEIGHT_MAX} step={0.05} value={appearance.lineHeight} onChange={(v) => change({ lineHeight: v })} />}
+        </Field>
       </div>
       {fontMissing
         ? <SettingCaption tone="warning">Kairos can&apos;t draw {primaryFontFamily(appearance.fontFamily)}, so the preview and terminals use the fallback font. Fonts installed only in your user Fonts folder may not reach the app; pick another font.</SettingCaption>
         : unavailableFonts.size > 0 ? <SettingCaption>Fonts marked “not available” aren&apos;t installed where Kairos can use them.</SettingCaption> : null}
       {fontChoice === "custom" ? (
-        <label className="appearance-field">
-          <span>Font family</span>
-          <input type="text" aria-label="Custom terminal font family" value={fontDraft ?? appearance.fontFamily} spellCheck={false} placeholder={'"Iosevka", Menlo, monospace'}
+        <Field className="appearance-field" label="Font family" hint={`A CSS font list. Name a font installed on ${device}, and end with a fallback such as Menlo, monospace.`}>
+          {(id, describedBy) => <TextInput type="text" id={id} aria-describedby={describedBy} aria-label="Custom terminal font family" value={fontDraft ?? appearance.fontFamily} spellCheck={false} placeholder={'"Iosevka", Menlo, monospace'}
             onChange={(e) => { setFontDraft(e.target.value); change({ fontFamily: e.target.value }); }}
             onBlur={() => setFontDraft(null)}
-            onKeyDown={(e) => { if (e.key === "Enter") setFontDraft(null); }} />
-          <SettingCaption>A CSS font list. Name a font installed on {device}, and end with a fallback such as Menlo, monospace.</SettingCaption>
-        </label>
+            onKeyDown={(e) => { if (e.key === "Enter" && !composing(e.nativeEvent)) setFontDraft(null); }} />}
+        </Field>
       ) : null}
 
       <SettingRow label="Cursor">
-        <Segmented<CursorStyle> label="Cursor style" value={appearance.cursorStyle}
-          choices={CURSOR_CHOICES.map((choice) => ({ value: choice.id, label: choice.label }))} onChange={(next) => change({ cursorStyle: next })} />
+        <SegmentedControl<CursorStyle> ariaLabel="Cursor style" value={appearance.cursorStyle}
+          options={CURSOR_CHOICES.map((choice) => ({ value: choice.id, label: choice.label }))} onValueChange={(next) => change({ cursorStyle: next })} />
       </SettingRow>
       <SettingToggle label="Blinking cursor" checked={appearance.cursorBlink} onChange={(next) => change({ cursorBlink: next })} />
-      <SettingToggle label="Click to move the cursor" checked={appearance.clickMovesCursor} onChange={(next) => change({ clickMovesCursor: next })}
+      {mobile ? null : <><SettingToggle label="Click to move the cursor" checked={appearance.clickMovesCursor} onChange={(next) => change({ clickMovesCursor: next })}
         detail="A click on the line you are typing moves the cursor there. Drag to select text, Shift-click to extend a selection, double-click for a word, triple-click for a line. ⌘C copies and ⌘A selects all. Hold Option to select inside apps that use the mouse." />
-      {/* Kept per window, so another device's is not in these settings (KAI-306). */}
-      {editor !== null ? null : (
-        <SettingToggle label="Use GPU (WebGL) rendering for visible terminals" ariaLabel="Use GPU rendering for terminals" checked={!forceDom}
-          onChange={(next) => { writeForceDom(!next); setForceDom(!next); }}
-          detail={`Off draws every terminal with the slower DOM renderer. Try it if terminal text looks wrong or the GPU misbehaves. This device only.`} />
-      )}
+      {editor !== null ? null : <SettingToggle label="Use GPU (WebGL) rendering for visible terminals" checked={!forceDom}
+        onChange={(next) => { writeForceDom(!next); setForceDom(!next); }}
+        detail={`Off draws every terminal with the slower DOM renderer. Try it if terminal text looks wrong or the GPU misbehaves. This ${remoteHost()} only.`} />}</>}
       <div className="settings-actions">
-        <button type="button" onClick={() => { const next = reset(); setFontDraft(null); setCustomFont(!FONT_CHOICES.some((f) => f.value === next.fontFamily)); }}>Restore default look</button>
+        <Button variant="secondary" onClick={() => { const next = reset(); setFontDraft(null); setCustomFont(!FONT_CHOICES.some((f) => f.value === next.fontFamily)); }}>Restore default look</Button>
       </div>
     </SettingsSection>
   );

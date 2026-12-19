@@ -13,8 +13,8 @@ import {
   SUPERVISE_HOME, TILES_PER_PAGE, agentAttention, isLive, leadAgent, pageCount, parseSuperviseNav,
   matchesAgentSearch, serializeSuperviseNav, settleNav, shownInSupervise, superviseAgents, superviseScreen, superviseStorageKey, superviseTasks, tabLabel, tileGlance, zoomScreen,
 } from "../dist/renderer/supervise/model.js";
-import { SupervisePanel, SuperviseSummary, SuperviseViewMenu, headTitle, layoutMenuItems, opensNothing, screenSummary } from "../dist/renderer/supervise/SupervisePanel.js";
-import { viewPrefs } from "../dist/renderer/shell/view-prefs.js";
+import { NeedsYou, SupervisePanel, SuperviseSummary, SuperviseViewMenu, headTitle, layoutMenuItems, nextAsking, opensNothing, pressStartsDrag, workingSummary } from "../dist/renderer/supervise/SupervisePanel.js";
+import { resolveItems, resolveMenu } from "../dist/renderer/supervise/resolve.js";
 import { WorkbenchController } from "../dist/renderer/workbench/controller.js";
 import { WorkbenchServicesContext } from "../dist/renderer/workbench/services.js";
 import { BridgeContext } from "../dist/renderer/bridge.js";
@@ -172,13 +172,13 @@ test("resolved agents leave Supervise once ended; archived tasks leave with thei
   assert.deepEqual(superviseScreen({ taskId: "t1", page: 0, reveal: null }, [task]).tiles.map((t) => t.key), ["e1", "r2"]);
 });
 
-function render(list, nav = SUPERVISE_HOME, component = SupervisePanel, layouts = null, query = "", zoom = null) {
+function render(list, nav = SUPERVISE_HOME, component = SupervisePanel, layouts = null, query = "", zoom = null, projects = []) {
   const bridge = new FakeBridge();
   const storage = new MemoryStore({ [superviseStorageKey("main")]: serializeSuperviseNav(nav), ...(layouts === null ? {} : { "kairos.supervise.layout:main": layouts }) });
   const controller = new WorkbenchController({ windowId: "main", storage, taskForAgent: () => null, timers: new FakeTimers() });
   controller.superviseQuery(query);
   if (zoom !== null) controller.superviseZoom(zoom);
-  const state = { phase: "ready", loadId: "l", generation: 1, subscriptionActive: true, projects: [], selectedProjectId: null, tasks: list, closedTasks: null, hostRecords: [], stale: false, error: null, closedError: null, syncedAt: null };
+  const state = { phase: "ready", loadId: "l", generation: 1, subscriptionActive: true, projects, selectedProjectId: projects[0]?.project_id ?? null, tasks: list, closedTasks: null, hostRecords: [], stale: false, error: null, closedError: null, syncedAt: null };
   const model = { current: state, subscribe: (fn) => { fn(state); return () => {}; } };
   const services = { model, controller, onTerminalHandle: () => {} };
   return renderToStaticMarkup(createElement(BridgeContext.Provider, { value: bridge },
@@ -188,22 +188,30 @@ function render(list, nav = SUPERVISE_HOME, component = SupervisePanel, layouts 
 test("the panel's tasks level: six terminal tiles, page tabs at the top, and an open button per task", () => {
   const out = render(tasks(7));
   // KAI-123: no bar of its own; the page tabs are the panel's first row.
-  assert.match(out, /^<div class="sv"><div class="sv-tab-row"><div class="sv-search">/);
+  assert.match(out, /^<div class="sv"><div [^>]*class="ui-tabs sv-tab-row"[^>]*><div class="sv-search">/);
   assert.ok(out.indexOf('aria-label="Search agents"') < out.indexOf('role="tablist"'), "search is immediately left of the page tabs");
-  assert.match(out, /class="sv-tabs" role="tablist" aria-label="Tasks pages"/);
+  const list = /<div[^>]*role="tablist"[^>]*>/.exec(out)?.[0] ?? "";
+  assert.match(list, /data-slot="tab-list"/, "the design-system Tabs: arrow keys, one tab stop");
+  assert.match(list, /class="ui-tab-list sv-tabs"/);
+  assert.match(list, /aria-label="Tasks pages"/);
   assert.doesNotMatch(out, /sv-back|sv-summary|All tasks/);
-  assert.match(out, /role="tab" aria-selected="true">Tasks 1–6</);
-  assert.match(out, /role="tab" aria-selected="false">Tasks 7</);
+  assert.match(out, /role="tab" aria-selected="true"[^>]*>Tasks 1–6</);
+  assert.match(out, /role="tab" aria-selected="false"[^>]*>Tasks 7</);
+  // Every page shows in the one grid: each tab controls it, and no empty panel is left behind.
+  const gridId = /class="sv-grid" data-layout="[^"]+" id="([^"]+)"/.exec(out)?.[1];
+  assert.ok(gridId !== undefined);
+  assert.equal((out.match(new RegExp(`role="tab"[^>]*aria-controls="${gridId}"`, "g")) ?? []).length, 2);
+  assert.doesNotMatch(out, /role="tabpanel"/);
   // KAI-125: six panes tile three by two (automatic layout), each placed by its box.
   assert.match(out, /class="sv-grid" data-layout="auto"/);
   assert.equal((out.match(/class="sv-tile[ "]/g) ?? []).length, 6);
   assert.match(out, /data-pane="t1"[^>]*style="left:calc\(0\.0000% \+ 2px\);top:calc\(0\.0000% \+ 2px\);width:calc\(33\.3333% - 4px\);height:calc\(50\.0000% - 4px\)"/);
   assert.match(out, /data-pane="t6"[^>]*style="left:calc\(66\.6667% \+ 2px\);top:calc\(50\.0000% \+ 2px\);width:calc\(33\.3333% - 4px\);height:calc\(50\.0000% - 4px\)"/);
   assert.equal((out.match(/class="terminal-wrap"/g) ?? []).length, 6, "each tile is its own terminal view");
-  assert.equal((out.match(/class="sv-tile-open"/g) ?? []).length, 6);
-  assert.match(out, /<span class="sv-tile-task">Task 1<\/span><span class="sv-count">1 agent<\/span>/);
-  const summary = render(tasks(7), SUPERVISE_HOME, SuperviseSummary);
-  assert.equal(summary, '<span class="sv-summary"><span class="sv-counts">7 tasks · 7 agents · 7 live</span></span>', "the toolbar shows the counts, no back button");
+  assert.equal((out.match(/class="sv-tile-name sv-tile-open"/g) ?? []).length, 6, "at the tasks level the name opens the task");
+  assert.match(out, /class="sv-tile-name sv-tile-open"[^>]*><span class="sv-tile-title">Task 1<\/span><\/button>/, "a task with one agent shows no count");
+  assert.equal(render(tasks(7), SUPERVISE_HOME, SuperviseSummary), "", "at the top level the toolbar's left side has nothing to add: no back button, no counts");
+  assert.equal(render(tasks(7), SUPERVISE_HOME, NeedsYou), '<span class="sv-status"><span class="sv-counts">7 working</span></span>', "the app-wide status says what works; nothing is said when nothing asks");
 });
 
 test("the panel's agents level: the toolbar's back button and task title, and its agents side by side", () => {
@@ -211,7 +219,7 @@ test("the panel's agents level: the toolbar's back button and task title, and it
   const out = render(list, { taskId: "t1", page: 0, reveal: null });
   assert.doesNotMatch(out, /sv-back|Orchestrated work<\/h2>/, "the panel has no bar of its own");
   const summary = render(list, { taskId: "t1", page: 0, reveal: null }, SuperviseSummary);
-  assert.match(summary, /class="sv-back"[^>]*>‹ Tasks<\/button><span class="sv-task" title="Orchestrated work">Orchestrated work<\/span><span class="sv-counts">3 agents · 2 live<\/span>/);
+  assert.match(summary, /sv-back" data-state="closed">(<svg[^]*?<\/svg>)?<span class="ui-button-label">Tasks<\/span><\/button><span class="sv-task" title="Orchestrated work">Orchestrated work<\/span><\/span>$/, "inside a task: the way back and the task, no counts");
   assert.doesNotMatch(out, /role="tablist"/, "three agents need no tabs");
   assert.doesNotMatch(out, /sv-tile-open/, "agent tiles do not drill further");
   // KAI-125 decision 1: three panes are main-horizontal, one wide pane on top and two side by side below.
@@ -220,14 +228,25 @@ test("the panel's agents level: the toolbar's back button and task title, and it
   assert.match(out, /data-pane="a3"[^>]*style="left:calc\(50\.0000% \+ 2px\);top:calc\(50\.0000% \+ 2px\);width:calc\(50\.0000% - 4px\);height:calc\(50\.0000% - 4px\)"/);
   assert.equal((out.match(/class="terminal-wrap"/g) ?? []).length, 2, "an agent without a runtime shows its status instead of a terminal");
   assert.match(out, /No runtime/);
-  assert.equal(screenSummary(superviseScreen({ taskId: "t1", page: 0, reveal: null }, list), list), "3 agents · 2 live");
+  assert.equal(workingSummary(list), "2 working");
+  const asking = [taskView({ task_id: "t1", title: "Asks", agents: [live("a1", "t1"), live("a2", "t1", { status: statusView({ state: "waiting_approval" }) })] })];
+  assert.equal(nextAsking(asking, null)?.label, "1 needs you", "what needs you is the button's label");
+  assert.equal(workingSummary(asking), "1 working");
+  assert.match(render(asking, SUPERVISE_HOME, NeedsYou), /sv-next"[^>]*>(<span class="ui-button-label">)?1 needs you(<\/span>)?<\/button><span class="sv-counts">1 working<\/span>/, "the button comes first, then what works");
+  // The status is app-wide: inside one task it still counts every task's agents.
+  const two = [...list, taskView({ task_id: "t2", title: "Other", agents: [live("b1", "t2")] })];
+  assert.match(render(two, { taskId: "t1", page: 0, reveal: null }, NeedsYou), />3 working</);
+  const unread = [{ attention_id: "r1", kind: "waiting_input", reason: null, resolved_at: null, acknowledged_at: null, raised_at: "2026-12-16T12:00:00.000Z", updated_at: "2026-12-16T12:00:00.000Z" }];
+  const finished = [taskView({ task_id: "t1", title: "Finished", agents: [live("a1", "t1", { attention: unread, status: statusView({ state: "waiting_input", wait_reason: "turn_end" }) }), live("a2", "t1")] })];
+  assert.equal(nextAsking(finished, null)?.label, "1 to review", "unreviewed work is the other request");
+  assert.equal(workingSummary(finished), "1 working");
 });
 
 test("a tile shows the same CLI glyph as the queue row (KAI-104 agentGlyphKey)", () => {
   const claudeViaGeneric = live("a1", "t1", { provider: "generic", cli: "claude", title: "README note author" });
   const out = render([taskView({ task_id: "t1", title: "One", agents: [claudeViaGeneric] })], { taskId: "t1", page: 0, reveal: null });
   assert.match(out, /aria-label="Claude"/, "a Claude run through the generic provider shows Claude's mark");
-  assert.match(out, /<span class="sv-tile-name">README note author<\/span>/);
+  assert.match(out, /<span class="sv-tile-name"[^>]*>README note author<\/span>/);
 });
 
 test("KAI-231: a tile's provider glyph is its Pause or Play button; no separate button takes the status's room", () => {
@@ -237,25 +256,25 @@ test("KAI-231: a tile's provider glyph is its Pause or Play button; no separate 
   const asleep = { ...pausable, runtime: null, status_runtime: { session_id: "s-a1", runtime_epoch: 1, runtime_id: "r1" }, status: statusView({ state: "sleeping", source: "process", ended: "exited", since, confirmed_at: since }) };
   for (const [agent, action] of [[pausable, "Pause"], [asleep, "Play"]]) {
     const out = tile(agent);
-    assert.match(out, new RegExp(`<span class="sv-tile-agent"[^>]*><button type="button" class="sv-run sv-run-icon"[^>]*aria-label="${action} agent Pipeline filter"[^>]*><span class="sv-run-glyph"><svg[^>]*aria-label="Claude".*?</svg></span><span class="sv-run-action"><svg.*?</svg></span></button><span class="sv-tile-name">Pipeline filter</span></span>`));
+    assert.match(out, new RegExp(`<header class="sv-tile-head"[^>]*><button type="button" class="sv-run sv-run-icon"[^>]*aria-label="${action} agent Pipeline filter"[^>]*><span class="sv-run-glyph"><svg[^>]*aria-label="Claude".*?</svg></span><span class="sv-run-action"><svg.*?</svg></span></button><span class="sv-tile-name"[^>]*>Pipeline filter</span>`));
     assert.equal(out.match(/class="sv-run[ "]/g).length, 1);
-    assert.match(out, /<span class="sv-status[^>]*>[^<]*<\/span><span class="sv-resolve">/, "the status runs up to the resolve button");
+    assert.match(out, /<span class="sv-state[^>]*>[^<]*<\/span><button type="button"[^>]*class="ui-button ui-button-ghost ui-size-sm ui-icon-button sv-more"/, "the state runs up to the menu");
   }
   const command = tile(live("a1", "t1", { provider: "generic", cli: "claude", title: "Pipeline filter" }));
-  assert.match(command, /<span class="sv-tile-agent"[^>]*><svg[^>]*aria-label="Claude"/, "no control: the plain glyph");
+  assert.match(command, /<span class="sv-glyph"[^>]*><svg[^>]*aria-label="Claude"/, "no control: the plain glyph");
   assert.doesNotMatch(command, /sv-run/);
 });
 
 test("KAI-236: only the orchestrator's pane has the role's icon, in a strip below its terminal", () => {
   const list = [taskView({ task_id: "t1", title: "One", agents: [live("a1", "t1", { role: "orchestrator", role_source: "appointed" }), live("a2", "t1")] })];
   const out = render(list, { taskId: "t1", page: 0, reveal: null });
-  assert.equal((out.match(/<footer class="sv-tile-foot">/g) ?? []).length, 1, "a Maximal pane without the role keeps its whole height");
+  assert.equal((out.match(/<footer class="sv-tile-foot">/g) ?? []).length, 1, "a pane without the role keeps its whole height");
   const [first, second] = out.split('data-agent="a2"');
-  assert.match(first, /<footer class="sv-tile-foot"><span class="role-badge-slot"><button type="button" class="role-badge"[\s\S]*Task orchestrator<\/span><\/button><\/span><\/footer>/);
+  assert.match(first, /<footer class="sv-tile-foot"><span class="role-badge-slot"><button type="button" class="role-badge"[\s\S]*Lead agent<\/span><\/button><\/span><\/footer>/);
   assert.doesNotMatch(second, /role-badge/);
 });
 
-test("KAI-231: a minimal pane's state is its most urgent agent's: blocked, failed, running, review, idle", () => {
+test("KAI-231: a pane's state is its most urgent agent's (needs you, failed, running, review, idle), in the rail's words", () => {
   const at = (min) => new Date(Date.parse("2026-12-16T12:00:00.000Z") - min * 60_000).toISOString();
   const unread = [{ attention_id: "r1", kind: "waiting_input", reason: null, resolved_at: null, acknowledged_at: null, raised_at: at(1), updated_at: at(1) }];
   const one = (id, over, min, attention = []) => live(id, "t1", { attention, status: statusView({ ...over, since: at(min) }) });
@@ -267,31 +286,48 @@ test("KAI-231: a minimal pane's state is its most urgent agent's: blocked, faile
   const asks = one("a6", { state: "waiting_input", wait_reason: "question" }, 2);
   const glance = (agents, stale) => { const task = taskView({ task_id: "t1", agents }); const g = tileGlance({ key: "t1", task, agent: agents[0] }, stale); return [g.word, g.tone, g.since]; };
   assert.deepEqual(glance([idleOne]), ["idle", "idle", Date.parse(at(1))]);
-  assert.deepEqual(glance([idleOne, review]), ["review", "review", Date.parse(at(2))]);
+  assert.deepEqual(glance([idleOne, review]), ["ready for review", "review", Date.parse(at(2))]);
   assert.deepEqual(glance([idleOne, review, running]), ["running", "working", Date.parse(at(3))]);
   assert.deepEqual(glance([idleOne, review, running, failed]), ["failed", "error", Date.parse(at(4))]);
-  assert.deepEqual(glance([idleOne, review, running, failed, blocked]), ["blocked", "needs-you", Date.parse(at(5))]);
-  assert.deepEqual(glance([blocked, asks]), ["blocked", "needs-you", Date.parse(at(2))], "the newest change among equals");
+  assert.deepEqual(glance([idleOne, review, running, failed, blocked]), ["needs approval", "needs-you", Date.parse(at(5))]);
+  assert.deepEqual(glance([blocked, asks]), ["question", "needs-you", Date.parse(at(2))], "the newest change among equals");
   assert.deepEqual(glance([idleOne, running], true), ["running, stale", "stale", Date.parse(at(3))], "stale never reads as fresh");
   const task = taskView({ task_id: "t1", agents: [idleOne, blocked] });
   assert.equal(tileGlance({ key: "a1", task, agent: idleOne }).word, "idle", "an agent's own tile shows its own state");
+  assert.equal(tileGlance({ key: "t1", task, agent: idleOne }).agent?.agent_id, "a5", "the glance says whose state it is");
 });
 
-test("KAI-231: the minimal pane is the name, agent count, and state; its icon sits below the terminal", (t) => {
-  t.after(() => viewPrefs.update({ supervisePanes: "maximal" }));
-  viewPrefs.update({ supervisePanes: "minimal" });
+test("an unnamed agent is named as the queue names it: a lone agent by its task's title", () => {
+  const lone = [taskView({ task_id: "t1", title: "Add retry", agents: [live("a1", "t1", { provider: "codex", cli: "codex" })] })];
+  assert.match(render(lone, { taskId: "t1", page: 0, reveal: null }), /<span class="sv-tile-name"[^>]*>Add retry<\/span>/);
+  const pair = [taskView({ task_id: "t2", title: "Two", agents: [live("a2", "t2", { provider: "codex", cli: "codex" }), live("a3", "t2")] })];
+  assert.match(render(pair, { taskId: "t2", page: 0, reveal: null }), /<span class="sv-tile-name"[^>]*>Codex agent<\/span>/, "with several agents, the provider names it");
+});
+
+test("the pane header is one row: icon, name, state, and a menu", () => {
   const pausable = live("a1", "t1", { provider: "claude", cli: "claude", title: "Pipeline filter", provider_session_id: "c1" });
   const list = [taskView({ task_id: "t1", title: "One", agents: [pausable, live("a2", "t1")] })];
   const out = render(list);
-  assert.match(out, new RegExp(String.raw`<header class="sv-tile-head minimal[^>]*><span class="sv-min-name">One</span><span class="sv-count">2 agents</span><span class="sv-state tone-working" title="Runs on This ${THIS_HOST}">running · [^<]+</span></header>`));
-  assert.doesNotMatch(out, /sv-resolve|sv-attention|sv-grip|sv-tile-name|sv-status|· hook/);
-  assert.match(out, /<\/div><footer class="sv-tile-foot"><button type="button" class="fq-menu-button sv-run sv-run-icon" aria-label="Pause agent Pipeline filter"/);
+  assert.match(out, /class="sv-tile-name sv-tile-open"[^>]*><span class="sv-tile-title">One<\/span><span class="sv-count">2 agents<\/span><\/button><span class="sv-state tone-working"[^>]*>running · [^<]+<\/span><button[^>]*aria-label="Agent options for /);
+  assert.doesNotMatch(out, /sv-resolve|sv-attention|sv-grip|sv-status|>[^<]*· hook/, "the status source stays in the tooltip");
+  assert.doesNotMatch(out, /sv-tile-foot/, "no strip below the terminal without the orchestrator role");
   const inside = render(list, { taskId: "t1", page: 0, reveal: null });
-  assert.match(inside, /<span class="sv-min-name">Pipeline filter<\/span><span class="sv-state/, "inside a task: the agent's name, no count");
+  assert.match(inside, /<span class="sv-tile-name"[^>]*>Pipeline filter<\/span><span class="sv-state/, "inside a task: the agent's name, no count");
+  const waiting = live("a3", "t2", { title: "Layout restore", status: { state: "waiting_approval", since: new Date().toISOString(), source: "hook", stale: false } });
+  const mixed = render([taskView({ task_id: "t2", title: "Two", agents: [live("a4", "t2"), waiting] })]);
+  assert.match(mixed, new RegExp(String.raw`<span class="sv-state tone-needs-you" title="Layout restore: needs approval\nRuns on This ${THIS_HOST}"><span class="sv-state-agent">Layout restore</span>needs approval · `),
+    "a task pane whose shown terminal is not the agent that needs you names that agent");
+  assert.doesNotMatch(out, /sv-state-agent/, "no name when the shown agent's state is the one in the header");
 });
 
-test("the panel explains an empty multiplexer", () => {
-  assert.match(render([]), /No task has agents yet/);
+test("with nothing running, the panel is the new-task composer; without a project it says how to add one", () => {
+  const project = { project_id: "p1", name: "Garden", task_prefix: "GDN" };
+  const start = render([], SUPERVISE_HOME, SupervisePanel, null, "", null, [project]);
+  assert.match(start, /<h2 id="sv-start-title">New task in Garden<\/h2>/);
+  assert.match(start, /aria-label="Task prompt"/);
+  assert.doesNotMatch(start, />Cancel</, "in place, there is nothing to cancel");
+  assert.match(render([]), /Create a project to start: choose New project… in the queue&#x27;s project menu\./);
+  assert.match(render([], SUPERVISE_HOME, SupervisePanel, null, "nothing"), /No agents match your search/);
 });
 
 test("KAI-125: a saved arrangement places the panes; headers are drag handles", () => {
@@ -306,7 +342,6 @@ test("KAI-125: a saved arrangement places the panes; headers are drag handles", 
   assert.match(out, /<div class="sv-stage"><section class="sv-tile"/);
   assert.equal((out.match(/<section class="sv-tile/g) ?? []).length, 3);
   assert.equal((out.match(/class="sv-tile-head draggable"/g) ?? []).length, 3);
-  assert.equal((out.match(/class="sv-grip"/g) ?? []).length, 3);
   // A single pane has nothing to move.
   const one = render([taskView({ task_id: "t1", agents: [live("a1", "t1")] })], { taskId: "t1", page: 0, reveal: null });
   assert.doesNotMatch(one, /draggable/);
@@ -314,29 +349,49 @@ test("KAI-125: a saved arrangement places the panes; headers are drag handles", 
 
 test("KAI-125: the View menu lists the page's layouts; picking one keeps the pane order", () => {
   const set = [];
-  const items = layoutMenuItems({ preset: "main-vertical", order: ["b", "a"] }, ["a", "b"], (layout) => set.push(layout));
-  assert.equal(items.find((i) => i.kind === "section").label, "Supervise: this page's layout");
-  const choices = items.filter((i) => i.kind === undefined);
+  const [menu, ...rest] = layoutMenuItems({ preset: "main-vertical", order: ["b", "a"] }, ["a", "b"], (layout) => set.push(layout));
+  assert.equal(rest.length, 0, "one submenu row");
+  assert.equal(menu.kind, "submenu");
+  assert.equal(menu.label, "Page layout");
+  assert.equal(menu.hint, "Main on left", "the row names the current layout");
+  const items = menu.items;
+  const choices = items.filter((i) => i.kind === undefined || i.kind === "radio");
+  assert.ok(items.filter((i) => i.kind === "radio").every((i) => i.group === "layout"), "one layout at a time: radio items");
   assert.deepEqual(choices.map((i) => i.label), ["Automatic", "Side by side", "Stacked", "Main on top", "Main on bottom", "Main on left", "Main on right", "Tiled grid", "Reset to queue order"]);
   assert.deepEqual(choices.filter((i) => i.checked).map((i) => i.label), ["Main on left"]);
   choices.find((i) => i.label === "Tiled grid").onSelect();
   choices.find((i) => i.label === "Reset to queue order").onSelect();
   assert.deepEqual(set, [{ preset: "tiled", order: ["b", "a"] }, { preset: "auto", order: ["a", "b"] }]);
   const custom = layoutMenuItems({ preset: "custom", tree: { dir: "row", children: [{ leaf: "a" }, { leaf: "b" }], sizes: [0.5, 0.5] } }, ["a", "b"], () => {});
-  assert.ok(custom.some((i) => i.kind === "note" && /Custom/.test(i.label)));
+  assert.equal(custom[0].hint, "Custom");
+  assert.ok(custom[0].items.some((i) => i.kind === "note" && /Custom/.test(i.label)));
   assert.deepEqual(layoutMenuItems({ preset: "auto", order: ["a"] }, ["a"], () => {}), [], "one pane: nothing to arrange");
   // In Supervise the toolbar's View button is the same KAI-124 menu button.
   assert.match(render(tasks(2), SUPERVISE_HOME, SuperviseViewMenu), /aria-label="View options"/);
 });
 
+test("a pane drags from anywhere in its header but its controls; the task's name counts as header", () => {
+  // The name button fills a task pane's header, so it starts a drag too (a click without a move still opens the task).
+  class FakeElement { constructor(control) { this.control = control; } closest() { return this.control; } }
+  const control = (cls) => ({ classList: { contains: (name) => name === cls } });
+  const saved = globalThis.Element;
+  globalThis.Element = FakeElement;
+  try {
+    assert.equal(pressStartsDrag(new FakeElement(null)), true, "the header's text and empty space");
+    assert.equal(pressStartsDrag(new FakeElement(control("sv-tile-open"))), true, "the task's name");
+    assert.equal(pressStartsDrag(new FakeElement(control("sv-run"))), false, "Pause, Play, the menu and other controls keep their presses");
+    assert.equal(pressStartsDrag(null), false);
+  } finally { globalThis.Element = saved; }
+});
+
 test("KAI-125: at the tasks level a double-click on a pane opens its task; its controls keep their clicks", () => {
-  assert.match(headTitle("tasks", true), /^Drag to move this pane.*\. Double-click the pane to show this task's agents$/);
-  assert.equal(headTitle("tasks", false), "Double-click the pane to show this task's agents");
+  assert.match(headTitle("tasks", true), /^Drag to move this pane.*\. Click the name or double-click the pane to show this task's agents$/);
+  assert.equal(headTitle("tasks", false), "Click the name or double-click the pane to show this task's agents");
   assert.match(headTitle("agents", true), /^Drag to move.*\. Double-click the pane to show this agent alone$/);
   assert.equal(headTitle("agents", false), "Double-click the pane to show this agent alone");
   assert.equal(headTitle("agents", false, true), "Double-click this header to show every agent of the task again");
   const out = render(tasks(2));
-  assert.equal((out.match(/title="[^"]*Double-click the pane to show this task&#x27;s agents"/g) ?? []).length, 2);
+  assert.equal((out.match(/title="[^"]*double-click the pane to show this task&#x27;s agents"/g) ?? []).length, 2);
   // Which targets open the task: anything but a control (a terminal's canvas or text, the header's labels).
   class FakeElement { constructor(match) { this.match = match; } closest() { return this.match ? this : null; } }
   const saved = globalThis.Element;
@@ -349,13 +404,17 @@ test("KAI-125: at the tasks level a double-click on a pane opens its task; its c
   assert.doesNotMatch(render(tasks(1).map((t) => ({ ...t, agents: [...t.agents, live("x2", t.task_id)] })), { taskId: "t1", page: 0, reveal: null }), /show this task&#x27;s agents/, "KAI-175: inside a task a double-click zooms the pane instead");
 });
 
-test("KAI-125/KAI-138: each pane has an Agent done button and a More options menu; Agent done never completes the task", () => {
-  const solo = render([taskView({ task_id: "t1", title: "Solo", agents: [live("a1", "t1"), ended("a0", "t1")] })], { taskId: "t1", page: 0, reveal: null });
-  assert.equal((solo.match(/class="sv-resolve-main"[^>]*>Agent done</g) ?? []).length, 2, "the live agent and the unresolved ended one each show Agent done");
-  assert.doesNotMatch(solo, /completes task/, "no main button changes the task");
-  assert.match(solo, /aria-label="More options for/);
-  const pair = render([taskView({ task_id: "t1", agents: [live("a1", "t1"), live("a2", "t1")] })], { taskId: "t1", page: 0, reveal: null });
-  assert.equal((pair.match(/class="sv-resolve-main"[^>]*>Agent done</g) ?? []).length, 2, "beside another live agent, Agent done finishes only the agent");
+test("KAI-125/KAI-138: each pane's menu offers Agent done for the agent; Agent done never completes the task", () => {
+  const solo = taskView({ task_id: "t1", title: "Solo", agents: [live("a1", "t1"), ended("a0", "t1")] });
+  for (const agent of solo.agents) {
+    const items = resolveItems({ plans: resolveMenu(solo, agent, agent.title ?? "", Date.now()), roleItems: [], othersLive: 0, control: null, onRun() {}, onRequest() {} });
+    const agentSection = items.slice(0, items.findIndex((i) => i.kind === "separator"));
+    assert.ok(agentSection.some((i) => i.label === "Agent done"), "the live agent and the unresolved ended one each offer Agent done");
+  }
+  assert.match(render([solo], { taskId: "t1", page: 0, reveal: null }), /aria-label="Agent options for/);
+  const pair = taskView({ task_id: "t1", agents: [live("a1", "t1"), live("a2", "t1")] });
+  const plans = resolveMenu(pair, pair.agents[0], "a1", Date.now());
+  assert.equal(plans.find((p) => p.label === "Agent done")?.scope, "agent", "beside another live agent, Agent done finishes only the agent");
 });
 
 
@@ -413,15 +472,16 @@ test("search finds non-lead agents across all pages, scopes to an open task, and
   assert.deepEqual(superviseScreen(nav, list, 6, { query: "  ", page: 0 }), superviseScreen(nav, list, 6), "whitespace restores the original screen");
 });
 
-test("search is available on a single page; filtered renders show agent counts and a useful empty state", () => {
-  assert.match(render(tasks(1)), /aria-label="Search agents"[^>]*aria-expanded="false"/);
+test("search comes with a second page (one page shows every agent); filtered renders show agent counts and a useful empty state", () => {
+  assert.doesNotMatch(render(tasks(1)), /sv-tab-row|Search agents/, "one page: no tab row");
+  assert.match(render(tasks(7)), /aria-label="Search agents"[^>]*aria-expanded="false"/);
   const list = [bigTask(8)];
   list[0].agents[7].title = "Unique needle";
   const out = render(list, SUPERVISE_HOME, SupervisePanel, null, "needle");
   assert.match(out, /type="search"[^>]*aria-label="Search agents by keywords or work state"/);
   assert.equal((out.match(/class="sv-tile[ "]/g) ?? []).length, 1);
   assert.match(out, /data-agent="b8"/);
-  assert.match(out, /sv-tile-task">Big task</);
+  assert.match(out, /sv-tile-open"[^>]*><span class="sv-tile-title">Big task/);
   assert.match(render(list, SUPERVISE_HOME, SuperviseSummary, null, "needle"), /role="status">1 matching agent</);
   const empty = render(list, SUPERVISE_HOME, SupervisePanel, null, "no-match");
   assert.match(empty, /No agents match your search/);
@@ -513,34 +573,43 @@ test("KAI-175: the zoomed panel shows one full-size pane, and the toolbar's Back
   assert.doesNotMatch(out, /draggable/, "a lone pane has nothing to drag");
   assert.match(out, /Double-click this header to show every agent of the task again/);
   const summary = render(list, nav, SuperviseSummary, null, "", "b2");
-  assert.match(summary, /class="sv-back" title="Back to every agent of this task">‹ Agents</);
-  assert.match(summary, /sv-zoomed-agent/);
-  assert.doesNotMatch(summary, /‹ Tasks/);
-  assert.match(render(list, nav, SuperviseSummary), /‹ Tasks/);
+  assert.match(summary, /sv-back" data-state="closed">(<svg[^]*?<\/svg>)?<span class="ui-button-label">Agents</);
+  assert.doesNotMatch(summary, /sv-zoomed-agent/, "the zoomed pane's header names its agent; the toolbar names the task");
+  assert.doesNotMatch(summary, /ui-button-label">Tasks</);
+  assert.match(render(list, nav, SuperviseSummary), /ui-button-label">Tasks</);
 });
 
-test("KAI-231: minimal pane header lets the title fill all free space up to agent count beside state", async () => {
+test("the pane header's name takes the free space and keeps 6 characters; the state ellipsizes only after that; the menu keeps its size", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../src/renderer/supervise/supervise.css", import.meta.url), "utf8");
-  assert.doesNotMatch(css, /max-width:\s*calc\(100%\s*-\s*190px\)/);
-  assert.match(css, /\.sv-min-name\s*\{[^}]*flex:\s*1 1 0%;/);
-  assert.match(css, /\.sv-count\s*\{[^}]*flex:\s*none;/);
-  assert.match(css, /\.sv-state\s*\{[^}]*margin-left:\s*0;/);
+  assert.match(css, /\.sv-tile-name\s*\{[^}]*flex:\s*1 1 0%;\s*min-width:\s*6ch;/);
+  assert.match(css, /\.sv-state\s*\{[^}]*flex:\s*0 1 auto;\s*min-width:\s*0;\s*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;/);
+  assert.match(css, /\.sv-state-agent\s*\{[^}]*max-width:\s*28ch;/, "room for a usual agent name");
+  assert.match(css, /\.sv-more\s*\{[^}]*flex:\s*none;/);
 });
 
-test("KAI-300: a Maximal pane shows the device beside its status; a Minimal pane on the state's hover and in its bottom strip", async (t) => {
+test("the summary button visits what needs you, then what is ready for review, wrapping around", () => {
+  const unread = [{ attention_id: "r1", kind: "waiting_input", reason: null, resolved_at: null, acknowledged_at: null, raised_at: "2026-12-16T12:00:00.000Z", updated_at: "2026-12-16T12:00:00.000Z" }];
+  const tasks = [
+    taskView({ task_id: "t1", title: "One", agents: [live("a1", "t1", { attention: unread, status: statusView({ state: "waiting_input", wait_reason: "turn_end" }) }), live("a2", "t1")] }),
+    taskView({ task_id: "t2", title: "Two", agents: [live("b1", "t2", { status: statusView({ state: "waiting_approval" }) })] }),
+  ];
+  const first = nextAsking(tasks, null);
+  assert.deepEqual(first, { taskId: "t2", agentId: "b1", index: 0, count: 2, label: "1 needs you · 1 to review" }, "needs you comes before review");
+  assert.deepEqual(nextAsking(tasks, "b1"), { taskId: "t1", agentId: "a1", index: 1, count: 2, label: "1 needs you · 1 to review" });
+  assert.equal(nextAsking(tasks, "a1").agentId, "b1", "it wraps around");
+  assert.equal(nextAsking(tasks, "a2").agentId, "b1", "from an agent that asks nothing, it starts at the first");
+  assert.equal(nextAsking([taskView({ task_id: "t3", title: "Calm", agents: [live("c1", "t3")] })], null), null, "nothing asks: no button");
+});
+
+test("KAI-300: every pane's state names the computer in its tooltip; another Mac's agent names it beside the state", async (t) => {
   const { setThisDeviceLabel } = await import("../dist/renderer/device-origin.js");
-  t.after(() => { setThisDeviceLabel(null); viewPrefs.update({ supervisePanes: "maximal" }); });
+  t.after(() => setThisDeviceLabel(null));
   setThisDeviceLabel("Mac Studio");
-  const list = [taskView({ task_id: "t1", title: "One", agents: [live("a1", "t1", { role: "orchestrator", role_source: "appointed" }), live("a2", "t1", { host: { host_id: "h2", label: "MacBook", online: true } })] })];
-  const inside = { taskId: "t1", page: 0, reveal: null };
-  const maximal = render(list, inside);
-  assert.match(maximal, /<span class="fq-device fq-device-self sv-device" title="Runs on Mac Studio.">Mac Studio<\/span><span class="sv-status/);
-  assert.match(maximal, /<span class="fq-badge fq-host-badge fq-device sv-device"[^>]*>on MacBook<\/span><span class="sv-status/);
-  assert.doesNotMatch(maximal, /sv-foot-device/);
-  viewPrefs.update({ supervisePanes: "minimal" });
-  const minimal = render(list, inside);
-  assert.match(minimal, /<span class="sv-state[^"]*" title="Runs on Mac Studio">/);
-  assert.match(minimal, /<span class="fq-device fq-device-self sv-device sv-foot-device" title="Runs on Mac Studio.">Mac Studio<\/span><span class="role-badge-slot">/, "the device, then the orchestrator's icon, bottom right");
-  assert.match(minimal, /<span class="sv-state[^"]*" title="Runs on MacBook">/);
+  const list = [taskView({ task_id: "t1", title: "One", agents: [live("a1", "t1"), live("a2", "t1", { host: { host_id: "h2", label: "MacBook", online: true } })] })];
+  const out = render(list, { taskId: "t1", page: 0, reveal: null });
+  assert.match(out, /<span class="sv-state[^"]*" title="[^"]*\nRuns on Mac Studio"/);
+  assert.match(out, /<span class="sv-state[^"]*" title="[^"]*\nRuns on MacBook"/);
+  assert.match(out, /<span class="fq-badge fq-host-badge sv-device"[^>]*>on\u00a0<span class="fq-host-name">MacBook<\/span><\/span><span class="sv-state/);
+  assert.doesNotMatch(out, /fq-device-self/, "this Mac's own agents carry no label: only the tooltip names it");
 });

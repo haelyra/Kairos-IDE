@@ -8,6 +8,7 @@ import { App } from "../App.js";
 import { demoBridge } from "./demo-bridge.js";
 import type { LiveSession, NativeSession, PairRequest } from "./native-session.js";
 import { ConnectionSection, type ConnectionInfo } from "./SettingsScreen.js";
+import { Button, Field, TextInput } from "../ui/index.js";
 import { remoteHost } from "@kairos/domain/host";
 
 export function NativeRoot(props: { session: NativeSession; defaultLabel: string }) {
@@ -66,18 +67,16 @@ export function PairWithMac(props: {
       <p className="m-native-dim">Kairos on this {remoteHost()} shares its tasks and agents with this phone over Tailscale.</p>
       {props.pairedWith !== null ? <p className="m-native-note">This phone is paired with {props.pairedWith}. Pairing replaces it.</p> : null}
       <form onSubmit={(e) => void submit(e)}>
-        <label>
-          <span>Code</span>
-          <input className="m-pair-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCD-EFGH"
-            autoCapitalize="characters" autoComplete="one-time-code" autoCorrect="off" spellCheck={false} maxLength={11} />
-        </label>
-        <label>
-          <span>This phone's name</span>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={LABEL_MAX} autoComplete="off" />
-        </label>
+        <Field label="Code">
+          {(id) => <TextInput id={id} className="m-pair-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCD-EFGH"
+            autoCapitalize="characters" autoComplete="one-time-code" autoCorrect="off" spellCheck={false} maxLength={11} />}
+        </Field>
+        <Field label="This phone's name">
+          {(id) => <TextInput id={id} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={LABEL_MAX} autoComplete="off" />}
+        </Field>
         {error !== null ? <p className="m-native-error" role="alert">{error}</p> : null}
-        <button className="primary" type="submit" disabled={!valid || busy}>{busy ? "Pairing…" : "Pair"}</button>
-        <button type="button" onClick={props.onCancel} disabled={busy}>Not now</button>
+        <Button variant="primary" type="submit" disabled={!valid || busy}>{busy ? "Pairing…" : "Pair"}</Button>
+        <Button onClick={props.onCancel} disabled={busy}>Not now</Button>
       </form>
       <p className="m-native-fine">{new URL(props.request.gateway).host}. Your phone must be signed in to the same Tailscale account as your {remoteHost()}. The key this creates stays on this phone.</p>
     </main>
@@ -89,7 +88,7 @@ export function RevokedNotice(props: { onOk: () => void }) {
     <main className="m-native">
       <h1>Access removed</h1>
       <p className="m-native-dim">This device's access was removed. Pair again from your {remoteHost()}.</p>
-      <button className="primary" onClick={props.onOk}>OK</button>
+      <Button variant="primary" onClick={props.onOk}>OK</Button>
     </main>
   );
 }
@@ -134,7 +133,7 @@ function Live(props: { live: LiveSession; session: NativeSession }) {
   const bannerRow = banner === null ? null : (
     <div className={`m-native-banner ${banner.tone}`} role="status" aria-live="polite">
       <span>{banner.text}{banner.retryIn !== null && banner.retryIn > 0 ? ` Retrying in ${banner.retryIn} s.` : ""}</span>
-      {banner.retryIn !== null ? <button onClick={() => props.live.control.retryNow()}>Retry</button> : null}
+      {banner.retryIn !== null ? <Button variant="link" onClick={() => props.live.control.retryNow()}>Retry</Button> : null}
     </div>
   );
   if (!mounted) {
@@ -142,7 +141,7 @@ function Live(props: { live: LiveSession; session: NativeSession }) {
       <main className="m-native">
         <h1>{props.live.mac}</h1>
         <p className="m-native-dim">{banner?.text ?? `Connecting to your ${remoteHost()}…`}</p>
-        {banner?.retryIn != null ? <button onClick={() => props.live.control.retryNow()}>Retry now</button> : null}
+        {banner?.retryIn != null ? <Button onClick={() => props.live.control.retryNow()}>Retry now</Button> : null}
         <ConnectionSection connection={connection} />
       </main>
     );

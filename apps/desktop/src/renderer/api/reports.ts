@@ -5,6 +5,7 @@
 // or a thin KSP call, so tests drive it with a fake bridge.
 import type { KairosBridge } from "../bridge.js";
 import { joinDisplayParts } from "@kairos/domain/format-status";
+import { isMissingService } from "../service-version.js";
 import { uuidv7 } from "../uuid.js";
 import { remoteHost } from "@kairos/domain/host";
 
@@ -272,13 +273,11 @@ export const runningRun = (runs: readonly ReportRun[]): ReportRun | null => grou
 export function reportErrorText(error: unknown): string {
   const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
   const message = error instanceof Error ? error.message : String(error);
+  if (isMissingService(error)) return "Reports need the updated Kairos service.";
   switch (code) {
-    case "E_UNKNOWN_TYPE": return "This kairosd has no reports. Update Kairos to use them.";
-    // The desktop allowlist (bridge/create.ts CALLABLE_TYPES, policy.rs CONTROL_REQUESTS) gates every request.
-    case "E_IPC_DENIED": return "This Kairos app does not pass report requests to kairosd yet. Update Kairos to use them.";
     case "E_ROLE_FORBIDDEN": case "E_ACCESS_LEVEL": case "E_READ_ONLY": return `This connection cannot change reports. Use the Kairos app on this ${remoteHost()}.`;
-    case "E_INVALID_ARGUMENT": return `kairosd refused the request: ${message}`;
-    case "E_DAEMON_UNAVAILABLE": return `Kairos is not connected to kairosd: ${message}`;
+    case "E_INVALID_ARGUMENT": return `The Kairos service refused the request: ${message}`;
+    case "E_DAEMON_UNAVAILABLE": return `The Kairos service is not reachable: ${message}`;
     case "E_NOT_FOUND": return `Not found: ${message}`;
     case "E_STORAGE": return `The report file changed after it was written: ${message}`;
     default: return message === "" ? "The request failed." : message;

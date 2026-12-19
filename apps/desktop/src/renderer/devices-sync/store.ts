@@ -10,6 +10,7 @@
 import type { KairosBridge, LoadMessage } from "../bridge.js";
 import { asCommandError, runCommand, type CommandPhase } from "../commands.js";
 import { eventMeaning } from "../load.js";
+import { isMissingService } from "../service-version.js";
 import { uuidv7 } from "../uuid.js";
 import { systemClock, type Clock } from "../remote/store.js";
 import { parseCatalog, parseConflicts, parseGithub, parsePeers, parsePeerState, parsePhones, parseProposal, parseSyncStatus } from "./parse.js";
@@ -17,8 +18,6 @@ import type { AddProgress, CatalogProject, ConflictFile, GithubState, Peers, Pho
 import { remoteHost } from "@kairos/domain/host";
 
 export const SYNC_POLL_MS = 5_000;
-/** Codes that mean "this row does not exist here yet". */
-export const MISSING_CODES: ReadonlySet<string> = new Set(["E_UNKNOWN_TYPE", "E_IPC_DENIED"]);
 
 export type SyncView = {
   status: SyncStatus | null;
@@ -65,9 +64,6 @@ export function isOnlyCopyRefusal(result: SyncResult | null): boolean {
 }
 
 type Listener = (view: SyncView) => void;
-
-const isMissing = (code: string): boolean => MISSING_CODES.has(code);
-const missingMessage = (message: string): boolean => [...MISSING_CODES].some((code) => message.startsWith(`${code}:`));
 
 export class SyncStore {
   private view: SyncView = {
@@ -154,7 +150,7 @@ export class SyncStore {
       return value === null ? { row: "failed", value: null, error: `${type} returned an unexpected shape` } : { row: "ready", value };
     } catch (error) {
       const e = asCommandError(error);
-      return isMissing(e.code) ? { row: "missing", value: null } : { row: "failed", value: null, error: `${e.code}: ${e.message}` };
+      return isMissingService(e.code) ? { row: "missing", value: null } : { row: "failed", value: null, error: `${e.code}: ${e.message}` };
     }
   }
 
@@ -196,7 +192,7 @@ export class SyncStore {
     const message = phase.phase === "failed" ? phase.message : "Needs a human";
     // runCommand words a failure "E_CODE: text"; keep both halves so a sheet can show kairosd's own sentence.
     const split = /^(E_[A-Z0-9_]+): ([\s\S]*)$/.exec(message);
-    return { ok: false, missing: missingMessage(message), message, ...(split !== null ? { code: split[1]!, detail: split[2]! } : {}) };
+    return { ok: false, missing: isMissingService(message), message, ...(split !== null ? { code: split[1]!, detail: split[2]! } : {}) };
   }
 
   /** The sync switch (L2's receipted `peer.configure`): saves intent, then shows kairosd's answer. */

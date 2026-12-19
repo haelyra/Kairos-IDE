@@ -5,9 +5,11 @@
 // list model. An agent pick retargets that list, and the badge with it.
 // The badge is a button: one click opens the search for another task or the project (KAI-241,
 // ScopePicker.tsx), whose last row still shows the queue rail.
+import { ChevronDownIcon } from "lucide-react";
 import type { ListState } from "../load.js";
 import type { WorkMode } from "../workbench/intents.js";
 import { taskHandle } from "../queue/queue-view.js";
+import { Button, type ButtonProps } from "../ui/index.js";
 
 /** What the badge shows: the task's key (or short ID) and title. */
 export type BadgeTask = { readonly taskId: string; readonly handle: string; readonly title: string };
@@ -59,17 +61,17 @@ export function taskBadgeTooltip(task: BadgeTask | null): string {
   return task === null ? "No task selected: click to pick a task or the project" : `${task.handle}: ${task.title}\nClick to switch task or project`;
 }
 
-export function TaskBadge(props: { task: BadgeTask | null; mode: WorkMode; open?: boolean; onOpen: () => void }) {
-  const { task } = props;
+/** The toolbar's task button. ScopePicker wraps it in its popover's trigger, which adds the click and the ARIA state. */
+export function TaskBadge({ task, mode, ...rest }: { task: BadgeTask | null; mode: WorkMode } & ButtonProps) {
   return (
-    <button type="button" className={task === null ? "task-badge empty" : "task-badge"} data-task-id={task?.taskId || undefined}
-      aria-label={taskBadgeLabel(task, props.mode)} title={taskBadgeTooltip(task)} aria-haspopup="dialog" aria-expanded={props.open ?? false} onClick={props.onOpen}>
+    <Button variant="ghost" className={task === null ? "task-badge empty" : "task-badge"} data-task-id={task?.taskId || undefined}
+      aria-label={taskBadgeLabel(task, mode)} title={taskBadgeTooltip(task)} trailing={<ChevronDownIcon size={12} />} {...rest}>
       {task === null ? <span className="task-badge-title">No task selected</span> : (
         <>
           <span className="task-badge-key">{task.handle}</span>
           <span className="task-badge-title">{task.title}</span>
         </>
       )}
-    </button>
+    </Button>
   );
 }

@@ -15,6 +15,12 @@ export type Write = { text: string; gap: number };
 export type MessagePlan = { writes: Write[]; refused: null } | { writes: null; refused: string };
 
 export const DIALOG_REFUSAL = "Not sent: the agent is asking for permission. Send an option's number, or tap Take control.";
+export const NOT_CONNECTED = "The terminal is not connected yet.";
+
+/** Sends the Chat view's message through the agent's terminal: null when it went (the composer then clears), else why not. */
+export function sendThroughTerminal(handle: { sendMessage(text: string, provider: string): string | null } | null, text: string, provider: string): string | null {
+  return handle === null ? NOT_CONNECTED : handle.sendMessage(text, provider);
+}
 
 const UP = "\u001b[A", DOWN = "\u001b[B";
 const COMMAND = /^[/!][^\n]*$/u;

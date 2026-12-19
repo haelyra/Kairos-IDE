@@ -174,8 +174,8 @@ test("KAI-144: selection inspector offers group transforms and Focus Queue style
   const html = renderToStaticMarkup(createElement(SelectionInspector, { selection, command: () => {} }));
   for (const label of ["Selection inspector", "Width", "Height", "Scale %", "Rotate °", "Text color", "Background color", "Font size", "Font weight", "Text alignment"]) assert.ok(html.includes(label), label);
   assert.match(html, /2 components/);
-  assert.match(html, />Group<\/button>/);
-  assert.match(html, />Ungroup<\/button>/);
+  assert.match(html, />Group<\/span><\/button>/);
+  assert.match(html, />Ungroup<\/span><\/button>/);
   assert.match(html, /value="#123456"/);
   assert.match(html, /aria-label="Font size"[^>]*value="24"/);
   const empty = renderToStaticMarkup(createElement(SelectionInspector, { selection: null, command: () => {} }));

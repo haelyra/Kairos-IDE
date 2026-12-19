@@ -6,16 +6,16 @@ import { remoteHost } from "@kairos/domain/host";
 import type { QueueAgent, QueueTask } from "../api/tasks.js";
 import { clockText, hostTagOf } from "../peer-host.js";
 import type { LaunchDevice } from "../queue/LaunchDevices.js";
+import { readStoredJson, writeStored } from "../storage.js";
+
 import { CLOSED_STATUSES, OPEN_STATUSES, isArchived, isOpenStatus, matchesSearch, sortTasks, statusLabel } from "../queue/queue-view.js";
 import type { GraphEdge, Orientation } from "./tree-layout.js";
 
 export type TaskMapView = "tree" | "board" | "grid" | "devices";
 export const TASK_MAP_VIEWS: readonly TaskMapView[] = ["tree", "board", "grid", "devices"];
-/** The rail's row is 300 px and also holds Schedule, so Devices (a version of the board) is offered on the page and in the palette. */
-export const RAIL_MAP_VIEWS: readonly TaskMapView[] = ["tree", "board", "grid"];
 /** Short tab labels (the rail's row is 300 px). */
 export const TASK_MAP_LABELS: Record<TaskMapView, string> = { tree: "Tree", board: "Board", grid: "Grid", devices: "Devices" };
-export const TASK_MAP_TITLES: Record<TaskMapView, string> = { tree: "Dependency tree", board: "Kanban board", grid: "Grid list", devices: "Tasks by device" };
+
 export const TASK_MAP_HINTS: Record<TaskMapView, string> = {
   tree: "Dependency tree: tasks laid out by what they wait on",
   board: "Kanban board: tasks in status columns; drag a card to change its status",
@@ -30,21 +30,17 @@ export type MapScope = "open" | "all";
 
 export type TaskMapPrefs = { scope: MapScope; orientation: Orientation };
 const PREFS_KEY = "kairos.taskmap.prefs";
-export const DEFAULT_PREFS: TaskMapPrefs = { scope: "all", orientation: "lr" };
 
 /** This device's last choices (a convenience: a lost value falls back to the defaults). */
 export function readPrefs(): TaskMapPrefs {
-  try {
-    const raw = globalThis.localStorage?.getItem(PREFS_KEY);
-    const value = raw == null ? {} : JSON.parse(raw) as Record<string, unknown>;
-    return {
-      scope: value["scope"] === "open" ? "open" : "all",
-      orientation: value["orientation"] === "tb" ? "tb" : "lr",
-    };
-  } catch { return DEFAULT_PREFS; }
+  const value = (readStoredJson(PREFS_KEY) ?? {}) as Record<string, unknown>;
+  return {
+    scope: value["scope"] === "open" ? "open" : "all",
+    orientation: value["orientation"] === "tb" ? "tb" : "lr",
+  };
 }
 export function savePrefs(prefs: TaskMapPrefs): void {
-  try { globalThis.localStorage?.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* a per-device convenience */ }
+  writeStored(PREFS_KEY, JSON.stringify(prefs));
 }
 
 // ----------------------------------------------------------------------- shared
@@ -306,16 +302,3 @@ export function deviceColumns(tasks: readonly QueueTask[], known: readonly Launc
     });
 }
 
-/** "3h ago"-style age of an RFC 3339 time against the local clock; "" when unknown. */
-export function ageText(iso: string | undefined | null, now: number): string {
-  if (iso == null || iso === "") return "";
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const s = Math.max(0, Math.floor((now - at) / 1000));
-  if (s < 60) return "just now";
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}

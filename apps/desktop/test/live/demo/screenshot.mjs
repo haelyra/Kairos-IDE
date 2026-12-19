@@ -6,34 +6,51 @@
 //   node apps/desktop/test/live/demo/screenshot.mjs --out <dir>
 //     [--only name,name]      run some scenarios
 //     [--ref <git-ref>]       screenshot another commit (exported, installed offline, built)
-//     [--scenarios <file>]    a .mjs module exporting SCENARIOS, instead of scenarios.mjs
+//     [--scenarios <file,..>] .mjs modules exporting SCENARIOS, instead of scenarios.mjs
 //     [--no-build]            skip `tsc -b apps/desktop`
+//     [--size WxH,..]         other window sizes than 1440x900, such as 640x400; with more than
+//                             one, each size writes to <out>/<WxH>/
+//     [--jobs N]              scenarios run at once, each in its own browser context (default 6)
+//
+// The whole audit in one run, about 6 times faster than one size and one file at a time:
+//   --size 1440x900,1024x640,640x400 --scenarios test/live/demo/scenarios.mjs,test/live/demo/scenarios.schedule.mjs
+//
+// After each capture it runs the layout audit (layout-audit.mjs): sticky bars that let content
+// scroll past them, text cut off without an ellipsis, overlapping text, a page wider than the window.
 //
 // Exit status 1 when a page never loads the demo bridge, a required step finds
-// nothing, a PNG is not 1440x900 (or the scenario's `width` x 900), or the page throws.
+// nothing, a PNG is not 1440x900 (or the scenario's `width` x 900), the page throws,
+// or the layout audit reports anything.
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { LAYOUT_AUDIT } from "./layout-audit.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, "../../..");
 const repoRoot = resolve(appRoot, "../..");
 const CHROME = process.env.KAIROS_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const WIDTH = 1440;
-const HEIGHT = 900;
 const STEP_WAIT_MS = 4_000;
 const READY_WAIT_MS = 30_000;
 const SETTLE_WAIT_MS = 8_000;
 
 const { values: args } = parseArgs({ options: {
   out: { type: "string" }, only: { type: "string" }, ref: { type: "string" }, scenarios: { type: "string" },
-  "no-build": { type: "boolean", default: false }, label: { type: "string" },
+  "no-build": { type: "boolean", default: false }, label: { type: "string" }, size: { type: "string" }, jobs: { type: "string" },
 } });
+// --size WxH: the window for every scenario that does not set its own width (the phone's 390).
+// The app's smallest window is 640x400 (tauri.conf.json); layouts break first there.
+const SIZES = (args.size ?? "1440x900").split(",").map((size) => size.trim()).filter(Boolean).map((size) => {
+  if (!/^\d+x\d+$/.test(size)) { console.error(`screenshot: --size ${size} is not WxH`); process.exit(2); }
+  const [width, height] = size.split("x").map(Number);
+  return { name: size, width, height };
+});
+const JOBS = Math.max(1, Number(args.jobs ?? 6) || 1);
 if (!args.out) {
-  console.error("usage: screenshot.mjs --out <dir> [--only a,b] [--ref <git-ref>] [--scenarios <file>] [--no-build]");
+  console.error("usage: screenshot.mjs --out <dir> [--only a,b] [--ref <git-ref>] [--scenarios <file>] [--no-build] [--size WxH]");
   process.exit(2);
 }
 const out = resolve(args.out);
@@ -56,9 +73,10 @@ function runAtRef(ref) {
     cpSync(here, join(tree, "apps/desktop/test/live/demo"), { recursive: true });
     console.log(`screenshot: ${ref} is ${sha}; installing offline in ${tree}`);
     execFileSync("pnpm", ["install", "--offline", "--frozen-lockfile"], { cwd: tree, stdio: ["ignore", "ignore", "inherit"] });
-    const forwarded = ["--out", out, "--label", `${ref} ${sha}`];
+    const forwarded = ["--out", out, "--label", `${ref} ${sha}`, ...(args.size !== undefined ? ["--size", args.size] : [])];
     if (args.only) forwarded.push("--only", args.only);
-    if (args.scenarios) forwarded.push("--scenarios", resolve(args.scenarios));
+    if (args.scenarios) forwarded.push("--scenarios", args.scenarios.split(",").map((file) => resolve(file.trim())).join(","));
+    if (args.jobs) forwarded.push("--jobs", args.jobs);
     execFileSync(process.execPath, [join(tree, "apps/desktop/test/live/demo/screenshot.mjs"), ...forwarded], { stdio: "inherit" });
     return 0;
   } catch (error) {
@@ -76,7 +94,9 @@ async function startChrome() {
   const profile = mkdtempSync(join(tmpdir(), "kai091-demo-chrome-"));
   const child = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--hide-scrollbars",
-    `--window-size=${WIDTH},${HEIGHT}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+    // Several pages run at once and only one is in front: none may be slowed as a background tab.
+    "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+    `--window-size=${SIZES[0].width},${SIZES[0].height}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const stop = async () => {
     if (child.exitCode === null) {
       const gone = new Promise((done) => child.once("exit", done));
@@ -130,7 +150,7 @@ const WATCH = `window.__lastChange = performance.now();
 new MutationObserver(() => { window.__lastChange = performance.now(); })
   .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });`;
 
-async function runScenario(chrome, base, scenario) {
+async function runScenario(chrome, base, scenario, { width: WIDTH, height: HEIGHT }, out) {
   const { send } = chrome;
   const { browserContextId } = await send("Target.createBrowserContext");
   const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
@@ -172,7 +192,7 @@ async function runScenario(chrome, base, scenario) {
     await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scenario.colorScheme ?? "dark" }] });
     await page("Emulation.setFocusEmulationEnabled", { enabled: true });
     await page("Page.addScriptToEvaluateOnNewDocument", { source: WATCH });
-    const url = `${base}test/live/demo/index.html?${new URLSearchParams({ fresh: "1", live: "0", ...scenario.query })}`;
+    const url = `${base}test/live/demo/index.html?${new URLSearchParams({ fresh: "1", live: "0", tour: "0", ...scenario.query })}`;
     await page("Page.navigate", { url });
     // The first load of a new server pre-bundles dependencies, so it gets longer.
     const ready = await until(() => evaluate(`!!window.__kairosDemo && !!document.getElementById("root")?.childElementCount`).catch(() => false), READY_WAIT_MS);
@@ -203,7 +223,7 @@ async function runScenario(chrome, base, scenario) {
         if (step.clickAll !== undefined) { await evaluate(`document.querySelectorAll(${JSON.stringify(step.clickAll)}).forEach((el) => el.click())`); return true; }
         const selector = step.agent !== undefined ? null : step.click ?? step.waitFor;
         const find = step.clickText !== undefined
-          ? `[...document.querySelectorAll("button, [role=tab], [role=menuitem], [role=treeitem], a, summary, .dv-tab")].find((el) => { const t = el.textContent.trim(); return t === ${JSON.stringify(step.clickText)} || t.startsWith(${JSON.stringify(`${step.clickText} `)}); })`
+          ? `[...document.querySelectorAll("button, [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], a, summary, .dv-tab")].find((el) => { const t = el.textContent.trim(); return t === ${JSON.stringify(step.clickText)} || t.startsWith(${JSON.stringify(`${step.clickText} `)}); })`
           : step.agent !== undefined
             ? `document.querySelector('[data-agent-id="' + window.__kairosDemo.ids.agents[${JSON.stringify(step.agent)}] + '"]')`
             : step.waitFor !== undefined
@@ -223,6 +243,8 @@ async function runScenario(chrome, base, scenario) {
     }
     if (skipped) return { name: scenario.name, url, ok: true, skipped: "this branch has no such view yet", steps };
     const settled = await settle() && settledBefore;
+    // The UI's fades (--duration-normal, 160 ms) finish before the capture.
+    await sleep(250);
     const { data } = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
     const png = Buffer.from(data, "base64");
     const size = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
@@ -230,9 +252,11 @@ async function runScenario(chrome, base, scenario) {
     writeFileSync(join(out, file), png);
     const failed = steps.find((step) => !step.ok);
     const demoWarnings = await evaluate("window.__kairosDemo.warnings");
+    // After the capture: the audit scrolls each scroller and puts it back (layout-audit.mjs).
+    const layout = await evaluate(LAYOUT_AUDIT).catch((error) => [`the layout audit threw: ${error.message}`]);
     const reason = size.width !== (scenario.width ?? WIDTH) || size.height !== HEIGHT ? `the PNG is ${size.width}x${size.height}`
       : exceptions.length ? "the page threw" : failed ? `step found nothing: ${JSON.stringify(failed)}` : null;
-    return { name: scenario.name, url, file, ...size, settled, ok: reason === null, ...(reason ? { reason } : {}), steps, errors, exceptions, warnings, demoWarnings };
+    return { name: scenario.name, url, file, ...size, settled, ok: reason === null, ...(reason ? { reason } : {}), steps, errors, exceptions, warnings, demoWarnings, layout };
   } finally {
     chrome.listeners.delete(sessionId);
     await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
@@ -242,12 +266,17 @@ async function runScenario(chrome, base, scenario) {
 // ---------------------------------------------------------------- main
 
 async function main() {
-  const module = args.scenarios ? await import(pathToFileURL(resolve(args.scenarios)).href) : await import("./scenarios.mjs");
+  const files = args.scenarios ? args.scenarios.split(",").map((file) => file.trim()).filter(Boolean) : [null];
+  const modules = await Promise.all(files.map((file) => file === null ? import("./scenarios.mjs") : import(pathToFileURL(resolve(file)).href)));
+  const all = modules.flatMap((module) => module.SCENARIOS);
+  const twice = all.map((scenario) => scenario.name).filter((name, index, names) => names.indexOf(name) !== index);
+  if (twice.length) throw new Error(`a scenario name is used twice: ${[...new Set(twice)].join(", ")}`);
   const only = args.only?.split(",").map((name) => name.trim()).filter(Boolean);
-  const scenarios = module.SCENARIOS.filter((scenario) => only === undefined || only.includes(scenario.name));
+  const scenarios = all.filter((scenario) => only === undefined || only.includes(scenario.name));
   const unknown = only?.filter((name) => !scenarios.some((scenario) => scenario.name === name)) ?? [];
   if (unknown.length || scenarios.length === 0) throw new Error(`no such scenario: ${unknown.join(", ") || "(none selected)"}`);
-  mkdirSync(out, { recursive: true });
+  const outFor = (size) => SIZES.length === 1 ? out : join(out, size.name);
+  for (const size of SIZES) mkdirSync(outFor(size), { recursive: true });
   if (!args["no-build"]) {
     // The renderer imports the workspace packages' built output.
     console.log("screenshot: tsc -b apps/desktop");
@@ -261,28 +290,47 @@ async function main() {
   const { createServer } = await import("vite");
   const server = await createServer({ configFile: join(here, "vite.demo.config.mjs"), logLevel: "warn" });
   let chrome;
-  const results = [];
+  const results = new Map(SIZES.map((size) => [size.name, []]));
+  const started = Date.now();
   try {
     await server.listen();
     const base = server.resolvedUrls.local[0];
     chrome = await startChrome();
-    for (const scenario of scenarios) {
+    // The first page loads alone: a new server pre-bundles the dependencies once, not once per page.
+    const queue = SIZES.flatMap((size) => scenarios.map((scenario) => ({ size, scenario })));
+    const run = async ({ size, scenario }) => {
       let result;
-      try { result = await runScenario(chrome, base, scenario); }
+      try { result = await runScenario(chrome, base, scenario, size, outFor(size)); }
       catch (error) { result = { name: scenario.name, ok: false, reason: error.message }; }
-      results.push(result);
-      console.log(`screenshot: ${result.skipped ? "skip" : result.ok ? "ok  " : "FAIL"} ${result.name}${result.reason ? `: ${result.reason}` : result.skipped ? `: ${result.skipped}` : ""}`);
-      for (const line of [...(result.exceptions ?? []), ...(result.errors ?? [])].slice(0, 5)) console.log(`screenshot:        ${line.split("\n")[0]}`);
-    }
+      results.get(size.name).push(result);
+      const tag = SIZES.length === 1 ? "" : `${size.name} `;
+      // One block per scenario, so lines from scenarios running at once do not interleave.
+      const lines = [`screenshot: ${result.skipped ? "skip" : result.ok ? "ok  " : "FAIL"} ${tag}${result.name}${result.reason ? `: ${result.reason}` : result.skipped ? `: ${result.skipped}` : ""}`];
+      for (const line of [...(result.exceptions ?? []), ...(result.errors ?? [])].slice(0, 5)) lines.push(`screenshot:        ${line.split("\n")[0]}`);
+      for (const line of result.layout ?? []) lines.push(`screenshot:   layout ${line}`);
+      console.log(lines.join("\n"));
+    };
+    await run(queue.shift());
+    await Promise.all(Array.from({ length: Math.min(JOBS, queue.length) }, async () => {
+      for (let job = queue.shift(); job !== undefined; job = queue.shift()) await run(job);
+    }));
   } finally {
     await chrome?.close();
     await server.close();
   }
-  writeFileSync(join(out, "manifest.json"), `${JSON.stringify({ commit, taken_at: new Date().toISOString(), viewport: { width: WIDTH, height: HEIGHT }, scenarios: results }, null, 2)}\n`);
-  const written = results.filter((result) => result.file).length;
-  const failed = results.filter((result) => !result.ok);
-  console.log(`screenshot: ${written} PNGs, ${results.filter((result) => result.skipped).length} skipped, ${failed.length} failed, in ${out}`);
-  return failed.length === 0 ? 0 : 1;
+  let clean = true;
+  for (const size of SIZES) {
+    // In the scenario files' order, whatever order they finished in.
+    const list = results.get(size.name).sort((a, b) => scenarios.findIndex((s) => s.name === a.name) - scenarios.findIndex((s) => s.name === b.name));
+    writeFileSync(join(outFor(size), "manifest.json"), `${JSON.stringify({ commit, taken_at: new Date().toISOString(), viewport: { width: size.width, height: size.height }, scenarios: list }, null, 2)}\n`);
+    const written = list.filter((result) => result.file).length;
+    const failed = list.filter((result) => !result.ok);
+    const layout = list.reduce((sum, result) => sum + (result.layout?.length ?? 0), 0);
+    console.log(`screenshot: ${written} PNGs, ${list.filter((result) => result.skipped).length} skipped, ${failed.length} failed, ${layout} layout findings, in ${outFor(size)}`);
+    if (failed.length > 0 || layout > 0) clean = false;
+  }
+  console.log(`screenshot: ${SIZES.length * scenarios.length} scenarios in ${Math.round((Date.now() - started) / 1000)} s, ${JOBS} at a time`);
+  return clean ? 0 : 1;
 }
 
 process.exitCode = args.ref ? runAtRef(args.ref) : await main().catch((error) => { console.error(`screenshot: ${error.message}`); return 1; });

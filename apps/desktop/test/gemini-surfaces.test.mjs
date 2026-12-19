@@ -3,6 +3,7 @@
 // --approval-mode permissions (kairosd maps them). No Gemini core agent or QChat (a follow-up task).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { chipMenu, menuSection } from "./sheet-frame.mjs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LAUNCH_PROFILE_ORDER, LAUNCH_PROFILES, LAUNCH_START, MODEL_CHOICES, PROFILE_CAPS, PROVIDER_PERMISSION_MODES, choiceFlags, effortChoices, fieldLabel, isLaunchProfile, launchOptions, placedLaunchBody, profilePlan, relaunchPlan, validChoices } from "../dist/renderer/launch-options.js";
@@ -56,7 +57,6 @@ test("Gemini's model menu lists only ids Gemini CLI accepts, starts at Auto, and
 });
 
 test("Gemini permissions: the four --approval-mode modes, picked per launch and set in Settings", async () => {
-  const { AgentLaunchFields } = await import("../dist/renderer/queue/Sheets.js");
   const { AgentPermissionSettings, PERMISSION_PROVIDER_LABEL } = await import("../dist/renderer/settings/agents-permissions.js");
   const { permissionSetting } = await import("../dist/renderer/api/core-agents.js");
   assert.deepEqual(PROVIDER_PERMISSION_MODES.gemini, ["ask", "acceptEdits", "plan", "bypass"]);
@@ -69,14 +69,15 @@ test("Gemini permissions: the four --approval-mode modes, picked per launch and 
     assert.equal(validChoices("gemini", { permissions: other }).permissions, "", other);
     assert.equal(profilePlan("gemini", { ...choices, permissions: other }, "hello").options.permissions, undefined, other);
   }
-  const launch = renderToStaticMarkup(createElement(AgentLaunchFields, { choices: { profile: "gemini", choices: validChoices("gemini", { model: "flash", permissions: "plan" }), choose() {}, setChoices() {} }, permissionDefaults: { gemini: "ask" } }));
-  assert.match(launch, /<option value="flash" selected="">Flash \(latest\)<\/option>/);
-  assert.match(launch, /<option value="auto">Auto<\/option>/);
-  assert.doesNotMatch(launch, /aria-label="Effort"/, "Gemini CLI has no effort flag");
-  assert.match(launch, /Plan \(read-only\)/);
-  assert.match(launch, /Start the agent with this prompt/);
+  const launch = await chipMenu({ profile: "gemini", choices: validChoices("gemini", { model: "flash", permissions: "plan" }), choose() {}, setChoices() {} }, { gemini: "ask" });
+  const models = menuSection(launch.items, "Model");
+  assert.ok(models.includes("Flash (latest) ✓"), models.join(", "));
+  assert.ok(models.includes("Auto"));
+  assert.deepEqual(menuSection(launch.items, "Effort"), [], "Gemini CLI has no effort flag");
+  assert.ok(menuSection(launch.items, "Permissions").some((label) => label.startsWith("Plan (read-only)")));
+  assert.ok(launch.labels.includes("Start the agent with this prompt"));
   const settings = renderToStaticMarkup(createElement(AgentPermissionSettings, { settings: { "permissions.gemini": "acceptEdits" }, disabled: false, change() {} }));
-  const select = settings.match(/<select aria-label="Gemini permissions"[^>]*>(.*?)<\/select>/s)?.[1];
+  const select = settings.match(/<select[^>]*aria-label="Gemini permissions"[^>]*>(.*?)<\/select>/s)?.[1];
   assert.ok(select, "a Gemini row in Settings › Permissions");
   assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map((m) => m[1]), ["ask", "acceptEdits", "plan", "bypass"]);
   assert.match(select, /<option value="acceptEdits" selected="">Auto-accept edits<\/option>/);
@@ -86,7 +87,7 @@ test("Gemini permissions: the four --approval-mode modes, picked per launch and 
 });
 
 test("Gemini agents read as Gemini in labels, glyphs, analytics and the canvas column", async () => {
-  const { ProviderGlyph } = await import("../dist/renderer/queue/icons.js");
+  const { ProviderGlyph } = await import("../dist/renderer/queue/glyphs.js");
   const { agentLabelParts, cliLabel } = await import("../dist/renderer/queue/agent-labels.js");
   const { providerTitle, providerSlot } = await import("../dist/renderer/settings/analytics/model.js");
   const { providerOfAgentName } = await import("../dist/renderer/canvas/AgentColumn.js");

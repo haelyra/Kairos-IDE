@@ -2,7 +2,7 @@
 // iOS shrinks the visual viewport when the keyboard opens but keeps the layout
 // viewport, so a full-screen sheet would leave its Create button under the
 // keyboard. This mirrors the visual viewport into two CSS variables that the
-// phone's sheets size themselves by (mobile.css, `.m-shell .fq-sheet-backdrop`).
+// phone's sheets size themselves by (mobile.css, `body:has(.m-shell) .fq-sheet`).
 
 /** The parts of window.visualViewport this reads. */
 export type VisualViewportLike = {

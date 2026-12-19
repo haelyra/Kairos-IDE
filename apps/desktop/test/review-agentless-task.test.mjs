@@ -127,8 +127,8 @@ test("the placeholder, the badge, and the label name the task by its key", () =>
   assert.deepEqual(badgeTaskById(state, "t9"), { taskId: "t9", handle: "KAI-179", title: "Keep review tied to task context" });
   assert.equal(badgeTaskById(state, null), null);
   const note = renderToStaticMarkup(createElement(AgentlessTaskNote, { label: "KAI-179" }));
-  assert.match(note, /No agent on KAI-179 yet/);
-  assert.match(note, /no worktree or changes to review/);
+  assert.match(note, /No changes yet/);
+  assert.match(note, /KAI-179 has no agent, so nothing has changed/);
 });
 
 const file = (name, size = 100) => ({ name, path: name, kind: "file", size, mtime_ms: 1 });

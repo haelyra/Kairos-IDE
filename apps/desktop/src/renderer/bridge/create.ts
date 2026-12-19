@@ -102,7 +102,7 @@ export type BridgeHost = {
   accounts?: KairosBridge["accounts"];
   /** KAI-118 native notifications (notification_show, notification_clicks); absent off the desktop shell. */
   notifications?: KairosBridge["notifications"];
-  /** KAI-119: open_compact_queue and focus_workbench (KAI-223: window_glass); absent on hosts without windows. */
+  /** KAI-119: open_compact_queue and focus_workbench; absent on hosts without windows. */
   windows?: KairosBridge["windows"];
   /** KAI-116 (M19): the preview_canvas_* commands; absent on hosts without a preview surface. */
   preview?: KairosBridge["preview"];

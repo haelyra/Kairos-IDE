@@ -231,7 +231,7 @@ test("phone: Markdown outputs are buttons, other files say to open them on the M
 test("phone: the Plans screen has an Outputs segment, without the draft banner", () => {
   const bridge = demoBridge();
   const html = renderToStaticMarkup(createElement(PlansScreen, { plans: [], evidence: [], outputs: { bridge, taskId: TASK }, initialView: "outputs" }));
-  assert.match(html, /role="tab" aria-selected="true" class="on">Outputs</);
+  assert.match(html, /role="radio" aria-checked="true"[^>]*><span class="ui-segmented-label">Outputs</);
   assert.match(html, /Loading outputs/, "the live list loads after mount");
   assert.doesNotMatch(html, /m-draft/, "outputs are live, so no draft banner");
   const plan = renderToStaticMarkup(createElement(PlansScreen, { plans: [], evidence: [], outputs: null, initialView: "outputs" }));

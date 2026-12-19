@@ -1,6 +1,7 @@
 // KAI-218: Antigravity CLI on the desktop surfaces, in Gemini CLI's place.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { chipMenu, menuSection } from "./sheet-frame.mjs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LAUNCH_PROFILE_ORDER, LAUNCH_PROFILES, MODEL_CHOICES, PROFILE_CAPS, choiceFlags, effortChoices, fieldLabel, isLaunchProfile, launchOptions, profilePlan, relaunchFlags, rememberedProfile, validChoices } from "../dist/renderer/launch-options.js";
@@ -42,27 +43,26 @@ test("a device that last launched Gemini starts at Antigravity; other choices st
 });
 
 test("Antigravity permissions: its five modes, picked per launch and set in Settings", async () => {
-  const { AgentLaunchFields } = await import("../dist/renderer/queue/Sheets.js");
   const { AgentPermissionSettings } = await import("../dist/renderer/settings/agents-permissions.js");
   for (const permissions of ["ask", "acceptEdits", "plan", "auto", "bypass"]) assert.equal(profilePlan("antigravity", { ...choices, permissions }, "hello").options.permissions, permissions);
   assert.equal(profilePlan("antigravity", { ...choices, permissions: "dontAsk" }, "hello").options.permissions, undefined);
-  const launch = renderToStaticMarkup(createElement(AgentLaunchFields, { choices: { profile: "antigravity", choices: validChoices("antigravity", { effort: "xhigh" }), choose() {}, setChoices() {} }, permissionDefaults: { antigravity: "ask" } }));
-  assert.match(launch, /<option value="xhigh" selected="">/);
-  assert.match(launch, />Antigravity</);
-  assert.doesNotMatch(launch, />Gemini</, "Gemini CLI is no longer offered");
-  // Effort sits beside Permissions, whose first choice is the Settings default, and goes away for a model without efforts.
-  assert.match(launch, /aria-label="Effort"/);
-  assert.match(launch, /<option value="" selected="">Default \(Ask\)<\/option>/);
-  const orchestrator = renderToStaticMarkup(createElement(AgentLaunchFields, { choices: { profile: "antigravity", choices: validChoices("antigravity", { model: "gemini-pro-orchestrator" }), choose() {}, setChoices() {} }, permissionDefaults: { antigravity: "ask" } }));
-  assert.doesNotMatch(orchestrator, /aria-label="Effort"/);
-  assert.match(orchestrator, /aria-label="Permissions"/);
+  const launch = await chipMenu({ profile: "antigravity", choices: validChoices("antigravity", { effort: "xhigh" }), choose() {}, setChoices() {} }, { antigravity: "ask" });
+  assert.ok(menuSection(launch.items, "Effort").includes("xhigh ✓"));
+  const agents = menuSection(launch.items, "Agent");
+  assert.ok(agents.includes("Antigravity ✓"), agents.join(", "));
+  assert.ok(!agents.includes("Gemini"), "Gemini CLI is no longer offered");
+  // Permissions' first choice is the Settings default; Effort goes away for a model without efforts.
+  assert.equal(menuSection(launch.items, "Permissions")[0], "Default (Ask) ✓");
+  const orchestrator = await chipMenu({ profile: "antigravity", choices: validChoices("antigravity", { model: "gemini-pro-orchestrator" }), choose() {}, setChoices() {} }, { antigravity: "ask" });
+  assert.deepEqual(menuSection(orchestrator.items, "Effort"), []);
+  assert.ok(menuSection(orchestrator.items, "Permissions").length > 0);
   const settings = renderToStaticMarkup(createElement(AgentPermissionSettings, { settings: { "permissions.antigravity": "auto" }, disabled: false, change() {} }));
-  const select = settings.match(/<select aria-label="Antigravity permissions"[^>]*>(.*?)<\/select>/s)?.[1];
+  const select = settings.match(/<select[^>]*aria-label="Antigravity permissions"[^>]*>(.*?)<\/select>/s)?.[1];
   assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map((m) => m[1]), ["ask", "acceptEdits", "plan", "auto", "bypass"]);
 });
 
 test("Antigravity agents have their own label, glyph and canvas match", async () => {
-  const { ProviderGlyph } = await import("../dist/renderer/queue/icons.js");
+  const { ProviderGlyph } = await import("../dist/renderer/queue/glyphs.js");
   const { agentLabelParts } = await import("../dist/renderer/queue/agent-labels.js");
   const { providerTitle } = await import("../dist/renderer/settings/analytics/model.js");
   const { providerOfAgentName } = await import("../dist/renderer/canvas/AgentColumn.js");

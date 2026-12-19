@@ -1,51 +1,18 @@
-// Phone preferences (Settings > Appearance, KAI-111; Settings > Terminal). Kept in this
-// webview's localStorage: they are per-device conveniences, never state the
-// Mac needs. The theme uses the token file's switch (theme/tokens.css):
-// data-theme on <html> forces light or dark; no attribute follows iOS.
+// Phone preferences (Settings > Terminal, the connection check's address). Kept in this
+// webview's localStorage: they are per-device conveniences, never state the Mac needs.
+// The theme is theme/appearance-prefs.ts's, shared with the desktop.
+import { browserStorage, readStored, writeStored, type KeyValueStore } from "../storage.js";
 import { DEVICE_TEXT_SIZE_MAX, DEVICE_TEXT_SIZE_MIN } from "@kairos/domain/device-settings";
 
-export type ThemeChoice = "system" | "dark" | "light";
-
-export const THEME_KEY = "kairos.theme";
 export const CHECK_GATEWAY_KEY = "kairos.checkGateway";
 
-type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
-
-function storage(): Storage | null {
-  try { return globalThis.localStorage ?? null; } catch { return null; }
-}
-
-export function readTheme(store: Storage | null = storage()): ThemeChoice {
-  try {
-    const saved = store?.getItem(THEME_KEY);
-    return saved === "dark" || saved === "light" ? saved : "system";
-  } catch {
-    return "system";
-  }
-}
-
-/** Sets <html data-theme> for the choice. */
-export function applyTheme(choice: ThemeChoice, root: { dataset: Record<string, string | undefined> } | null = globalThis.document?.documentElement ?? null): void {
-  if (root === null) return;
-  if (choice === "system") delete root.dataset["theme"];
-  else root.dataset["theme"] = choice;
-}
-
-export function saveTheme(choice: ThemeChoice, store: Storage | null = storage()): void {
-  applyTheme(choice);
-  try {
-    if (choice === "system") store?.removeItem(THEME_KEY);
-    else store?.setItem(THEME_KEY, choice);
-  } catch { /* A lost preference only falls back to the iOS appearance. */ }
-}
-
 /** The last address an unpaired check used, so the next check needs no retyping. Not a secret. */
-export function readCheckGateway(store: Storage | null = storage()): string {
-  try { return store?.getItem(CHECK_GATEWAY_KEY) ?? ""; } catch { return ""; }
+export function readCheckGateway(store: KeyValueStore | null = browserStorage()): string {
+  return readStored(CHECK_GATEWAY_KEY, store) ?? "";
 }
 
-export function saveCheckGateway(origin: string, store: Storage | null = storage()): void {
-  try { store?.setItem(CHECK_GATEWAY_KEY, origin); } catch { /* Retyping is the only cost. */ }
+export function saveCheckGateway(origin: string, store: KeyValueStore | null = browserStorage()): void {
+  writeStored(CHECK_GATEWAY_KEY, origin, store);
 }
 
 // Terminal line breaks and text size (KAI-094 lane D round 4, Settings >
@@ -66,29 +33,22 @@ export function clampTextSize(value: number): number {
   return Number.isFinite(value) ? Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, Math.round(value))) : TEXT_SIZE_DEFAULT;
 }
 
-export function readTerminalPrefs(store: Storage | null = storage()): TerminalPrefs {
-  try {
-    const breaks = store?.getItem(LINE_BREAKS_KEY);
-    const size = store?.getItem(TEXT_SIZE_KEY);
-    return {
-      lineBreaks: breaks === "mac" ? "mac" : "wrap",
-      textSize: size == null ? TEXT_SIZE_DEFAULT : clampTextSize(Number(size)),
-    };
-  } catch {
-    return DEFAULT_TERMINAL_PREFS;
-  }
+export function readTerminalPrefs(store: KeyValueStore | null = browserStorage()): TerminalPrefs {
+  const size = readStored(TEXT_SIZE_KEY, store);
+  return {
+    lineBreaks: readStored(LINE_BREAKS_KEY, store) === "mac" ? "mac" : "wrap",
+    textSize: size === null ? TEXT_SIZE_DEFAULT : clampTextSize(Number(size)),
+  };
 }
 
 // The open agent screen follows a change made in Settings at once.
 const terminalListeners = new Set<() => void>();
 let terminalSnapshot: TerminalPrefs | null = null;
 
-export function saveTerminalPrefs(prefs: TerminalPrefs, store: Storage | null = storage()): void {
+export function saveTerminalPrefs(prefs: TerminalPrefs, store: KeyValueStore | null = browserStorage()): void {
   const next = { lineBreaks: prefs.lineBreaks, textSize: clampTextSize(prefs.textSize) };
-  try {
-    store?.setItem(LINE_BREAKS_KEY, next.lineBreaks);
-    store?.setItem(TEXT_SIZE_KEY, String(next.textSize));
-  } catch { /* A lost preference only falls back to the default. */ }
+  writeStored(LINE_BREAKS_KEY, next.lineBreaks, store);
+  writeStored(TEXT_SIZE_KEY, String(next.textSize), store);
   terminalSnapshot = next;
   for (const listener of terminalListeners) listener();
 }

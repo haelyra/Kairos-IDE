@@ -1,13 +1,16 @@
 // KAI-104: what an agent box in a task card says about its agent. Pure rules,
 // so the row, the Inspector, and the tests share one answer:
-//   title     the agent's title; else the task's title for a lone agent; else "<CLI> agent"
+//   title     the agent's title; else the task's title for a lone agent; else "<CLI> agent".
+//             A line that already shows the CLI (a pane header, a schedule's target) takes only
+//             the agent's own title (agentOwnTitle), so it never says the CLI twice.
 //   label     CLI · model · effort ("Claude · Opus 5.5 · xhigh")
 //   scope     the agent's description; else, for a lone agent, the task summary as "Whole task"
 //   activity  the one-phrase live status kairosd records per prompt, with its age
 // The KAI-104 AgentView fields (cli, model, effort, activity, activity_at) are
 // read defensively: agents launched before agent B's change carry none of them.
 import type { AgentView } from "@kairos/ksp/ksp";
-import { formatAge, joinDisplayParts } from "@kairos/domain/format-status";
+import { joinDisplayParts } from "@kairos/domain/format-status";
+import { timeAgo } from "../format.js";
 import { MODEL_CHOICES, modelChoiceLabel, type LaunchProfile } from "../launch-options.js";
 
 /** AgentView plus the KAI-104 launch facts and live status line (absent until agent B lands). */
@@ -73,9 +76,12 @@ export function agentLabelParts(agent: AgentView): string[] {
 
 export const agentLabel = (agent: AgentView): string => joinDisplayParts(agentLabelParts(agent));
 
+/** The title the agent was given, or null. */
+export const agentOwnTitle = (agent: AgentView): string | null => field(agent, "title");
+
 /** The agent's main label, never a bare short ID: its title, the task's title when it is the only agent, else "<CLI> agent". */
 export function agentDisplayTitle(agent: AgentView, task?: AgentTaskContext): string {
-  const title = field(agent, "title");
+  const title = agentOwnTitle(agent);
   if (title !== null) return title;
   if (task !== undefined && task.agentCount === 1 && task.title.trim() !== "") return task.title.trim();
   return `${cliLabel(agent)} agent`;
@@ -101,8 +107,8 @@ export function agentActivity(agent: AgentView, now: number, stale = false): Age
   const raw = field(agent, "activity");
   if (raw === null) return null;
   const text = raw.length > ACTIVITY_MAX ? `${raw.slice(0, ACTIVITY_MAX - 1)}…` : raw;
-  const at = Date.parse(field(agent, "activity_at") ?? "");
-  const tooltip = Number.isNaN(at) ? raw : `${raw}\nUpdated ${formatAge(now - at)} ago`;
+  const age = timeAgo(field(agent, "activity_at"), now);
+  const tooltip = age === null ? raw : `${raw}\nUpdated ${age}`;
   const live = !stale && agent.status != null && !agent.status.stale && agent.status.state === "running";
   return { text, live, tooltip };
 }

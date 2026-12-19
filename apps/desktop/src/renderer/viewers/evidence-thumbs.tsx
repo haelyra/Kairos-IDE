@@ -8,7 +8,7 @@ import type { KairosBridge } from "../bridge.js";
 import { readWholeBytes } from "../api/files.js";
 import { rootKey, type FileRoot } from "../workbench/intents.js";
 import { dataUrl } from "./file-bytes.js";
-import { isMissingService } from "./service-note.js";
+import { isMissingService } from "../service-version.js";
 
 export const THUMB_MAX_BYTES = 4 * 1024 * 1024;
 export const THUMB_PX = 40;

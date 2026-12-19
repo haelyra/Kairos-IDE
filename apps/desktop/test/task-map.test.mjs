@@ -13,11 +13,15 @@ import {
   boardColumns, boardMove, byKey, deviceColumns, gridGroups, lineage, mapTasks, openPrerequisites, treeGraph, TASK_MAP_VIEWS,
 } from "../dist/renderer/taskmap/model.js";
 import { DependencyTree, firstZoom, fitZoom, TREE_SIZES } from "../dist/renderer/taskmap/DependencyTree.js";
+import { AgentsChip } from "../dist/renderer/taskmap/parts.js";
+import { Board } from "../dist/renderer/taskmap/Board.js";
 import { TaskMapPage } from "../dist/renderer/taskmap/TaskMapPage.js";
+import { developmentFor } from "../dist/renderer/development/model.js";
 import { ListModel } from "../dist/renderer/load.js";
-import { QueueRail } from "../dist/renderer/queue/QueueRail.js";
+import { QueueRail, railViewItems } from "../dist/renderer/queue/QueueRail.js";
 import { appCommands } from "../dist/renderer/commands/app-commands.js";
-import { FakeBridge, PROJECT, taskView } from "./fake-bridge.mjs";
+import { FakeBridge, PROJECT, agentView, taskView } from "./fake-bridge.mjs";
+import { THIS_HOST } from "@kairos/domain/host";
 
 // This project's stored dependencies: task key → the keys it waits on.
 const KAIROS_DEPENDENCIES = {
@@ -255,7 +259,7 @@ test("the device board puts a task under every device its open agents work on", 
     { ...T("K-5", "backlog"), agents: [] },
   ];
   const columns = deviceColumns(tasks, [], "Studio", "", NOW);
-  assert.deepEqual(columns.map((c) => [c.kind, c.title, c.note]), [["this-mac", "Studio", "This Mac"], ["mac", "Mac mini", "Another Mac"], ["node", "build-2", "Cluster node"], ["none", "No agent", "Not on any device"]]);
+  assert.deepEqual(columns.map((c) => [c.kind, c.title, c.note]), [["this-mac", "Studio", `This ${THIS_HOST}`], ["mac", "Mac mini", `Another ${THIS_HOST}`], ["node", "build-2", "Cluster node"], ["none", "No agent", "Not on any device"]]);
   // K-2's finished node agent no longer counts; K-3 has only finished agents, so they still place it.
   assert.deepEqual(placedIn(columns), { Studio: ["K-1", "K-2"], "Mac mini": ["K-4"], "build-2": ["K-1", "K-3"], "No agent": ["K-5"] });
   const node = columns[2];
@@ -272,11 +276,11 @@ test("the device board lists idle devices Kairos can use, says which Mac is offl
     device({ deviceId: "d4", name: "linux-tower", hostId: null }),
   ];
   const tasks = [{ ...T("K-1", "in-progress"), agents: [A("a1", { host: macTag(false) })] }];
-  const columns = deviceColumns(tasks, known, "This Mac", "", NOW);
-  assert.deepEqual(columns.map((c) => [c.title, c.count, c.offline]), [["This Mac", 0, false], ["Mac mini", 1, true], ["Old MacBook", 0, true], ["build-3", 0, false]], "no column for a computer outside the set or a node that cannot launch");
-  assert.equal(columns[0].note, "", "an unnamed Mac does not say This Mac twice");
+  const columns = deviceColumns(tasks, known, `This ${THIS_HOST}`, "", NOW);
+  assert.deepEqual(columns.map((c) => [c.title, c.count, c.offline]), [[`This ${THIS_HOST}`, 0, false], ["Mac mini", 1, true], ["Old MacBook", 0, true], ["build-3", 0, false]], "no column for a computer outside the set or a node that cannot launch");
+  assert.equal(columns[0].note, "", "an unnamed device does not say its name twice");
   assert.match(columns[1].note, /^Offline, last seen /, "the peer link outranks Tailscale");
-  const filtered = deviceColumns(tasks, known, "This Mac", "nothing like it", NOW);
+  const filtered = deviceColumns(tasks, known, `This ${THIS_HOST}`, "nothing like it", NOW);
   assert.deepEqual(filtered.map((c) => c.count), [0, 0, 0, 0]);
 });
 
@@ -304,18 +308,33 @@ async function loaded(tasks) {
 const noIntents = { openAgent() {}, openDocument() {}, openFiles() {}, setMode() {} };
 const TASKS = () => [T("K-1", "backlog"), T("K-2", "in-progress"), T("K-3", "qa")];
 
-test("the rail shows Tree, Board, and Grid under Focus and Completed, with the open view selected", async () => {
+test("the rail's List options menu lists Tree, Board, and Grid with the open view checked; picking it again closes it", async () => {
   const { bridge, model } = await loaded(TASKS());
   const html = renderToStaticMarkup(createElement(QueueRail, { bridge, model, intents: noIntents, selectedAgentId: null, taskMapView: "board", onTaskMapView: () => {} }));
-  assert.match(html, /class="fq-map-views" role="tablist" aria-label="Task map views"/);
-  const tabs = [...html.matchAll(/<button[^>]*role="tab" aria-selected="(true|false)"[^>]*title="([^"]*)"[^>]*>(?:<svg[\s\S]*?<\/svg>)? ?(Tree|Board|Grid)<\/button>/g)].map((m) => [m[3], m[1]]);
-  assert.deepEqual(tabs, [["Tree", "false"], ["Board", "true"], ["Grid", "false"]]);
-  assert.ok(html.indexOf("fq-map-views") > html.indexOf("Completed"), "the row sits after the Focus / Completed tabs");
-  // Devices is a version of the board: Board stays lit, and goes back to it rather than closing the page.
-  const devices = renderToStaticMarkup(createElement(QueueRail, { bridge, model, intents: noIntents, selectedAgentId: null, taskMapView: "devices", onTaskMapView: () => {} }));
-  assert.match(devices, /aria-selected="true" class="on" title="Kanban board: [^"]*"/);
-  // Without the handler (the phone, older hosts) there is no row.
-  assert.doesNotMatch(renderToStaticMarkup(createElement(QueueRail, { bridge, model, intents: noIntents, selectedAgentId: null })), /fq-map-views/);
+  assert.match(html, /aria-label="List options"/);
+  const picked = [];
+  const base = { taskMapView: "board", onTaskMapView: (v) => picked.push(v), hasProject: true, scheduleOpen: false, archivedOpen: false, archivedCount: null, onArchived() {}, qchatOpen: false };
+  const items = railViewItems(base).slice(0, 4);
+  assert.deepEqual(items.map((i) => [i.label, i.checked]), [["Tree", false], ["Board", true], ["Grid", false], ["Devices", false]]);
+  items[1].onSelect(); items[2].onSelect();
+  assert.deepEqual(picked, [null, "grid"]);
+  assert.ok(railViewItems({ ...base, hasProject: false }).slice(0, 4).every((i) => i.disabled), "no project, no views");
+  // Without the handler (the phone, older hosts) the menu has no project views.
+  const { onTaskMapView: _omit, ...noViews } = base;
+  assert.doesNotMatch(railViewItems(noViews).map((i) => i.label ?? "").join(","), /Tree|Board|Grid|Devices/);
+});
+
+test("an empty board column is a strip with its name and count; during a search it stays a full column", async () => {
+  const { bridge, model } = await loaded(TASKS());
+  const columns = boardColumns(TASKS(), [], "");
+  const render = (searching, closedState = "ready") => renderToStaticMarkup(createElement(Board, { bridge, model, columns, closedState, blocked: new Map(), selectedId: null, now: 0, stale: false, searching,
+    onSelect() {}, onOpen() {}, onRetryClosed() {}, onMessage() {} }));
+  const strips = (html) => [...html.matchAll(/class="tm-column strip"[^>]*>[^]*?class="tm-column-title">([^<]+)<\/span><span class="tm-count">(\d+)</g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(strips(render(false)), [["Resolved", "0"], ["Cancelled", "0"]]);
+  assert.doesNotMatch(render(false), /class="tm-column strip"[^]*?tm-column-body/, "a strip has no body");
+  assert.deepEqual(strips(render(true)), [], "searching: every column keeps its width");
+  assert.deepEqual(strips(render(false, "loading")), [], "a closed column whose count is not read yet stays full");
+
 });
 
 test("the page renders each view from the loaded list", async () => {
@@ -327,18 +346,47 @@ test("the page renders each view from the loaded list", async () => {
   assert.match(board, /K-2/);
   const grid = render("grid");
   assert.match(grid, /Grid list/);
-  assert.deepEqual([...grid.matchAll(/<h3><span class="tm-dot status-([a-z-]+)"/g)].map((m) => m[1]), ["in-progress", "qa", "backlog"]);
+  // Each group heading starts with the queue's status glyph for it (hidden: the heading says the status).
+  assert.deepEqual([...grid.matchAll(/<h3><span class="task-glyph" data-status="([a-z-]+)" aria-hidden="true">[^]*?<\/span>([^<]+)</g)].map((m) => [m[1], m[2].trim()]), [["in-progress", "In progress"], ["qa", "QA"], ["backlog", "Backlog"]]);
+  assert.doesNotMatch(grid, /class="[^"]*\bstatus-(backlog|in-progress|qa)\b[^"]*" aria-hidden/);
   const tree = render("tree");
   assert.match(tree, /Dependency tree/);
   // The dependencies are not read yet: the tasks wait in the collapsed section, and there is no direction to switch.
   assert.match(tree, /aria-label="Tasks without dependencies"/);
   assert.match(tree, /aria-expanded="false"[\s\S]*No dependencies/);
-  assert.doesNotMatch(tree, /class="tm-node |tm-orient/);
+  assert.doesNotMatch(tree, /class="tm-node[ "]|tm-orient/);
   const devices = render("devices");
-  assert.match(devices, /Tasks by device/);
-  assert.deepEqual([...devices.matchAll(/class="tm-column-title" title="([^"]+)"/g)].map((m) => m[1]), ["This Mac", "No agent"]);
+  assert.deepEqual([...devices.matchAll(/class="tm-column-title" title="([^"]+)"/g)].map((m) => m[1]), [`This ${THIS_HOST}`, "No agent"]);
   assert.match(devices, /K-2/);
-  for (const view of TASK_MAP_VIEWS) assert.match(render(view), new RegExp(`aria-selected="true" class="on" title="[^"]*"><svg[\\s\\S]*?</svg> ${{ tree: "Tree", board: "Board", grid: "Grid", devices: "Devices" }[view]}</button>`));
+  // The views are a segmented control; the open view is the checked option.
+  for (const view of TASK_MAP_VIEWS) {
+    const html = render(view);
+    assert.match(html, /role="radiogroup" data-slot="segmented-control" aria-label="Task map views"/);
+    assert.match(html, new RegExp(`data-state="on" role="radio" aria-checked="true" class="ui-segmented-item" title="[^"]*"[^>]*><span class="ui-segmented-label">${{ tree: "Tree", board: "Board", grid: "Grid", devices: "Devices" }[view]}</span></button>`));
+  }
+});
+
+test("the tree in All lists the tasks and says dependencies are per project; a failed read says so with Retry", async () => {
+  const APP = { project_id: "00000000-0000-7000-8000-000000000000", name: "All" };
+  const all = seeded(TASKS());
+  all.on("project.list", async () => ({ projects: [APP, PROJECT], next_cursor: null }));
+  const allModel = new ListModel(all);
+  all.ksp.onEvent((m) => allModel.handleMessage(m));
+  await allModel.load();
+  await allModel.selectProject(APP.project_id);
+  const tree = renderToStaticMarkup(createElement(TaskMapPage, { bridge: all, model: allModel, intents: noIntents, view: "tree", onView: () => {}, onClose: () => {} }));
+  assert.match(tree, /Dependencies are set per project\. Pick a project from the All menu to see them\./);
+  assert.doesNotMatch(tree, /aria-expanded/, "All reads no dependencies, so its tasks never wait in a closed section");
+  assert.equal([...tree.matchAll(/class="tm-node[ "]/g)].length, 3);
+
+  const { bridge, model } = await loaded(TASKS());
+  bridge.on("development.get", async () => { throw Object.assign(new Error("connection closed"), { code: "E_CONNECTION_CLOSED" }); });
+  await developmentFor(bridge, model).refresh();
+  const failed = renderToStaticMarkup(createElement(TaskMapPage, { bridge, model, intents: noIntents, view: "tree", onView: () => {}, onClose: () => {} }));
+  assert.match(failed, /Kairos could not load this project&#x27;s dependencies\./);
+  assert.match(failed, /class="ui-banner-actions"><button[^>]*><span class="ui-button-label">Retry</);
+  assert.doesNotMatch(failed, /aria-expanded/);
+
 });
 
 test("tasks without dependencies start collapsed below the graph, and show at once when there is no graph (KAI-238)", () => {
@@ -354,7 +402,7 @@ test("tasks without dependencies start collapsed below the graph, and show at on
   assert.match(render(edges, { query: "K-3" }), /1 match</, "a search still says the closed section holds a match");
   const none = render([]);
   assert.doesNotMatch(none, /aria-expanded/);
-  assert.equal([...none.matchAll(/class="tm-node /g)].length, 3);
+  assert.equal([...none.matchAll(/class="tm-node[ "]/g)].length, 3);
 });
 
 test("the palette offers the four views when the host can open them", () => {
@@ -362,9 +410,24 @@ test("the palette offers the four views when the host can open them", () => {
   const base = { togglePalette() {}, setMode() {}, newTask() {}, toggleRail() {}, closePanel() {}, resetLayout() {}, toggleInspector() {} };
   const commands = appCommands({ ...base, openTaskMap: (view) => ran.push(view) });
   const map = commands.filter((c) => c.id.startsWith("taskmap."));
-  assert.deepEqual(map.map((c) => c.title), ["Show dependency tree", "Show Kanban board", "Show task grid", "Show tasks by device"]);
+  assert.deepEqual(map.map((c) => c.title), ["Show task tree", "Show task board", "Show task grid", "Show tasks by device"]);
+
   for (const c of map) c.run({ hasProject: true });
   assert.deepEqual(ran, ["tree", "board", "grid", "devices"]);
   assert.equal(map[0].enabled({ modalOpen: false, paletteOpen: false, hasProject: false }), false, "needs a project");
   assert.equal(appCommands(base).some((c) => c.id.startsWith("taskmap.")), false);
+});
+
+test("a card's agents line counts agents and, when one waits on the user, says what for in the status line's words", () => {
+  const open = (kind, reason = null, raised_at = "2026-12-03T00:00:00.000Z") => ({ kind, reason, resolved_at: null, raised_at });
+  const chip = (agents) => renderToStaticMarkup(createElement(AgentsChip, { agents }));
+  assert.equal(chip([]), "");
+  assert.equal(chip([agentView(), agentView({ agent_id: "a2" })]), '<span class="tm-agents" data-attention="false"><span class="tm-agents-text">2 agents</span></span>');
+  const html = chip([agentView({ attention: [open("waiting_approval")] }), agentView({ agent_id: "a2" })]);
+  // One fact, so a narrow card never cuts it: what the agent waits for; the count moves to the tooltip.
+  assert.match(html, /^<span class="tm-agents" data-attention="true" title="needs approval · 2 agents"><span data-slot="status-dot" data-tone="warning"[^>]*><\/span><span class="tm-agents-text">needs approval<\/span><\/span>$/);
+  assert.doesNotMatch(html, /needs you/);
+  assert.match(chip([agentView({ attention: [open("waiting_input", "question")] })]), /title="question · 1 agent"><span[^>]*><\/span><span class="tm-agents-text">question</);
+  // A resolved record does not count.
+  assert.equal(chip([agentView({ attention: [{ ...open("waiting_approval"), resolved_at: "2026-12-03T00:01:00.000Z" }] })]), '<span class="tm-agents" data-attention="false"><span class="tm-agents-text">1 agent</span></span>');
 });

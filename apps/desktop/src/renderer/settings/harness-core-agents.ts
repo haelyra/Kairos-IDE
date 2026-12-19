@@ -1,4 +1,4 @@
-// KAI-127 lane 1: the pure half of Settings › Harness Configs › Core agents. It lists a saved model
+// KAI-127 lane 1: the pure half of Settings › Automation › Core agents. It lists a saved model
 // the built-in list lacks so a saved choice always shows as selected. KAI-184: the pickers have no
 // blank "Default" choice; an unset key shows the concrete model and effort it falls back to. The fallbacks mirror kairosd's placementModel and
 // extractionModel (services/kairosd/src/core-agents/settings.ts).
@@ -18,14 +18,14 @@ export function placementFallback(settings: Settings): { provider: CoreProvider;
   return { provider, model: CORE_DEFAULT_MODELS[provider], effort: CORE_DEFAULT_EFFORTS[provider] };
 }
 
-/** The provider data placement runs on: its own, else the task placement provider. */
+/** The provider the memory model runs on: its own, else the task placement provider. */
 export function extractionProvider(settings: Settings): CoreProvider {
   return settings?.["extraction.provider"] ?? settings?.["placement.provider"] ?? "claude";
 }
 
 /**
- * What data placement falls back to: the task placement model and effort on the same provider
- * ("Default uses the task placement model and effort."), else the other provider's defaults.
+ * What the memory model falls back to: the task placement model and effort on the same provider
+ * (the picker's "Follow task placement"), else the other provider's defaults.
  */
 export function extractionFallback(settings: Settings): { provider: CoreProvider; model: string; effort: string | null } {
   const placement = placementFallback(settings);

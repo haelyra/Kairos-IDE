@@ -47,9 +47,9 @@ export function lateDecision(s: { fire_at: number; window_ms: number | null; on_
 
 export const lateText = {
   skipped: (firedAt: number, windowEnd: number, zone: string, next: number | null) =>
-    capDetail(`Late: kairosd fired at ${localStamp(firedAt, zone)}, after the window ended at ${localStamp(windowEnd, zone)}. Skipped${next === null ? "" : `; the next fire is ${localStamp(next, zone)}`}.`),
+    capDetail(`Late: the Kairos service fired at ${localStamp(firedAt, zone)}, after the window ended at ${localStamp(windowEnd, zone)}. Skipped${next === null ? "" : `; the next fire is ${localStamp(next, zone)}`}.`),
   moved: (firedAt: number, windowEnd: number, to: number, zone: string) =>
-    capDetail(`Late: kairosd fired at ${localStamp(firedAt, zone)}, after the window ended at ${localStamp(windowEnd, zone)}. Moved to ${localStamp(to, zone)}.`),
+    capDetail(`Late: the Kairos service fired at ${localStamp(firedAt, zone)}, after the window ended at ${localStamp(windowEnd, zone)}. Moved to ${localStamp(to, zone)}.`),
 } as const;
 
 // ---- command schedules ------------------------------------------------------------------------------

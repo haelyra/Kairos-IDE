@@ -9,7 +9,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { jobs } from "@kairos/domain/schedule";
 import { ClipDetail } from "../dist/renderer/schedule/ClipDetail.js";
-import { EMPTY_TEXT, ScheduleView, UNSUPPORTED_TEXT } from "../dist/renderer/schedule/SchedulePage.js";
+import { Grid, Ruler } from "../dist/renderer/schedule/Ruler.js";
+import { EMPTY_TEXT, ScheduleView, UNSUPPORTED_TEXT, detailReturnTarget } from "../dist/renderer/schedule/SchedulePage.js";
 import { THIS_HOST } from "@kairos/domain/host";
 
 const HOUR = 3_600_000, MINUTE = 60_000;
@@ -99,24 +100,25 @@ const render = (overrides = {}) =>
     data: data(), actions, projects: PROJECTS, selectedProjectId: null, openTask: () => {}, close: () => {}, now: NOW, ...overrides,
   }));
 
-test("the page header, controls, and legend render with the job count", () => {
+test("the page header, controls, and legend render, with no job count beside the jobs themselves", () => {
   const html = render();
-  assert.match(html, /sch-title">Schedule</);
-  assert.match(html, /5 scheduled jobs/);
+  assert.match(html, /<h1 class="ui-page-title">Schedule<\/h1>/, "the shared page header");
+  assert.doesNotMatch(html, /scheduled jobs?/, "the queue's badge counts agent actions; the page shows its jobs");
   assert.match(html, /aria-label="Reload schedule"/);
-  assert.match(html, /aria-label="Close schedule"/);
+  assert.match(html, /aria-label="Back to the workbench" class="[^"]*ui-page-back/, "the same way back as every page");
   assert.match(html, /aria-label="Range"/);
   assert.match(html, /aria-label="Zoom"/);
   assert.match(html, /aria-label="Time zone,/);
-  // The legend's two lines: kinds, then past-run outcomes.
-  assert.match(html, /Timer · runs once/);
-  assert.match(html, /Repeat · repeats every interval/);
-  assert.match(html, /Cron · runs on a daily or weekly clock/);
-  assert.match(html, /Past runs:/);
-  assert.match(html, /completed · ran as scheduled/);
-  assert.match(html, /interrupted · started but cut short/);
-  assert.match(html, /failed · ran into an error/);
-  assert.match(html, /skipped · did not run/);
+  // The project menu's label is the scope alone: no text caret.
+  assert.doesNotMatch(html, /▾|sch-caret/);
+  // The legend's one line: kinds, then past-run marks; what each means is in its tooltip.
+  assert.match(html, /title="Runs once"[^>]*><span class="sch-swatch"[^>]*><\/span>Timer</);
+  assert.match(html, /title="Repeats every interval"[^>]*>.*?Repeat</);
+  assert.match(html, /title="Runs on a daily or weekly clock"[^>]*>.*?Cron</);
+  assert.doesNotMatch(html, /Ran as scheduled/i, "completed runs carry no mark, so the legend does not explain one");
+  assert.match(html, /title="Past run: ran into an error"/);
+  assert.match(html, /title="Past run: started but cut short"/);
+  assert.match(html, /title="Past run: did not run"/);
 });
 
 test("lanes group under App and their projects, titled by task key", () => {
@@ -134,22 +136,23 @@ test("lanes group under App and their projects, titled by task key", () => {
   assert.match(html, /sch-now-capsule/);
 });
 
-test("clips carry the title, the kind and when line, and the run line", () => {
+test("clips carry the title and the kind and when line; a clip too narrow to read shows none and keeps its label", () => {
   const html = render();
   for (const title of ["Review fixes", "CI sweep", "Morning follow-up", "Daily activity report", "Weekly token usage report"]) {
-    assert.match(html, new RegExp(`sch-clip-title">${title}</`), title);
+    assert.match(html, new RegExp(`(sch-clip-title">|aria-label=")${title}[<,]`), title);
   }
   assert.match(html, /Timer · [A-Z][a-z]{2} \d{1,2}:\d{2} [AP]M/);
   assert.match(html, /Repeat · every 6 hours · /);
   assert.match(html, /Cron · /);
   assert.match(html, /Timer · Resume existing agent · /);
-  assert.match(html, /Run ≈ \d{1,2}:\d{2} [AP]M – \d{1,2}:\d{2} [AP]M/);
+  // An upcoming clip's run is its width; the "Run ≈" words stay in its accessible label only.
+  assert.doesNotMatch(html, /sch-clip-run-text">Run ≈/);
+  assert.match(html, /aria-label="[^"]*, Run ≈ \d{1,2}:\d{2} [AP]M – \d{1,2}:\d{2} [AP]M"/);
   // History: the run rows, the finished resume, and the scheduled report run draw with outcomes.
   assert.match(html, /Completed · /);
   assert.match(html, /Failed · /);
-  assert.match(html, /Launched the Claude agent for ABC-2\./);
-  assert.match(html, /Sent the scheduled prompt to existing Claude agent agent-7\./);
-  assert.match(html, /Wrote the activity report for yesterday\./);
+  const narrow = [...html.matchAll(/<button[^>]*class="sch-clip[^"]*"[^>]*>(.*?)<\/button>/g)].filter((m) => !m[1].includes("sch-clip-title"));
+  for (const m of narrow) assert.match(m[0], /aria-label="[^"]+"/, "a clip with no text still names itself");
   // Clips are buttons with Focus Queue's accessibility label and hint.
   assert.match(html, /aria-label="Review fixes, Timer · /);
   assert.match(html, /aria-description="Drag to retime\. Activate to select and see details\."/);
@@ -171,8 +174,10 @@ test("the project scope narrows to that project's lanes plus app jobs", () => {
 test("the empty state explains how to schedule", () => {
   const html = render({ data: data({ schedules: [], runs: [], reportSchedules: [], reportRuns: [] }) });
   assert.match(html, /sch-state-title">Nothing scheduled</);
-  assert.match(html, new RegExp(EMPTY_TEXT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(html, /Schedule an agent from New task › Options, run <code>kairos schedule add<\/code>, or turn on a scheduled report in Settings › General\./);
+  assert.doesNotMatch(EMPTY_TEXT, /`/, "no Markdown backticks in text the page shows");
   assert.doesNotMatch(html, /sch-lane-title/);
+  assert.doesNotMatch(html, /sch-legend/, "nothing on the page for the legend to explain");
 });
 
 test("an older kairosd's note renders above the report jobs it still has", () => {
@@ -198,9 +203,40 @@ test("a report clip's detail offers Open Reports settings only when the page can
   const job = jobs({ schedules: [], runs: [], reportSchedules: REPORT_SCHEDULES, now: NOW }).find((j) => j.source.type === "report");
   assert.ok(job, "a report job");
   const clip = { id: `${job.id}#0`, job, index: 0, start: NOW + HOUR, end: NOW + HOUR + job.expectedMs, row: 0, outcome: null };
-  const base = { clip, zone: "America/New_York", zoneText: "EST", run: "10 min" };
-  assert.match(renderToStaticMarkup(createElement(ClipDetail, { ...base, onOpenReports: () => {} })), /<button type="button">Open Reports settings<\/button>/);
+  const base = { clip, zone: "America/New_York", run: "10 min" };
+  assert.match(renderToStaticMarkup(createElement(ClipDetail, { ...base, onOpenReports: () => {} })), /<button data-slot="button" data-variant="secondary" data-size="sm" type="button"[^>]*><span class="ui-button-label">Open Reports settings<\/span><\/button>/);
   assert.doesNotMatch(renderToStaticMarkup(createElement(ClipDetail, base)), /Open Reports settings/);
+});
+
+test("Cancel schedule asks first, inline, and only the confirmation cancels", () => {
+  const job = jobs({ schedules: SCHEDULES, runs: [], reportSchedules: [], now: NOW }).find((j) => j.source.id === "s-timer");
+  assert.ok(job, "the one-shot launch");
+  const clip = { id: `${job.id}#0`, job, index: 0, start: NOW + 2 * HOUR, end: NOW + 2 * HOUR + job.expectedMs, row: 0, outcome: null };
+  const cancelled = [];
+  const base = { clip, zone: "UTC", run: "10 min", onCancel: (id) => cancelled.push(id) };
+  const closed = renderToStaticMarkup(createElement(ClipDetail, base));
+  // A plain button that opens the question; nothing is cancelled by rendering or by it.
+  assert.match(closed, /<button data-slot="button" data-variant="secondary" data-size="sm" type="button"[^>]*><span class="ui-button-label">Cancel schedule…<\/span><\/button>/);
+  assert.doesNotMatch(closed, /role="alertdialog"|data-variant="danger"/);
+  const asking = renderToStaticMarkup(createElement(ClipDetail, { ...base, initialConfirming: true }));
+  assert.match(asking, /<div data-slot="confirm" class="ui-confirm sch-confirm" role="alertdialog" aria-labelledby="[^"]+"><span id="[^"]+" class="ui-confirm-message">Cancel this schedule\? It will not run\.<\/span>/);
+  assert.match(asking, /<span class="ui-button-label">Keep<\/span><\/button><button data-slot="button" data-variant="danger"[^>]*><span class="ui-button-label">Cancel schedule<\/span>/);
+  assert.doesNotMatch(asking, /Open task/, "the question replaces the other actions until answered");
+  assert.deepEqual(cancelled, []);
+  // A repeating schedule says it will not run again.
+  const repeat = jobs({ schedules: SCHEDULES, runs: [], reportSchedules: [], now: NOW }).find((j) => j.source.id === "s-repeat");
+  const repeatClip = { ...clip, id: `${repeat.id}#0`, job: repeat };
+  assert.match(renderToStaticMarkup(createElement(ClipDetail, { ...base, clip: repeatClip, initialConfirming: true })), /It will not run again\./);
+});
+
+test("Escape from a clip's details returns focus to that clip, or to the page once the clip is gone", () => {
+  const clipEl = { name: "clip" };
+  const queried = [];
+  const page = { name: "page", querySelector: (selector) => { queried.push(selector); return selector.includes('"s-timer#0"') ? clipEl : null; } };
+  assert.equal(detailReturnTarget(page, "s-timer#0"), clipEl);
+  assert.equal(queried[0], '.sch-clip[data-clip-id="s-timer#0"]');
+  assert.equal(detailReturnTarget(page, "gone#0"), page);
+  assert.equal(detailReturnTarget(null, "s-timer#0"), null);
 });
 
 // KAI-246: this Mac's heavy builds.
@@ -226,4 +262,52 @@ test("builds top the timeline in every project's view, with their state, agent a
   assert.match(html, /Next · Kairos \(Drain now\)/);
   assert.match(html, /≈ \d{1,2}:\d{2} [AP]M – \d{1,2}:\d{2} [AP]M/);
   assert.doesNotMatch(render(), /builds? running/, "an idle queue adds nothing");
+});
+
+test("a block's line puts the time first, names the action only when there is one, and marks only runs that did not complete", async () => {
+  const { blockLine } = await import("../dist/renderer/schedule/Lane.js");
+  const at = Date.UTC(2026, 11, 17, 13, 0);
+  const job = { build: undefined, actionLabel: null };
+  assert.equal(blockLine({ job, outcome: null }, at, "", "UTC"), "Thu 1:00 PM");
+  assert.equal(blockLine({ job: { ...job, actionLabel: "Resume existing agent" }, outcome: null }, at, "", "UTC"), "Thu 1:00 PM · Resume existing agent");
+  assert.equal(blockLine({ job, outcome: "completed" }, at, "", "UTC"), "Thu 1:00 PM");
+  assert.equal(blockLine({ job, outcome: "failed" }, at, "", "UTC"), "Failed · Thu 1:00 PM");
+});
+
+test("a narrow clip drops its last line, then its second, instead of cutting all three", async () => {
+  const { shownLines } = await import("../dist/renderer/schedule/Lane.js");
+  const needs = [90, 110, 200];
+  assert.equal(shownLines(40, needs), 0, "too narrow to read: no text, the clip's color and edge alone");
+  assert.equal(shownLines(70, needs), 1, "the title, cut, and no cut lines under it");
+  assert.equal(shownLines(110, needs), 2, "the second line fits whole; the third does not and is left out");
+  assert.equal(shownLines(110, [90, 120, 60]), 1, "the third line never shows without the second");
+  assert.equal(shownLines(150, needs), 3, "wide enough that a cut line still reads");
+  assert.equal(shownLines(70, [60, 70]), 2, "an upcoming job has two lines; both fit");
+});
+
+test("the grid fills the lanes' box and draws no line under the lane names", () => {
+  const start = Date.UTC(2026, 11, 14);
+  const win = { start, end: start + 2 * 86_400_000 };
+  const pxPerMs = 40 / HOUR;
+  const grid = (from) => renderToStaticMarkup(createElement(Grid, { window: win, visible: win, pxPerMs, now: start + 3 * HOUR, zone: "UTC", width: 48 * 40, from }));
+  const lefts = (html) => [...html.matchAll(/class="sch-(?:gridline|now-line)[^"]*" style="left:([0-9.]+)px"/g)].map((m) => Number(m[1]));
+  assert.doesNotMatch(grid(0), /top:|height:/, "its height comes from the lanes' box (schedule.css), not a sum of row heights");
+  assert.ok(lefts(grid(0)).some((x) => x < 200), "scrolled to the start, the early lines draw");
+  assert.ok(lefts(grid(200)).length > 0 && lefts(grid(200)).every((x) => x >= 200), "scrolled 200 px, lines under the lane names are left out");
+  assert.doesNotMatch(grid(200), /sch-now-line/, "now, 120 px in, is under the lane names");
+});
+
+test("ruler labels never overlap: zoomed out, a day narrower than its label drops labels instead", () => {
+  const start = Date.UTC(2026, 11, 14);
+  const day = 86_400_000;
+  for (const dayPx of [40, 70, 110, 300]) {
+    const pxPerMs = dayPx / day;
+    const win = { start, end: start + 14 * day };
+    const out = renderToStaticMarkup(createElement(Ruler, { window: win, visible: win, pxPerMs, now: start + 3.5 * day, zone: "UTC", width: 14 * dayPx, from: 37, to: 14 * dayPx }));
+    for (const [row, room] of [[" day", 96 - 16], ["", 64 - 16]]) {
+      const lefts = [...out.matchAll(new RegExp(`class="sch-mark${row}" style="left:([0-9.]+)px"`, "g"))].map((m) => Number(m[1]));
+      for (let i = 1; i < lefts.length; i += 1) assert.ok(lefts[i] - lefts[i - 1] >= room, `${dayPx} px a day: ${row || "time"} labels ${lefts[i - 1]} and ${lefts[i]} overlap`);
+    }
+    assert.match(out, /class="sch-mark day"/, `${dayPx} px a day: the edge still names a day`);
+  }
 });

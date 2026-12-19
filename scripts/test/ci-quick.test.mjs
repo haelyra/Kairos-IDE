@@ -17,9 +17,10 @@ test("real quick command snapshots current source, runs selected tests, propagat
     copyFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), join(root, "scripts", file));
   }
   // A tiny JavaScript project needs syntax checking rather than TypeScript.
-  // The production runner still executes both manifest-defined check commands.
+  // The production runner still executes each manifest-defined check command.
   put("package.json", JSON.stringify({ name: "quick-fixture", private: true, type: "module", scripts: {
     lint: "node --check packages/remote/src/index.mjs",
+    "check:design": "node --check packages/remote/src/index.mjs",
     typecheck: "node --check packages/remote/src/index.mjs",
     heavy: "node scripts/heavy.mjs",
   } }));

@@ -1,56 +1,45 @@
 // KAI-127 lane 2: Settings › General, in Focus Queue's order (QueueSettingsView.swift generalTab),
-// mapped to Kairos: Updates (KAI-195: owed drains) and About Kairos (for FQ's Updates), Projects, Keyboard shortcuts, Supervise (for
-// FQ's Terminals), Notifications
+// mapped to Kairos: Updates (KAI-195: owed drains) and About Kairos (for FQ's Updates), Projects, Experimental (KAI-231), Keyboard shortcuts,
+// Mac restarts, Idle agents, Notifications
 // (KAI-118; Capacity and scheduling is on Appearance since KAI-231), Reports (Lane 5), and Tools › Diagnostics. Left out: Markdown files, Bulletin board,
 // weekly cleanup, and Connector diagnostics; the lane's result gives the reason for each.
 import { isAppProject } from "@kairos/domain/project-rules";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { isMissingService } from "../../service-version.js";
+import { useEffect, useMemo, useState } from "react";
 import type { DaemonStatus } from "../../bridge.js";
 import { getDevelopment } from "../../api/development.js";
 import { detectPlatform } from "../../commands/keyboard.js";
 import { useListState } from "../../hooks.js";
 import { NotificationSettings } from "../../queue/NotificationSettings.js";
 import { ProjectWizard } from "../../queue/ProjectWizard.js";
-import { viewPrefs } from "../../shell/view-prefs.js";
-import { TILES_PER_PAGE_CHOICES } from "../../supervise/model.js";
+import { useViewPrefs, viewPrefs } from "../../shell/view-prefs.js";
 import { IDLE_SUSPEND_CHOICES, idleDurationText, idleSuspendMinutes, MAX_AGENTS_CHOICES, maxAgentsSetting, resumeAfterRestart, type CoreSettings } from "../../api/core-agents.js";
-import { aboutRows, KAIROSD_LOG_PATH, SETTINGS_FILE_PATH, shortcutGroups } from "../general-model.js";
+import { aboutRows, KAIROSD_LOG_PATH, SETTINGS_FILE_PATH, shortcutGroups, TECHNICAL_ABOUT_LABELS } from "../general-model.js";
 import type { HostSlots } from "../../load.js";
+
 import type { SettingsContext } from "../model.js";
+import { Button, Disclosure, Field, Kbd, Select, VisuallyHidden } from "../../ui/index.js";
 import { OnlyThere } from "../device/OnlyThere.js"; // KAI-306
-import { GroupHeading, Segmented, SettingCaption, SettingRow, SettingsSection, SettingToggle } from "../primitives.js";
+import { GroupHeading, SettingCaption, SettingField, SettingRow, SettingsSection, SettingToggle } from "../primitives.js";
 import { ReportsSettings } from "./ReportsSettings.js";
 import { DataFullNotice } from "../../viewers/DataFullNotice.js";
 import { UpdatesCard } from "../../updates/UpdatesCard.js";
+import { useCopied } from "../../CopyButton.js";
 import { capital, remoteHost } from "@kairos/domain/host";
-
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* The webview may refuse; fall back. */ }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  } catch { return false; }
-}
 
 /** A path Kairos cannot open for you: shown in full, selectable, with a Copy button. */
 function PathRow(props: { label: string; path: string; detail: string }) {
-  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  const { copied, failed, copy } = useCopied();
   return (
     <div className="general-path">
       <div className="general-path-head">
         <span>{props.label}</span>
-        <button type="button" aria-label={`Copy the path of ${props.label}`} onClick={() => { void copyText(props.path).then((ok) => setCopied(ok ? "copied" : "failed")); }}>
-          {copied === "copied" ? "Copied" : "Copy path"}
-        </button>
+        <Button size="sm" variant="ghost" onClick={() => copy(props.path)}>
+          {copied ? "Copied" : <>Copy path<VisuallyHidden> of {props.label}</VisuallyHidden></>}
+        </Button>
       </div>
       <code className="general-code">{props.path}</code>
-      <SettingCaption tone={copied === "failed" ? "warning" : "muted"}>{copied === "failed" ? "Copy failed; select the path instead." : props.detail}</SettingCaption>
+      <SettingCaption tone={failed ? "warning" : "muted"}>{failed ? "Copy failed; select the path instead." : props.detail}</SettingCaption>
     </div>
   );
 }
@@ -66,16 +55,35 @@ function AboutCard(props: { ctx: SettingsContext }) {
       .catch((error: unknown) => { if (run.live) setStatus({ state: "failed", remediation: (error as Error).message }); });
     return () => { run.live = false; };
   }, [bridge, checks]);
+  // A service on its way up is asked again by itself until it settles; a button would only race it.
+  const settling = status?.state === "starting" || status?.state === "recovering";
+  const rows = aboutRows(status);
+  const technical = rows.filter((row) => TECHNICAL_ABOUT_LABELS.has(row.label));
+  useEffect(() => {
+    if (!settling) return;
+    const timer = setTimeout(() => setChecks((n) => n + 1), 2_000);
+    return () => clearTimeout(timer);
+  }, [settling, status]);
   return (
-    <SettingsSection title="About Kairos" detail={`The version this ${remoteHost()} runs and the coordinator it talks to.`}>
+    <SettingsSection title="Version">
       <dl className="general-info">
-        {aboutRows(status).map((row) => (
+        {rows.filter((row) => !TECHNICAL_ABOUT_LABELS.has(row.label)).map((row) => (
           <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>
         ))}
       </dl>
-      <div className="settings-actions">
-        <button type="button" onClick={() => { setStatus(null); setChecks((n) => n + 1); }} title="Ask kairosd again">Check again</button>
-      </div>
+      {technical.length > 0 ? (
+        <Disclosure summary="Technical details">
+          <dl className="general-info">
+            {technical.map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+          </dl>
+        </Disclosure>
+      ) : null}
+      {/* A running service needs no second look; Check again is for one that is not answering. */}
+      {status !== null && (status.state === "failed" || status.state === "absent") ? (
+        <div className="settings-actions">
+          <Button size="sm" onClick={() => { setStatus(null); setChecks((n) => n + 1); }} title="Ask the Kairos service again">Check again</Button>
+        </div>
+      ) : null}
     </SettingsSection>
   );
 }
@@ -91,16 +99,18 @@ function ProjectsCard(props: { ctx: SettingsContext; onWizard: () => void }) {
   const [folder, setFolder] = useState<{ projectId: string; path: string | null; error: string | null } | null>(null);
   // KAI-187: All has no project folder or process; its folder is the user scope.
   const appScope = isAppProject(projectId);
+  // KAI-161: on the phone the card names the Mac's projects; their folders and files stay on the Mac.
   const mobile = ctx.mobile === true;
   useEffect(() => {
     if (mobile || projectId === null || isAppProject(projectId)) return;
     const run = { live: true };
     getDevelopment(ctx.bridge, projectId)
       .then((view) => { if (run.live) setFolder({ projectId, path: typeof view.project_dir === "string" ? view.project_dir : null, error: null }); })
-      .catch((error: unknown) => { if (run.live) setFolder({ projectId, path: null, error: (error as Error).message }); });
+      .catch((error: unknown) => { if (run.live) setFolder({ projectId, path: null, error: isMissingService(error) ? "needs the updated Kairos service" : (error as Error).message }); });
     return () => { run.live = false; };
   }, [ctx.bridge, projectId, mobile]);
   const shownFolder = folder !== null && folder.projectId === projectId ? folder : null;
+  const { experimental } = useViewPrefs();
 
   /** Settings covers the workbench, so opening something returns to it. */
   const open = (action: () => void) => { action(); ctx.close(); };
@@ -115,66 +125,77 @@ function ProjectsCard(props: { ctx: SettingsContext; onWizard: () => void }) {
 
   return (
     <SettingsSection title="Projects" id="project-settings"
-      detail={mobile ? `Projects paired from your ${remoteHost()}. Add or edit project folders on your ${remoteHost()} under Settings › General › Projects.` : "Choose a project to see its folder and files. Opening a file or view returns to the workbench to show it."}>
+      detail={mobile ? `Add or change projects in Kairos on your ${remoteHost()}.` : "Choose a project to see its folder and files. Opening a file or view returns to the workbench to show it."}>
       {project === null || root === null ? (
         <SettingCaption>Add a project to organize tasks by repository.</SettingCaption>
       ) : (
         <>
-          <div className="general-project-head">
-            <select aria-label={`Project: ${project.name}`} value={project.project_id} onChange={(e) => setChosen(e.target.value)}>
-              {projects.map((p) => <option key={p.project_id} value={p.project_id}>{p.name}</option>)}
-            </select>
-            {mobile ? null : <button type="button" onClick={props.onWizard} title="Create a project with the setup wizard">Add project</button>}
-          </div>
+          <Field className="general-project" label="Project">
+            {(id) => (
+              <Select id={id} aria-label={`Project: ${project.name}`} value={project.project_id} onChange={(e) => setChosen(e.target.value)}>
+                {projects.map((p) => <option key={p.project_id} value={p.project_id}>{p.name}</option>)}
+              </Select>
+            )}
+          </Field>
           <div className="general-project-facts">
+            {project.project_id === list.selectedProjectId ? <span>Active in the queue</span> : null}
             {project.task_prefix !== undefined && project.task_prefix !== null && project.task_prefix !== "" ? <span>Task IDs: {project.task_prefix}-###</span> : null}
-            {appScope ? <span className="general-project-folder">All shows every project's tasks and holds tasks that belong to no project. Its data.md is your user preferences, read by every agent in every project.</span> : mobile ? null : <span className="general-project-folder">
+            {appScope ? <span className="general-project-folder">All shows every project's tasks and holds tasks that belong to no project. Its memory holds your own facts, which brief every agent in every project.</span> : mobile ? null : <span className="general-project-folder">
               {shownFolder === null ? "Project folder: loading…"
                 : shownFolder.path !== null ? <>Project folder: <code className="general-code">{shownFolder.path}</code></>
-                : `Project folder unavailable: ${shownFolder.error ?? "kairosd did not report it"}`}
+                : `Project folder unavailable: ${shownFolder.error ?? "the Kairos service did not report it"}`}
             </span>}
-            {project.project_id === list.selectedProjectId ? <span className="general-active">✓ Active in the queue</span> : null}
           </div>
           {mobile ? null : <DataFullNotice bridge={ctx.bridge} root={root} />}{/* KAI-240 */}
-          {mobile ? null : (
-            <div className="settings-actions" role="group" aria-label="Open project files">
-              <button type="button" onClick={() => open(() => openProjectFile(null, `${project.name} files`))} title="The project folder: plan, data, and documents">Files</button>
-              {appScope ? null : <button type="button" onClick={() => open(() => openProjectFile("plan.md", `${project.name} plan`))} title="plan.md in the project folder">Plan</button>}
-              <button type="button" onClick={() => open(() => openProjectFile("data.md", appScope ? "All data · user preferences" : `${project.name} data`))}
-                title={appScope ? "data.md: your preferences, read by every agent in every project" : "data.md: durable facts saved from prompts"}>Data</button>
-              {appScope ? null : <button type="button" onClick={() => open(() => ctx.intents.openFiles({ kind: "repository", project_id: project.project_id }, `${project.name} repository`))} title="The project's repository, read-only">Repository</button>}
-              {ctx.intents.openDevelopment !== undefined && !appScope ? (
-                <button type="button" title="The project's development process, full screen (experimental)"
-                  onClick={() => open(() => {
-                    if (project.project_id !== list.selectedProjectId) void ctx.model.selectProject(project.project_id);
-                    ctx.intents.openDevelopment?.();
-                  })}>Process view</button>
-              ) : null}
-            </div>
-          )}
-          {!mobile && project.project_id !== list.selectedProjectId && !appScope ? <SettingCaption>Process view makes this project active in the queue; the other buttons do not.</SettingCaption> : null}
+          {mobile ? null : <div className="settings-actions" role="group" aria-label="Open project files">
+            <Button size="sm" onClick={() => open(() => openProjectFile(null, `${project.name} files`))} title="The project folder: plan, memory, and documents">Files</Button>
+            {appScope ? null : <Button size="sm" onClick={() => open(() => openProjectFile("plan.md", `${project.name} plan`))} title="plan.md in the project folder">Plan</Button>}
+            <Button size="sm" onClick={() => open(() => openProjectFile("data.md", appScope ? "Your memory" : `${project.name} memory`))}
+              title={appScope ? "data.md: your facts, used to brief every agent in every project" : "data.md: this project's facts"}>Memory</Button>
+            {appScope ? null : <Button size="sm" onClick={() => open(() => ctx.intents.openFiles({ kind: "repository", project_id: project.project_id }, `${project.name} repository`))} title="The project's repository, read-only">Repository</Button>}
+            {experimental && ctx.intents.openDevelopment !== undefined && !appScope ? (
+              <Button size="sm" tooltip="The project's development process, full screen"
+                onClick={() => open(() => {
+                  if (project.project_id !== list.selectedProjectId) void ctx.model.selectProject(project.project_id);
+                  ctx.intents.openDevelopment?.();
+                })}>Process view</Button>
+            ) : null}
+          </div>}
+          {!mobile && experimental && project.project_id !== list.selectedProjectId && !appScope ? <SettingCaption>Process view makes this project active in the queue; the other buttons do not.</SettingCaption> : null}
         </>
       )}
       {mobile ? null : (
         <div className="settings-actions">
-          <button type="button" onClick={props.onWizard}>Open setup wizard</button>
+          <Button size="sm" onClick={props.onWizard}>New project…</Button>
         </div>
       )}
     </SettingsSection>
   );
 }
 
+/** KAI-231: features still being built stay hidden until this is on. Per device (shell/view-prefs.ts). */
+function ExperimentalCard() {
+  const { experimental } = useViewPrefs();
+  return (
+    <SettingsSection title="Experimental" detail="Features still being built: Queue chat, the Process view, the project map, agent contracts and scopes.">
+      <SettingToggle label="Show experimental features" checked={experimental}
+        onChange={(next) => viewPrefs.update({ experimental: next })} />
+    </SettingsSection>
+  );
+}
+
 function ShortcutsCard() {
-  const groups = useMemo(() => shortcutGroups(detectPlatform()), []);
+  const { experimental } = useViewPrefs();
+  const groups = useMemo(() => shortcutGroups(detectPlatform(), experimental), [experimental]);
   return (
     <SettingsSection title="Keyboard shortcuts"
-      detail="Shortcuts that work while Kairos is in front. Every other key goes to the focused terminal or editor. They cannot be changed yet, and global hotkeys that work from any app would need a native module Kairos does not have.">
+      detail="Shortcuts that work while Kairos is in front. Every other key goes to the focused terminal or editor.">
       {groups.map((group) => (
         <div key={group.title} className="general-shortcut-group">
           <h4 className="general-subheading">{group.title}</h4>
           {group.rows.map((row) => (
             <SettingRow key={row.id} label={row.title} detail={row.detail === "" ? undefined : row.detail}>
-              <kbd className="general-kbd">{row.keys}</kbd>
+              <Kbd>{row.keys}</Kbd>
             </SettingRow>
           ))}
         </div>
@@ -183,24 +204,6 @@ function ShortcutsCard() {
   );
 }
 
-const PANES_CHOICES = TILES_PER_PAGE_CHOICES.map((n) => ({ value: String(n), label: String(n), title: `${n} agent pane${n === 1 ? "" : "s"} per page` }));
-
-function SuperviseCard(props: { ctx: SettingsContext }) {
-  const prefs = useSyncExternalStore(useCallback((listener: () => void) => viewPrefs.subscribe(listener), []), () => viewPrefs.current, () => viewPrefs.current);
-  return (
-    <SettingsSection title="Supervise" detail="Supervise mode shows the agents' own terminals inside Kairos, a page at a time.">
-      <SettingRow label="Agent panes per page" detail="More agents than this become page tabs. The same choice as the View menu's.">
-        <Segmented<string> label="Agent panes per page" value={String(prefs.panesPerPage)} choices={PANES_CHOICES}
-          onChange={(next) => viewPrefs.update({ panesPerPage: Number(next) })} />
-      </SettingRow>
-      {props.ctx.mobile === true ? null : (
-        <div className="settings-actions">
-          <button type="button" title="Every task's agents, a page at a time" onClick={() => { props.ctx.intents.setMode("supervise"); props.ctx.close(); }}>Browse sessions</button>
-        </div>
-      )}
-    </SettingsSection>
-  );
-}
 
 /**
  * KAI-159 (D1, D4): what happens to the agents when this Mac restarts, logs out, or shuts down.
@@ -222,9 +225,9 @@ export function RestartCard(props: { ctx: SettingsContext }) {
 export function BackupCard(props: { ctx: SettingsContext }) {
   const { ctx } = props;
   return (
-    <SettingsSection title="Database backup" detail="Kairos keeps one database on each device, always up to date.">
+    <SettingsSection title="Database backup" detail={`Kairos keeps one database on ${ctx.otherDevice ?? `this ${remoteHost()}`}, always up to date.`}>
       <SettingToggle label="Keep a daily backup" checked={ctx.settings?.["backups.enabled"] ?? false} disabled={ctx.disabled}
-        detail="On: one extra copy stays on this device and is replaced every day; it takes as much space as the database. Off: there is no extra copy, and earlier ones are deleted within the hour."
+        detail="One extra copy, replaced each day, as large as the database. Turning this off deletes the copy within the hour."
         onChange={(next) => ctx.change({ "backups.enabled": next })} />
     </SettingsSection>
   );
@@ -243,13 +246,15 @@ export function IdleAgentsCard(props: { ctx: SettingsContext }) {
   const current = idleSuspendMinutes(ctx.settings);
   const choices = IDLE_SUSPEND_CHOICES.includes(current) ? IDLE_SUSPEND_CHOICES : [...IDLE_SUSPEND_CHOICES, current];
   return (
-    <SettingsSection title="Idle agents" detail="Each running agent takes one of the terminal host's session slots (the Agents count above the queue) whether or not it is working.">
-      <SettingRow label="Suspend idle agents after" detail={IDLE_SUSPEND_TRADEOFF}>
-        <select aria-label="Suspend idle agents after" value={current === null ? "off" : String(current)} disabled={ctx.disabled}
-          onChange={(e) => ctx.change({ "sessions.idle_suspend_minutes": e.target.value === "off" ? null : Number(e.target.value) })}>
-          {choices.map((minutes) => <option key={minutes ?? "off"} value={minutes === null ? "off" : String(minutes)}>{idleDurationText(minutes)}</option>)}
-        </select>
-      </SettingRow>
+    <SettingsSection title="Idle agents" detail="Each running agent takes one of the terminal host's session slots, whether or not it is working.">
+      <SettingField label="Suspend idle agents after" detail={IDLE_SUSPEND_TRADEOFF}>
+        {(id, describedBy) => (
+          <Select id={id} aria-describedby={describedBy} value={current === null ? "off" : String(current)} disabled={ctx.disabled}
+            onChange={(e) => ctx.change({ "sessions.idle_suspend_minutes": e.target.value === "off" ? null : Number(e.target.value) })}>
+            {choices.map((minutes) => <option key={minutes ?? "off"} value={minutes === null ? "off" : String(minutes)}>{idleDurationText(minutes)}</option>)}
+          </Select>
+        )}
+      </SettingField>
     </SettingsSection>
   );
 }
@@ -266,34 +271,42 @@ export function MaxAgentsSetting(props: { ctx: SettingsContext; slots: HostSlots
   const wanted = current ?? slots?.auto;
   // A host started before KAI-178 keeps its 64 until it restarts, whatever is chosen here.
   const held = slots?.hostMax !== undefined && wanted !== undefined && wanted > slots.hostMax ? slots.hostMax : null;
+  const there = ctx.otherDevice === undefined;
   return (
-    <SettingsSection title="Maximum agents" detail={ctx.otherDevice === undefined
-      ? `How many agents this ${remoteHost()} runs at once. An agent launched for a cluster node runs here too, so it counts.`
-      : `How many agents ${ctx.otherDevice} runs at once. An agent launched there for a cluster node runs on ${ctx.otherDevice} too, so it counts.`}>
-      <SettingRow label="Run at most" detail={`Auto allows about 4 agents per GB of memory, and at least 64. A waiting agent holds roughly 115 MB; a working one holds more. Lowering this stops nothing that is running.${held === null ? "" : ` The terminal host running now stops at ${held}; the higher limit starts when an update restarts it.`}`}>
-        <select aria-label="Maximum agents" value={current === null ? "auto" : String(current)} disabled={ctx.disabled}
-          onChange={(e) => ctx.change({ "sessions.max_agents": e.target.value === "auto" ? null : Number(e.target.value) })}>
-          {choices.map((n) => <option key={n ?? "auto"} value={n === null ? "auto" : String(n)}>{n === null ? slots?.auto === undefined ? "Auto" : `Auto (${slots.auto})` : String(n)}</option>)}
-        </select>
-      </SettingRow>
+    <SettingsSection title="Maximum agents" detail={`How many agents ${there ? `this ${remoteHost()}` : ctx.otherDevice} runs at once, counting agents launched ${there ? "here" : "there"} for a cluster node.`}>
+      <SettingField label="Run at most" detail={`Auto allows about 4 agents per GB of memory, and at least 64. Lowering it stops nothing that runs.${held === null ? "" : ` The terminal host running now stops at ${held}; the higher limit starts when an update restarts it.`}`}>
+        {(id, describedBy) => (
+          <Select id={id} aria-describedby={describedBy} value={current === null ? "auto" : String(current)} disabled={ctx.disabled}
+            onChange={(e) => ctx.change(maxAgentsPatch(e.target.value))}>
+            {choices.map((n) => <option key={n ?? "auto"} value={n === null ? "auto" : String(n)}>{n === null ? slots?.auto === undefined ? "Auto" : `Auto (${slots.auto})` : String(n)}</option>)}
+          </Select>
+        )}
+      </SettingField>
     </SettingsSection>
   );
 }
+
+/** The change a choice in Run at most makes: only its own key. */
+export const maxAgentsPatch = (value: string): Partial<CoreSettings> => ({ "sessions.max_agents": value === "auto" ? null : Number(value) });
 
 function MaxAgentsCard(props: { ctx: SettingsContext }) {
   return <MaxAgentsSetting ctx={props.ctx} slots={useListState(props.ctx.model).hostSlots} />;
 }
 
 function DiagnosticsCard(props: { ctx: SettingsContext }) {
+  // The files are on the Mac, so the phone shows only the token measurements.
+  const mobile = props.ctx.mobile === true;
   return (
-    <SettingsSection title="Diagnostics" detail="Inspect token use, or find the configuration file for options that have no control here.">
+    <SettingsSection title="Diagnostics" detail={mobile ? "Inspect token use." : "Inspect token use, or find the configuration file for options that have no control here."}>
       <div className="settings-actions">
-        <button type="button" onClick={props.ctx.openAnalytics} title="Local prompt and agent token measurements">Token analytics</button>
+        <Button size="sm" data-opens="analytics" onClick={props.ctx.openAnalytics} tooltip="Local prompt and agent token measurements">Token analytics</Button>
       </div>
+      {mobile ? null : <>
       <PathRow label="Advanced configuration" path={SETTINGS_FILE_PATH}
-        detail="kairosd's settings.json. Open it in an editor; kairosd reads it again on the next prompt or launch and drops keys it does not know." />
-      <PathRow label="kairosd log" path={KAIROSD_LOG_PATH}
-        detail="What the coordinator did, with its errors. Open it in Console or a terminal." />
+        detail="The Kairos service's settings file. Open it in an editor; the service reads it again on the next prompt or launch and drops keys it does not know." />
+      <PathRow label="Kairos service log" path={KAIROSD_LOG_PATH}
+        detail="What the Kairos service did, with its errors. Open it in Console or a terminal." />
+      </>}
     </SettingsSection>
   );
 }
@@ -304,41 +317,44 @@ export function GeneralTab(props: { ctx: SettingsContext }) {
   if (ctx.otherDevice !== undefined) {
     return (
       <>
-        <RestartCard ctx={ctx} />
-      <BackupCard ctx={ctx} />
+        <NotificationSettings device={ctx.otherDevice} settings={ctx.settings as Record<string, unknown> | null} disabled={ctx.disabled}
+          change={(changes) => ctx.change(changes as Partial<CoreSettings>)} />
         <IdleAgentsCard ctx={ctx} />
         {/* Absent from a Kairos older than KAI-178, which would refuse the change. */}
         {ctx.settings !== null && "sessions.max_agents" in ctx.settings ? <MaxAgentsSetting ctx={ctx} slots={null} /> : null}
-        <NotificationSettings device={ctx.otherDevice} settings={ctx.settings as Record<string, unknown> | null} disabled={ctx.disabled}
-          change={(changes) => ctx.change(changes as Partial<CoreSettings>)} />
-        <OnlyThere device={ctx.otherDevice} items={["Updates and the installed version", "Project folders", "Keyboard shortcuts", "Agent panes per page", "Reports", "Diagnostics"]} />
+        <RestartCard ctx={ctx} />
+        {/* Absent from a Kairos older than KAI-317. */}
+        {ctx.settings !== null && "backups.enabled" in ctx.settings ? <BackupCard ctx={ctx} /> : null}
+        <OnlyThere device={ctx.otherDevice} items={["Project folders", "Keyboard shortcuts", "Experimental features", "Reports", "Updates and the installed version", "Diagnostics"]} />
       </>
     );
   }
   return (
     <>
-      <UpdatesCard ctx={ctx} />
-      <AboutCard ctx={ctx} />
-      <ProjectsCard ctx={ctx} onWizard={() => setWizard(true)} />
-      <ShortcutsCard />
-      <SuperviseCard ctx={ctx} />
-      <RestartCard ctx={ctx} />
-      <BackupCard ctx={ctx} />
-      <IdleAgentsCard ctx={ctx} />
-      <MaxAgentsCard ctx={ctx} />
+      {/* What people change most comes first; the build's facts (updates, version, diagnostics) last.
+          The title bar's update pill already says when an update is waiting. */}
       <NotificationSettings settings={ctx.settings as Record<string, unknown> | null} disabled={ctx.disabled}
         change={(changes) => ctx.change(changes as Partial<CoreSettings>)} />
+      <IdleAgentsCard ctx={ctx} />
+      <MaxAgentsCard ctx={ctx} />
+      <RestartCard ctx={ctx} />
+      <BackupCard ctx={ctx} />
+      <ProjectsCard ctx={ctx} onWizard={() => setWizard(true)} />
+      {ctx.mobile === true ? null : <ShortcutsCard />}
+      <ExperimentalCard />
       <GroupHeading title="Reports" />
       <ReportsSettings ctx={ctx} />
-      <GroupHeading title="Tools" />
+      <GroupHeading title="About" />
+      <UpdatesCard ctx={ctx} />
+      <AboutCard ctx={ctx} />
       <DiagnosticsCard ctx={ctx} />
-      {/* Portaled out of the page, so the page's control styles leave the wizard's alone. The wizard
-          closes on Escape without claiming the key; claim it here (React events still bubble through
-          the portal) so Settings stays open. */}
-      {wizard && typeof document !== "undefined" ? createPortal(
-        <div className="general-wizard" onKeyDown={(e) => { if (e.key === "Escape") e.preventDefault(); }}>
+      {/* The wizard's dialog closes on Escape without claiming the key; claim it here (React events
+          bubble through its portal) so Settings stays open. */}
+      {wizard ? (
+        <div onKeyDown={(e) => { if (e.key === "Escape") e.preventDefault(); }}>
           <ProjectWizard bridge={ctx.bridge} model={ctx.model} onClose={() => setWizard(false)} />
-        </div>, document.body) : null}
+        </div>
+      ) : null}
     </>
   );
 }

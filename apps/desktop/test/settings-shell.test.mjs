@@ -1,12 +1,12 @@
-// KAI-127 lane 1: Focus Queue's Settings page shell (tab memory, arrow keys, icons, header), the
-// Agent Configs and Harness Configs tabs, the launch sheets' remembered state (KAI-184: no Default
+// KAI-127 lane 1: Focus Queue's Settings page shell (tab memory, tabs, header), the
+// Agents and Automation tabs (once Agent Configs and Harness Configs), the launch sheets' remembered state (KAI-184: no Default
 // agent), the core agents' concrete model pickers (no "Default · …" choice), and the ⌘, Settings command.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  adjacentSettingsTab, DEFAULT_SETTINGS_TAB, readSettingsTab, saveSettingsTab, SETTINGS_TAB_KEY, SETTINGS_TABS,
+  DEFAULT_SETTINGS_TAB, readSettingsTab, saveSettingsTab, SETTINGS_TAB_KEY, SETTINGS_TABS,
 } from "../dist/renderer/settings/model.js";
 import { SettingsPage } from "../dist/renderer/settings/SettingsPage.js";
 import { AgentConfigsTab } from "../dist/renderer/settings/sections/AgentConfigsTab.js";
@@ -14,13 +14,15 @@ import { HarnessTab } from "../dist/renderer/settings/sections/HarnessTab.js";
 import {
   coreModelChoices, coreModelPatch, coreStartEffort, extractionFallback, placementFallback,
 } from "../dist/renderer/settings/harness-core-agents.js";
-import { NewAgentSheet } from "../dist/renderer/queue/Sheets.js";
+import { NewAgentForm } from "../dist/renderer/queue/Sheets.js";
 import { placedLaunchBody, profilePlan, rememberChoices, rememberedChoices, rememberedProfile, rememberProfile } from "../dist/renderer/launch-options.js";
 import { sessionCreateBody } from "../dist/renderer/queue/placements.js";
 import { appCommands, IDLE_CONTEXT } from "../dist/renderer/commands/app-commands.js";
 import { RESERVED_SHORTCUTS, formatShortcut, matches } from "../dist/renderer/commands/keyboard.js";
 import { FakeBridge, taskView } from "./fake-bridge.mjs";
 import { MemoryStore } from "./workbench-fakes.mjs";
+import { viewPrefs } from "../dist/renderer/shell/view-prefs.js";
+import { agentChipItems, menuSection } from "./sheet-frame.mjs";
 
 /** Runs `fn` with globalThis.localStorage swapped for `store`, as the launch-options tests do. */
 async function withStorage(store, fn) {
@@ -35,10 +37,10 @@ const ctxFor = (over = {}) => ({
   change() {}, openAnalytics() {}, close() {}, ...over,
 });
 
-// ------------------------------------------------------------------ tab memory and keys
+// ------------------------------------------------------------------ tab memory and the tab bar
 
 test("the remembered tab parses back; anything else, or a failing storage, opens General", () => {
-  assert.deepEqual([...SETTINGS_TABS], ["agents", "appearance", "general", "devices", "harness"], "Focus Queue's order, plus KAI-193's Devices before Harness");
+  assert.deepEqual([...SETTINGS_TABS], ["general", "agents", "appearance", "devices", "harness"], "General first, as Settings opens on it; Devices before Automation");
   assert.equal(DEFAULT_SETTINGS_TAB, "general");
   const store = new MemoryStore();
   assert.equal(readSettingsTab(store), "general", "missing");
@@ -52,83 +54,109 @@ test("the remembered tab parses back; anything else, or a failing storage, opens
   assert.doesNotThrow(() => saveSettingsTab(null, "agents"));
 });
 
-test("arrow keys step through the tabs and wrap; Home and End jump; other keys are left alone", () => {
-  assert.equal(adjacentSettingsTab("agents", "ArrowRight"), "appearance");
-  assert.equal(adjacentSettingsTab("harness", "ArrowRight"), "agents", "wraps forward");
-  assert.equal(adjacentSettingsTab("agents", "ArrowLeft"), "harness", "wraps back");
-  assert.equal(adjacentSettingsTab("general", "ArrowLeft"), "appearance");
-  assert.equal(adjacentSettingsTab("general", "Home"), "agents");
-  assert.equal(adjacentSettingsTab("general", "End"), "harness");
-  for (const key of ["ArrowUp", "ArrowDown", "Tab", "Enter", "a"]) assert.equal(adjacentSettingsTab("general", key), null, key);
-});
-
-test("the page: back chevron, Settings, a status line, Kairos, and five icon tabs with the remembered one selected", async () => {
+test("the page: back chevron, Settings, a status line, and five text tabs with the remembered one selected", async () => {
   const html = await withStorage(new MemoryStore({ [SETTINGS_TAB_KEY]: "agents" }), () =>
     renderToStaticMarkup(createElement(SettingsPage, { bridge: new FakeBridge(), model: listModel(), intents: {}, onClose() {} })));
-  assert.match(html, /aria-label="Back to Kairos"/);
-  assert.match(html, /<h1>Settings<\/h1>/);
+  assert.match(html, /aria-label="Back to the workbench"/);
+  assert.match(html, /<h1 class="ui-page-title">Settings<\/h1>/);
   assert.match(html, /class="settings-status" role="status"/);
-  assert.match(html, /<span class="settings-app">Kairos<\/span>/);
+  assert.doesNotMatch(html, /settings-app/, "no app name beside the title: the window already says Kairos");
   const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*>(.*?)<\/button>/g)];
-  assert.deepEqual(tabs.map((m) => m[1].replace(/<svg.*?<\/svg>/, "").replace(/<[^>]+>/g, "")), ["Agent Configs", "Appearance", "General", "Devices", "Harness Configs"]);
-  for (const [tab] of tabs) assert.match(tab, /<svg class="fq-icon settings-tab-icon"/, "an icon over each title");
-  assert.match(tabs[0][0], /aria-selected="true"/);
-  assert.match(tabs[0][0], /tabindex="0"/);
-  assert.match(tabs[2][0], /tabindex="-1"/, "one tab stop: arrows move between tabs");
-  assert.match(tabs[0][0], /title="Sign-in, permissions, and how the agents you launch behave"/, "help on hover");
-  assert.match(html, /role="tabpanel" aria-labelledby="settings-tab-agents"/);
+  assert.deepEqual(tabs.map((m) => m[1].replace(/<[^>]+>/g, "")), ["General", "Agents", "Appearance", "Devices", "Automation"]);
+  for (const [tab] of tabs) {
+    assert.match(tab, /data-slot="tab"/, "each tab is a design-system Tab (Radix: arrow keys, one tab stop)");
+    assert.doesNotMatch(tab, /<svg/, "words, not icons");
+  }
+  assert.match(tabs[1][0], /aria-selected="true"/);
+  assert.match(tabs[0][0], /aria-selected="false"/);
+  assert.match(tabs[1][0], /title="Sign-in, permissions, and how the agents you launch behave"/, "help on hover");
+  const tabId = /id="([^"]+)"/.exec(tabs[1][0])[1];
+  const panels = [...html.matchAll(/<div[^>]*role="tabpanel"[^>]*>/g)].map((m) => m[0]).filter((tag) => !tag.includes('hidden=""'));
+  assert.equal(panels.length, 1, "only the chosen tab's panel shows");
+  assert.match(panels[0], new RegExp(`aria-labelledby="${tabId}"`), "the panel is named by its tab");
+  assert.match(tabs[1][0], new RegExp(`aria-controls="${/id="([^"]+)"/.exec(panels[0])[1]}"`), "the tab controls its panel");
 });
 
-// ------------------------------------------------------------------ Agent Configs
+// ------------------------------------------------------------------ Agents
 
-test("Agent Configs separates provider permissions from planned Kairos sandboxing", () => {
+test("Agents has Sign-in and Permissions, and says Kairos adds no sandbox of its own", () => {
   const html = renderToStaticMarkup(createElement(AgentConfigsTab, { ctx: ctxFor({ settings: { "permissions.claude": "bypass" }, disabled: false }) }));
   const titles = [...html.matchAll(/<h3>(.*?)<\/h3>/g)].map((m) => m[1]);
-  assert.deepEqual(titles, ["Sign-in", "Permissions", "Kairos sandboxing"]);
+  assert.deepEqual(titles, ["Sign-in", "Permissions"]);
   assert.match(html, /Agents run through each provider&#x27;s own CLI and your subscription/);
   assert.match(html, /aria-label="Claude permissions"[^>]*>(?:(?!<\/select>).)*<option value="bypass" selected="">/s);
   assert.match(html, /--dangerously-skip-permissions/, "the chosen mode's flags show under the provider");
-  const sandbox = html.slice(html.indexOf('<section class="settings-card" aria-label="Kairos sandboxing">'));
-  assert.match(sandbox, /settings-badge">Planned</);
-  assert.match(sandbox, /Not available yet\. Kairos does not add an OS sandbox to agent sessions\./);
-  assert.doesNotMatch(sandbox, /<select|<input|<button/, "no control can imply that an unenforced sandbox is enabled");
+  assert.match(html, /These are each provider&#x27;s own modes, and provider and organization policies still apply\. Kairos adds no sandbox of its own\./, "no control or wording implies that Kairos confines agents");
   assert.doesNotMatch(html, /Sign out|beta tracker|Agent lifecycle|Decisions/);
 });
 
-// ------------------------------------------------------------------ Harness Configs
+// ------------------------------------------------------------------ Automation
 
-test("Harness Configs keeps Focus Queue's order, has no Default agent, and shows unset pickers as the concrete model they run", () => {
-  const html = renderToStaticMarkup(createElement(HarnessTab, { ctx: ctxFor({ settings: { "placement.provider": "claude", "placement.effort": "high", "capture.enabled": true }, disabled: false }) }));
-  const titles = [...html.matchAll(/<h3>(.*?)<\/h3>/g)].map((m) => m[1]);
-  // KAI-130 QChat port: Focus Queue's QChat agent heads the core agents.
-  // KAI-154: QChat's two modes, the Orchestrator first.
+/** A section's markup by its title (SettingsSection labels its <section> with the title). */
+const sectionOf = (html, title) => {
+  const m = new RegExp(`<section class="settings-card" aria-label="${title}">(.*?)</section>`, "s").exec(html);
+  assert.ok(m !== null, `section ${title}`);
+  return m[1];
+};
+
+test("Automation keeps Focus Queue's order, has no Default agent, and shows unset pickers as the concrete model they run", (t) => {
+  const before = viewPrefs.current.experimental;
+  t.after(() => viewPrefs.update({ experimental: before }));
+  const render = () => renderToStaticMarkup(createElement(HarnessTab, { ctx: ctxFor({ settings: { "placement.provider": "claude", "placement.effort": "high", "capture.enabled": true }, disabled: false }) }));
+  const titlesOf = (html) => [...html.matchAll(/<h3>(.*?)<\/h3>/g)].map((m) => m[1]);
   // KAI-184: no Default agent section; Core agents heads the tab.
-  // KAI-152 (the maintainer, 2026-12-16): the fallback order heads the core agents; it serves every section below.
-  // KAI-295 (the maintainer, 2026-12-18): the task cleaner is at the very top.
-  assert.deepEqual(titles, ["Task cleaner", "Provider order", "QChat Orchestrator", "QChat App assistant", "Task placement agent", "Data placement agent", "Development steward", "Structured output", "Scopes", "Prompt history", "Agent contracts", "Built-in agent prompts"]);
-  // KAI-316: Hybrid Dynamic 3-Tier Scopes is opt-in (off by default).
-  assert.match(html, /<input[^>]*aria-label="Scopes"[^>]*>/);
-  assert.doesNotMatch(html, /aria-label="Scopes" checked=""/);
+  // KAI-295 (the maintainer, 2026-12-18): the task cleaner is at the very top. KAI-152 (2026-12-16): the
+  // fallback order heads the core agents; it serves every section below.
+  // KAI-231: Queue chat's own controls show only with Experimental on. A switch for work that runs in
+  // the background stays: the development steward always, the Orchestrator while Watch agents is on.
+  viewPrefs.update({ experimental: false });
+  const html = render();
+  assert.deepEqual(titlesOf(html), ["Task cleaner", "Provider order", "Task placement agent", "Agent status", "Memory", "Development steward", "Structured output", "Prompt history", "Built-in agent prompts"]);
+  const settingsPart = html.slice(0, html.indexOf('aria-label="Built-in agent prompts"'));
+  assert.doesNotMatch(settingsPart, /Queue chat|QChat|Orchestrator|Agent contracts|Open Process view/, "no Queue chat and no contracts not in use, not even in the intro");
+  const watching = renderToStaticMarkup(createElement(HarnessTab, { ctx: ctxFor({ settings: { "qchat.orchestrator.watch": true }, disabled: false }) }));
+  assert.ok(titlesOf(watching).includes("Orchestrator"), "Watch agents on: its switch shows with Experimental off");
+  assert.ok(!titlesOf(watching).includes("App assistant"), "the rest of Queue chat stays hidden");
+  // KAI-316: Scopes is experimental and off by default; switched on, it shows with Experimental off too.
+  assert.ok(!titlesOf(html).includes("Scopes"), "hidden while off and Experimental is off");
   const scoped = renderToStaticMarkup(createElement(HarnessTab, { ctx: ctxFor({ settings: { "scopes.enabled": true, "scopes.max_depth": 2, "scopes.auto_structure": "auto" }, disabled: false }) }));
-  assert.match(scoped, /aria-label="Scopes" checked=""/);
-  assert.ok(html.indexOf("Core agents") < html.indexOf("QChat Orchestrator"), "the group heading comes first");
-  assert.doesNotMatch(html, /Default agent|Default ·|Provider default|model"[^>]*><option value="">|effort"[^>]*><option value="">/, "no blank Default model or effort choice anywhere");
-  assert.match(html, /aria-label="Claude placement model"[^>]*><option value="haiku" selected="">Haiku \(latest\)<\/option>/);
-  assert.match(html, /aria-label="Claude placement effort"[^>]*>(?:(?!<\/select>).)*<option value="high" selected="">high<\/option>/s);
-  assert.match(html, /aria-label="Claude data placement effort"[^>]*>(?:(?!<\/select>).)*<option value="high" selected="">high<\/option>/s, "data placement falls back to the placement effort");
-  assert.match(html, /Until you pick its own, it runs on the task placement model and effort\./);
-  assert.match(html, /aria-label="Development steward" checked=""/, "an absent development.steward reads as on");
+  assert.match(sectionOf(scoped, "Scopes"), /role="switch" aria-checked="true"/);
+  assert.doesNotMatch(sectionOf(scoped, "Scopes"), /Levels|max_depth/, "kairosd reads each project's own levels, so the global setting has no control");
+  assert.match(sectionOf(scoped, "Scopes"), /aria-label="Restructure scopes"[\s\S]*?data-state="on"[^>]*>(?:<[^>]*>)*Auto</, "Restructure shows the saved mode");
+  assert.ok(html.indexOf("Core agents") < html.indexOf("Provider order"), "the group heading comes first");
+  assert.doesNotMatch(html, /Default agent|Default ·|Provider default|<option value="">Default/, "no blank Default model or effort choice anywhere");
+  const placement = sectionOf(html, "Task placement agent");
+  assert.match(placement, /<label[^>]*>Claude model<\/label>[\s\S]*?<select[^>]*>(?:(?!<\/select>).)*<option value="haiku" selected="">Haiku \(latest\)<\/option>/s);
+  assert.match(placement, /<label[^>]*>Effort<\/label>[\s\S]*?<select[^>]*>(?:(?!<\/select>).)*<option value="high" selected="">high<\/option>/s);
+  assert.doesNotMatch(html, /<select[^>]*aria-label="Claude [a-z ]*(model|effort)"/, "the model pickers are named by their visible labels");
+  const memory = sectionOf(html, "Memory");
+  assert.match(memory, />Memory model<\/label>[\s\S]*?<option value="" selected="">Follow task placement \(Claude\)<\/option>/);
+  assert.match(memory, /<label[^>]*>Effort<\/label>[\s\S]*?<select[^>]*>(?:(?!<\/select>).)*<option value="high" selected="">high<\/option>/s, "the memory model falls back to the placement effort");
+  assert.doesNotMatch(html, />[^<]*(data placement|extraction)[^<]*</i, "memory, not data placement or extraction, in every visible text");
+  assert.match(html, /The instructions Kairos&#x27;s own agents run with, read-only/);
+
   // KAI-255: the report format is opt-in, so an absent setting reads as off.
-  assert.match(html, /<input[^>]*aria-label="Structured output"[^>]*>/);
-  assert.doesNotMatch(html, /aria-label="Structured output" checked=""/);
+  assert.match(sectionOf(html, "Structured output"), /role="switch" aria-checked="false"/);
   const structured = renderToStaticMarkup(createElement(HarnessTab, { ctx: ctxFor({ settings: { "output.structured": true }, disabled: false }) }));
-  assert.match(structured, /aria-label="Structured output" checked=""/);
-  assert.match(html, /Select a project in the queue to see its contracts\./);
-  assert.match(html, /Build-owned Kairos instructions/);
+  assert.match(sectionOf(structured, "Structured output"), /role="switch" aria-checked="true"/);
   assert.match(html, /Not available in Kairos/);
   assert.match(html, /aria-label="Open task placement prompt"/);
   // KAI-152 (the maintainer, 2026-12-11): Task matching replaces "no confidence threshold here". On 2026-12-16 One pick at 60% became the default.
   assert.match(html, /aria-label="Task matching strategy"[^>]*>(?:(?!<\/select>).)*<option value="strict" [^>]*selected="">/s);
+
+  viewPrefs.update({ experimental: true });
+  // kairosd always sends scopes.enabled (false by default); a Kairos too old to know it shows no Scopes.
+  const all = renderToStaticMarkup(createElement(HarnessTab, { ctx: ctxFor({ settings: { "placement.provider": "claude", "placement.effort": "high", "capture.enabled": true, "scopes.enabled": false }, disabled: false }) }));
+  assert.ok(!titlesOf(render()).includes("Scopes"), "a Kairos that does not know the setting shows no Scopes");
+  // KAI-130 QChat port, KAI-154: Queue chat's two modes, the Orchestrator first, after Provider order.
+  assert.deepEqual(titlesOf(all), ["Task cleaner", "Provider order", "Queue chat", "Orchestrator", "App assistant", "Task placement agent", "Agent status", "Memory", "Development steward", "Structured output", "Scopes", "Prompt history", "Agent contracts", "Built-in agent prompts"]);
+  assert.match(sectionOf(all, "Scopes"), /role="switch" aria-checked="false"/, "KAI-316: off by default");
+  const there = (settings) => titlesOf(renderToStaticMarkup(createElement(HarnessTab, { ctx: ctxFor({ settings, disabled: false, otherDevice: "Studio" }) })));
+  assert.ok(!there({ "output.structured": false }).includes("Scopes"), "another device's Kairos from before KAI-316 has no Scopes");
+  assert.ok(there({ "scopes.enabled": false }).includes("Scopes"), "one that knows it does");
+  assert.match(sectionOf(all, "Development steward"), /role="switch" aria-checked="true"/, "an absent development.steward reads as on");
+  assert.match(all, /Select a project in the queue to see its contracts\./);
+  assert.doesNotMatch(all, /QChat/, "Queue chat, one name");
 });
 
 test("the core agents' fallbacks mirror kairosd: placement defaults, and extraction follows placement on the same provider", () => {
@@ -196,16 +224,25 @@ test("switching providers keeps this form's prompt choice and delivers it throug
 
 test("New Agent starts at the last launch's provider, model, and effort, with no Default model choice", async () => {
   const store = new MemoryStore();
-  const html = await withStorage(store, () => {
+  const bridge = new FakeBridge();
+  const { html, chip } = await withStorage(store, async () => {
     rememberProfile("claude");
     rememberChoices("claude", { model: "claude-sonnet-5-5", effort: "high", includePrompt: true });
-    return renderToStaticMarkup(createElement(NewAgentSheet, { bridge: new FakeBridge(), task: taskView({ task_id: "t1", title: "T" }), onClose() {}, onLaunched() {}, onPhase() {} }));
+    return {
+      html: renderToStaticMarkup(createElement(NewAgentForm, { bridge, task: taskView({ task_id: "t1", title: "T" }), onClose() {}, onLaunched() {}, onPhase() {} })),
+      chip: await agentChipItems(bridge),
+    };
   });
-  assert.match(html, /role="radio" aria-checked="true" class="on"[^>]*>Claude</);
-  assert.match(html, /<option value="claude-sonnet-5-5" selected="">Sonnet 5\.5<\/option>/);
-  assert.match(html, /<option value="high" selected="">high<\/option>/);
-  assert.doesNotMatch(html, /aria-label="Model"[^>]*><option value=""/, "the model menu has no blank Default choice");
-  assert.doesNotMatch(html, /aria-label="Effort"[^>]*><option value=""/, "nor the effort menu");
+  // The composer's agent menu: its button names the choice, and its items check it.
+  assert.match(html, /aria-label="Agent: Claude · Sonnet 5\.5 · high"/);
+  assert.equal(chip.label, "Agent: Claude · Sonnet 5.5 · high");
+  assert.ok(menuSection(chip.items, "Agent").includes("Claude ✓"));
+  const models = menuSection(chip.items, "Model");
+  const efforts = menuSection(chip.items, "Effort");
+  assert.ok(models.includes("Sonnet 5.5 ✓"), JSON.stringify(models));
+  assert.ok(efforts.includes("high ✓"), JSON.stringify(efforts));
+  assert.ok(models.every((label) => label !== "" && !/^Default/.test(label)), "the model menu has no blank Default choice");
+  assert.ok(efforts.every((label) => label !== "" && !/^Default/.test(label)), "nor the effort menu");
 });
 
 // ------------------------------------------------------------------ ⌘,

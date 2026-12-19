@@ -22,7 +22,7 @@ test("the report asks about doubtful tasks with Archive, Complete and Keep, and 
   assert.ok(!out.includes('aria-label="Archive KAI-1"'));
   assert.ok(!out.includes('aria-label="Complete KAI-1"'));
   assert.match(out, /Archive all/);
-  assert.equal(out.match(/<button[^>]*title="Show this task in the sidebar"[^>]*><strong>KAI-\d<\/strong> Title KAI-\d<\/button>/g).length, 3, "each key and title is one link");
+  assert.equal(out.match(/<button[^>]*class="[^"]*settings-cleaner-open"[^>]*><span class="ui-button-label"><strong>KAI-\d<\/strong> Title KAI-\d<\/span><\/button>/g)?.length, 3, "each key and title is one link");
   assert.match(out, /2 more doubtful tasks were left out/);
   assert.ok(out.indexOf("KAI-2") < out.indexOf("KAI-1"), "the questions come first");
   assert.match(out, /Kairos · A commit finished it\./);
@@ -46,13 +46,15 @@ test("the status line says what the last run did", () => {
 test("the card shows Sonnet 5.5 at medium until Settings says otherwise, and its calls pass the bridge", async () => {
   const ctx = { bridge: new FakeBridge(), model: { current: { projects: [], selectedProjectId: null }, subscribe: () => () => {} }, intents: {}, settings: {}, malformed: false, disabled: false, change() {}, openAnalytics() {}, close() {} };
   const out = renderToStaticMarkup(createElement(HarnessTab, { ctx }));
-  assert.match(out, /aria-label="Claude task cleaner model"[^>]*>(?:(?!<\/select>).)*<option value="claude-sonnet-5-5" selected="">/s);
-  assert.match(out, /aria-label="Claude task cleaner effort"[^>]*>(?:(?!<\/select>).)*<option value="medium" selected="">/s);
-  assert.match(out, /Clean up tasks<\/button>/);
+  // The pickers are named by their visible labels, inside the Task cleaner section.
+  const cleaner = (html) => html.slice(html.indexOf('aria-label="Task cleaner"'));
+  assert.match(cleaner(out), /<label[^>]*>Claude model<\/label>[\s\S]*?<select[^>]*>(?:(?!<\/select>).)*<option value="claude-sonnet-5-5" selected="">/s);
+  assert.match(cleaner(out), /<label[^>]*>Effort<\/label>[\s\S]*?<select[^>]*>(?:(?!<\/select>).)*<option value="medium" selected="">/s);
+  assert.match(out, />Clean up tasks</);
   const phone = renderToStaticMarkup(createElement(HarnessTab, { ctx: { ...ctx, mobile: true } }));
-  assert.match(phone, /aria-label="Claude task cleaner model"/);
-  assert.match(phone, new RegExp(`Start the cleaner and answer its questions on your ${THIS_HOST}`));
-  assert.doesNotMatch(phone, /Clean up tasks<\/button>/, "cleaner.* has no remote access, so the phone offers no button");
+  assert.match(cleaner(phone), /<label[^>]*>Claude model<\/label>/);
+  assert.match(phone, new RegExp(`Start the cleaner and answer its questions in Kairos on your ${THIS_HOST}`));
+  assert.doesNotMatch(phone, />Clean up tasks</, "cleaner.* has no remote access, so the phone offers no button");
   for (const type of ["cleaner.run", "cleaner.report", "cleaner.decide"]) assert.ok(CALLABLE_TYPES.has(type), type);
   const sent = [];
   const bridge = { ksp: { call: async (type, body) => { sent.push([type, body.task_ids, body.archive, typeof body.command_id]); return report(); } } };

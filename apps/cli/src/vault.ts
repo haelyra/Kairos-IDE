@@ -107,7 +107,7 @@ const withProject = (projectId: string | undefined): Row => (projectId === undef
 /** lock, unlock and audit are a person's: an agent's tool shell or a QChat turn is refused. */
 function humanOnly(verb: string, deps: VaultDeps): void {
   if (deps.env["KAIROS_REPORT_TOKEN"]) throw new UsageError(`vault ${verb} is for a person at a terminal, not an agent's tool shell; ask the user to ${verb === "audit" ? "open Project Review › Vault" : `run kairos vault ${verb}`}`);
-  if (deps.env["KAIROS_QCHAT_CHILD"] === "1") throw new UsageError(`vault ${verb} is for a person at a terminal, not a QChat turn; tell the user to use Project Review › Vault`);
+  if (deps.env["KAIROS_QCHAT_CHILD"] === "1") throw new UsageError(`vault ${verb} is for a person at a terminal, not a Queue chat turn; tell the user to use Project Review › Vault`);
 }
 
 function noArgs(args: Parsed, verb: string): void {

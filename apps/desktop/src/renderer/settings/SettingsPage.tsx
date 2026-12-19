@@ -1,26 +1,26 @@
-// KAI-127: Settings as Focus Queue's full Settings page (QueueSettingsView.swift) in place of the
-// old modal sheet. A header with a back chevron, a tab bar of the four Focus Queue tabs (the last
-// one chosen reopens), and a scrolling column of cards that starts at the top of each tab. Token
-// analytics opens in place of the tabs and returns to them. Lane 1 owns this file.
+// KAI-127: Settings as a full page in place of the workbench. A header with Back and the save
+// status, a tab bar (the last tab chosen reopens), and a scrolling column of sections that starts
+// at the top of each tab. Token analytics opens in place of the tabs and returns to them.
 //
 // KAI-306: the header's device menu chooses whose settings are on screen: this computer, a paired
 // phone, another computer, or a cluster node. Each device's page is mounted fresh (keyed by the
 // device), so one device's late answer can never show under another. Settings opens on this computer.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { KairosBridge } from "../bridge.js";
 import type { ListModel } from "../load.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import { SyncStore } from "../devices-sync/store.js";
 import type { UpdatesStore } from "../updates/store.js";
+import { Banner, PageHeader, Tab, TabList, TabPanel, Tabs, useFocusReturn, usePageEscape } from "../ui/index.js";
 import { AnalyticsPage } from "./analytics/AnalyticsPage.js";
-import { adjacentSettingsTab, readSettingsTab, saveSettingsTab, SETTINGS_TAB_INFO, SETTINGS_TABS, type SettingsContext, type SettingsTabId } from "./model.js";
+import { readSettingsTab, saveSettingsTab, SETTINGS_TAB_INFO, SETTINGS_TABS, type SettingsContext, type SettingsTabId } from "./model.js";
 import { SettingsSection } from "./primitives.js";
-import { SettingsTabIcon } from "./shell/tab-icons.js";
 import { AgentConfigsTab } from "./sections/AgentConfigsTab.js";
 import { AppearanceTab } from "./sections/AppearanceTab.js";
 import { GeneralTab } from "./sections/GeneralTab.js";
 import { HarnessTab } from "./sections/HarnessTab.js";
 import { DevicesTab } from "../devices-sync/DevicesTab.js"; // KAI-193 L4
+import { browserStorage } from "../storage.js";
 import { parseLaunchDevices, type LaunchDevice } from "../queue/LaunchDevices.js";
 import { ComputerSettingsStore } from "./device/computer-store.js";
 import { DevicePicker } from "./device/DevicePicker.js";
@@ -29,17 +29,24 @@ import { OnlyThere } from "./device/OnlyThere.js";
 import { PhoneSettings } from "./device/PhoneSettings.js";
 import { goneText, settingsTargets, THIS_KEY, whoseSettings, type SettingsTarget } from "./device/targets.js";
 
-function browserStorage(): Storage | null {
-  try { return globalThis.localStorage ?? null; } catch { return null; }
-}
-
 type Status = { saving: boolean; message: string | null };
 type ReportStatus = (saving: boolean, message: string | null) => void;
 type PageProps = {
   bridge: KairosBridge; model: ListModel; intents: WorkbenchIntents; onClose: () => void;
   /** KAI-193: the app's sync store and Remote access opener, for Settings › Devices. */
   sync?: SyncStore; updates?: UpdatesStore; openRemote?: () => void;
+  /** The id of a card to scroll to when the page opens (the Updates pill opens at Updates). */
+  section?: string | undefined;
 };
+
+const TAB_VIEWS: Readonly<Record<SettingsTabId, (props: { ctx: SettingsContext }) => ReactNode>> = {
+  agents: AgentConfigsTab, appearance: AppearanceTab, general: GeneralTab, devices: DevicesTab, harness: HarnessTab,
+};
+
+/** Another computer's Settings › Devices: what this one cannot read over the link. */
+function PeerDevicesTab(props: { ctx: SettingsContext }) {
+  return <OnlyThere device={props.ctx.otherDevice ?? ""} items={["Which projects it syncs", "The phones paired with it"]} />;
+}
 
 /** Another computer's kairosd sends this one no settings events, so its page reads again this often. */
 const PEER_POLL_MS = 15_000;
@@ -65,14 +72,6 @@ function ComputerSettings(props: PageProps & { peer: Extract<SettingsTarget, { k
   }, [store, peerHost]);
 
   const choose = (next: SettingsTabId) => { setTab(next); saveSettingsTab(storage, next); };
-  const tabRefs = useRef(new Map<SettingsTabId, HTMLButtonElement>());
-  const onTabKey = (e: ReactKeyboardEvent) => {
-    const next = adjacentSettingsTab(tab, e.key);
-    if (next === null) return;
-    e.preventDefault();
-    choose(next);
-    tabRefs.current.get(next)?.focus();
-  };
 
   if (peer !== null && settings === null) {
     return (
@@ -95,30 +94,18 @@ function ComputerSettings(props: PageProps & { peer: Extract<SettingsTarget, { k
   };
 
   return (
-    <>
-      <nav className="settings-tabs" role="tablist" aria-label="Settings tabs" onKeyDown={onTabKey}>
-        {SETTINGS_TABS.map((id) => (
-          <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-selected={id === tab} aria-controls="settings-tabpanel" tabIndex={id === tab ? 0 : -1}
-            ref={(el) => { if (el === null) tabRefs.current.delete(id); else tabRefs.current.set(id, el); }}
-            className={id === tab ? "on" : ""} title={SETTINGS_TAB_INFO[id].help} onClick={() => choose(id)}>
-            <SettingsTabIcon tab={id} />
-            <span>{SETTINGS_TAB_INFO[id].title}</span>
-          </button>
-        ))}
-      </nav>
-      {problem !== null ? <div className="fq-card-message" role="alert">{problem.replace(/\.$/, "")}. These are the settings it had when last read; they cannot be changed now.</div> : null}
-      {malformed ? <div className="fq-card-message" role="alert">settings.json in Kairos&apos;s support folder{peer !== null ? ` on ${peer.label}` : ""} does not parse. Extraction is off until you fix or remove it.</div> : null}
-      {/* Keyed by tab, so each tab starts at its top instead of the previous tab's offset. */}
-      <div className="settings-scroll" key={tab} id="settings-tabpanel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`}>
-        <div className={tab === "devices" && peer === null ? "settings-column wide" : "settings-column"}>
-          {tab === "agents" ? <AgentConfigsTab ctx={ctx} />
-            : tab === "appearance" ? <AppearanceTab ctx={ctx} />
-            : tab === "general" ? <GeneralTab ctx={ctx} />
-            : tab === "devices" ? (peer === null ? <DevicesTab ctx={ctx} /> : <OnlyThere device={peer.label} items={["Which projects it syncs", "The phones paired with it"]} />)
-            : <HarnessTab ctx={ctx} />}
-        </div>
-      </div>
-    </>
+    <Tabs className="settings-body" value={tab} onValueChange={(next) => choose(next as SettingsTabId)}>
+      <TabList className="settings-tabs" aria-label="Settings tabs">
+        {SETTINGS_TABS.map((id) => <Tab key={id} value={id} title={SETTINGS_TAB_INFO[id].help}>{SETTINGS_TAB_INFO[id].title}</Tab>)}
+      </TabList>
+      {problem !== null ? <Banner className="settings-warning" tone="warning" role="alert">{problem.replace(/\.$/, "")}. These are the settings it had when last read; they cannot be changed now.</Banner> : null}
+      {malformed ? <Banner className="settings-warning" tone="warning" role="alert">settings.json in Kairos&apos;s support folder{peer !== null ? ` on ${peer.label}` : ""} does not parse. Extraction is off until you fix or remove it.</Banner> : null}
+      {/* Only the chosen tab's panel mounts, so each tab starts at its top. */}
+      {SETTINGS_TABS.map((id) => {
+        const View = id === "devices" && peer !== null ? PeerDevicesTab : TAB_VIEWS[id];
+        return <TabPanel key={id} value={id} className="settings-scroll"><div className="settings-column"><View ctx={ctx} /></div></TabPanel>;
+      })}
+    </Tabs>
   );
 }
 
@@ -126,6 +113,7 @@ const IDLE: Status = { saving: false, message: null };
 
 export function SettingsPage(props: PageProps) {
   const { bridge, onClose } = props;
+  useFocusReturn();
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
 
@@ -159,38 +147,51 @@ export function SettingsPage(props: PageProps) {
   const onStatus = useCallback<ReportStatus>((saving, message) => setStatus({ key: target.key, saving, message }), [target.key]);
   const { saving, message } = status.key === target.key ? status : IDLE;
 
-  // Opening Settings is the user's act, so the page takes focus: Escape and the arrow keys work at once.
-  useEffect(() => { pageRef.current?.focus({ preventScroll: true }); }, []);
-  // Escape returns to the workbench while focus is on the page (or nowhere), unless a control
-  // claimed it first: an open menu, a sheet, or the command palette over the page.
+  // Opening Settings is the user's act, so the selected tab takes focus: Escape and the arrow keys
+  // (which Radix handles on a focused tab) work at once.
+  // Back from Token analytics, focus returns to the button that opened it.
+  const fromAnalytics = useRef(false);
   useEffect(() => {
-    if (analyticsOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[aria-modal="true"]') !== null) return;
-      const target = e.target instanceof Node ? e.target : null;
-      if (target !== null && target !== document.body && pageRef.current?.contains(target) !== true) return;
-      e.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [analyticsOpen, onClose]);
+    if (analyticsOpen) { fromAnalytics.current = true; return; }
+    const page = pageRef.current;
+    const back = fromAnalytics.current ? page?.querySelector<HTMLElement>('[data-opens="analytics"]') : null;
+    fromAnalytics.current = false;
+    (back ?? page?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? page)?.focus({ preventScroll: true });
+  }, [analyticsOpen]);
+  const section = props.section;
+  useEffect(() => {
+    if (section === undefined) return;
+    // A card that opens its group scrolls in with the group's heading, so the heading is not cut off at the top.
+    const frame = requestAnimationFrame(() => {
+      const card = document.getElementById(section);
+      const before = card?.previousElementSibling;
+      const target = before?.classList.contains("settings-group-heading") === true ? before : card;
+      // Only the panel scrolls: scrollIntoView would also scroll the window and push the toolbar off screen.
+      const scroller = target?.closest<HTMLElement>(".settings-scroll");
+      if (target == null || scroller == null) return;
+      const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - margin;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section]);
+  // Escape goes back one level while focus is on the page (or nowhere): from Token analytics to
+  // Settings, from Settings to the workbench. A control that claimed it first (an open menu, a
+  // sheet, the command palette over the page) keeps it.
+  usePageEscape(() => analyticsOpen ? document.querySelector(".analytics-page") : pageRef.current, () => {
+    if (analyticsOpen) setAnalyticsOpen(false);
+    else onClose();
+  });
 
   if (analyticsOpen) return <AnalyticsPage bridge={bridge} onClose={() => setAnalyticsOpen(false)} />;
   const whose = whoseSettings(target);
 
   return (
     <div className="settings-page" role="region" aria-label={target.kind === "this" ? "Settings" : `Settings for ${target.label}`} ref={pageRef} tabIndex={-1}>
-      <header className="settings-header">
-        <button type="button" className="settings-back" aria-label="Back to Kairos" title="Return to the workbench (Escape)" onClick={onClose}>
-          <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg>
-        </button>
-        <h1>Settings</h1>
-        <DevicePicker targets={targets} value={target.key} onChange={pick} />
-        <span className={`settings-status${message !== null && message !== "Saved" && !saving ? " error" : ""}`} role="status" title={saving ? undefined : message ?? undefined}>{saving ? "Saving…" : message ?? ""}</span>
-        <span className="settings-app">Kairos</span>
-      </header>
+      <PageHeader className="settings-header" title="Settings" onBack={onClose}
+        actions={<span className={`settings-status${message !== null && message !== "Saved" && !saving ? " error" : ""}`} role="status" title={saving ? undefined : message ?? undefined}>{saving ? "Saving…" : message ?? ""}</span>}>
+        {/* With nothing else to pick (no other Mac, phone or node), the menu would offer one choice. */}
+        {targets.length > 1 || target.kind !== "this" ? <DevicePicker targets={targets} value={target.key} onChange={pick} /> : null}
+      </PageHeader>
       {gone !== null ? <p className="settings-whose problem" role="alert">{goneText(gone)}</p> : null}
       {whose !== null ? <p className="settings-whose">{whose}</p> : null}
       {target.kind === "this" || target.kind === "host" ? (

@@ -9,6 +9,7 @@ import type { AgentView } from "@kairos/ksp/ksp";
 import type { KairosBridge } from "./bridge.js";
 import { runCommand, type CommandPhase } from "./commands.js";
 import { hostTagOf } from "./peer-host.js";
+import { isMissingService } from "./service-version.js";
 import { pausedCause, sessionRuns } from "./session-end-cause.js";
 
 /** KAI-233: `restart` starts an agent that never ran, with the launch it was meant to have. */
@@ -101,9 +102,9 @@ export function useRunState(bridge: KairosBridge, agentId: string): RunState | n
   );
 }
 
-/** The failure in words; kairosd's own message otherwise. */
+/** The failure in words; the Kairos service's own message otherwise. */
 function failureText(action: RunAction, message: string): string {
-  if (action === "pause" && message.startsWith("E_UNKNOWN_TYPE")) return "The running Kairos service is older than this app and cannot pause agents yet.";
+  if (action === "pause" && isMissingService(message)) return "Pausing agents needs the updated Kairos service.";
   return `${action === "pause" ? "Not paused" : action === "restart" ? "Not restarted" : "Not resumed"}. ${message}`;
 }
 

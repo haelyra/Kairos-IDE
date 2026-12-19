@@ -7,7 +7,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EditorState } from "@codemirror/state";
 import { EditorPanel, FileTreePanel } from "../dist/renderer/files/index.js";
-import { CloseDialog, EditorBanner, EditorBody, EditorHeader, EditorNotice } from "../dist/renderer/files/EditorPanel.js";
+import { CloseDialog, CloseDialogActions, EditorBanner, EditorBody, EditorHeader, EditorNotice } from "../dist/renderer/files/EditorPanel.js";
+import { elementTree } from "./sheet-frame.mjs";
 import { FileTreeView } from "../dist/renderer/files/FileTreePanel.js";
 import { historyField, languageFor, redo, undo } from "../dist/renderer/files/cm-setup.js";
 import { changeMarks, visibleRows } from "../dist/renderer/files/tree-model.js";
@@ -44,7 +45,7 @@ test("the tree view renders folders first with ARIA tree semantics and the trunc
   assert.match(html, /aria-level="2" aria-selected="true"/);
   assert.match(html, /Showing the first 2 entries; the folder has more\./);
   assert.match(html, /aria-label="Refresh"/);
-  assert.match(html, /placeholder="Filter loaded files"/);
+  assert.match(html, /placeholder="Filter loaded files…"/);
   assert.doesNotMatch(html, /<style/);
 });
 
@@ -75,9 +76,9 @@ test("KAI-221: a marked tree puts a status dot left of each changed row's chevro
   const render = (extra) => renderToStaticMarkup(createElement(FileTreeView, { title: "Worktree", rows, selected: null, filter: "", onFilter: noop, onRefresh: noop, onRowClick: noop, onKeyDown: noop, ...extra }));
   const html = render({ marks });
   const row = (path) => html.match(new RegExp(`data-path="${path}"[^>]*>(.*?)</div>`))[1];
-  assert.match(row("src"), /^<span class="files-tree-mark"><span class="files-change-dot change-folder" role="img" aria-label="Contains changes"[^>]*><\/span><\/span><span class="files-tree-twisty">/, "the folder's dot sits left of its chevron");
-  assert.match(row("src/a.ts"), /^<span class="files-tree-mark"><span class="files-change-dot change-modified" role="img" aria-label="Modified"/);
-  assert.match(row("src/n.ts"), /change-added" role="img" aria-label="Added"/);
+  assert.match(row("src"), /^<span class="files-tree-mark"><span data-slot="status-dot" data-tone="neutral"[^>]*role="img" aria-label="Contains changes"><\/span><\/span><span class="files-tree-twisty">/, "the folder's dot sits left of its chevron");
+  assert.match(row("src/a.ts"), /^<span class="files-tree-mark"><span data-slot="status-dot" data-tone="neutral"[^>]*role="img" aria-label="Modified"/);
+  assert.match(row("src/n.ts"), /data-tone="success"[^>]*role="img" aria-label="Added"/);
   assert.match(row("b.ts"), /^<span class="files-tree-mark"><\/span><span class="files-tree-twisty">/, "an unchanged row keeps the empty slot, so names align");
   assert.doesNotMatch(render({}), /files-tree-mark/, "a tree without marks (not a worktree) has no slot");
 });
@@ -93,11 +94,19 @@ test("KAI-221: changedLines marks changed and added lines, and the line below a 
   assert.deepEqual(changedLines("a\r\nb\r\n", "a\nb\n"), [], "line endings alone mark nothing, as the view shows them alike");
 });
 
-test("the header shows the dirty marker, tier, read-only reason, and Save only when editable", () => {
+test("the header shows the folders, tier, read-only reason, and Save only when editable; the tab carries the dirty marker", () => {
   const dirty = renderToStaticMarkup(createElement(EditorHeader, { path: "src/a.ts", snapshot: snap({ dirty: true }), onSave: noop }));
-  assert.match(dirty, /aria-label="unsaved changes"/);
-  assert.match(dirty, />Save</);
-  assert.match(dirty, />Full</);
+  assert.doesNotMatch(dirty, /aria-label="Unsaved changes"/, "the tab already marks it");
+  assert.match(dirty, /files-editor-path[^>]*><bdi>src\/a\.ts</);
+  assert.equal(renderToStaticMarkup(createElement(EditorHeader, { path: "plan.md", snapshot: snap({ dirty: false }), onSave: noop })), "", "a top-level file with nothing to note or save has no header band");
+  const floating = renderToStaticMarkup(createElement(EditorHeader, { path: "plan.md", snapshot: snap({ dirty: true }), onSave: noop }));
+  assert.match(floating, /class="files-editor-header floating"[\s\S]*>Save</, "Save floats in the corner, so the text does not move when the first edit brings it");
+  assert.match(dirty, /data-variant="primary"[^>]*><span class="ui-button-label">Save</, "with unsaved edits, Save is the next step");
+  const clean = renderToStaticMarkup(createElement(EditorHeader, { path: "src/a.ts", snapshot: snap({ dirty: false }), onSave: noop }));
+  assert.doesNotMatch(clean, />Save</, "with nothing to save there is no Save button; ⌘S still saves");
+  assert.doesNotMatch(dirty, />Full</, "a full read needs no tier label");
+  const plain = renderToStaticMarkup(createElement(EditorHeader, { path: "a.ts", snapshot: snap({ read: read({ tier: "plain" }) }), onSave: noop }));
+  assert.match(plain, /title="file.read tier: plain">Plain text</, "a reduced tier is named");
   const ro = renderToStaticMarkup(createElement(EditorHeader, { path: "a.ts", snapshot: snap({ mode: "readonly", readOnlyReason: "Repository files are read-only here" }), onSave: noop }));
   assert.match(ro, /Read-only/);
   assert.doesNotMatch(ro, />Save</);
@@ -140,15 +149,19 @@ test("tiers: binary shows a notice; viewer shows the byte window with paging", (
   assert.match(binary, /Binary file \(1\.2 KB\)/);
   const viewer = renderToStaticMarkup(createElement(EditorBody, { session: sessionStub, onSave: noop, snapshot: snap({ mode: "viewer", read: read({ tier: "viewer", bytes: 40_000_000, offset: 0, length: 196_608 }) }) }));
   assert.match(viewer, /Bytes 0 to 196,608 of 40,000,000/);
-  assert.match(viewer, /<button type="button" class="files-button" disabled="">Previous<\/button>/);
+  assert.match(viewer, /<button data-slot="button"[^>]*disabled=""><span class="ui-button-label">Previous<\/span><\/button>/);
   assert.match(viewer, />Next</);
 });
 
 test("the close dialog is in-app with Save, Don't Save, and Cancel", () => {
-  const html = renderToStaticMarkup(createElement(CloseDialog, { name: "a.ts", saving: false, onSave: noop, onDiscard: noop, onCancel: noop }));
-  assert.match(html, /role="alertdialog"/);
-  assert.match(html, /Save changes to a\.ts\?/);
+  const props = { name: "a.ts", saving: false, onSave: noop, onDiscard: noop, onCancel: noop };
+  const dialog = elementTree(CloseDialog, props);
+  assert.equal(dialog.props.onClose, noop, "a ui Dialog: modal, focus trapped, Escape cancels");
+  assert.equal(dialog.props.title, "Save changes to a.ts?");
+  assert.equal(dialog.props.dismissOnOutsideClick, false);
+  const html = renderToStaticMarkup(createElement(CloseDialogActions, props));
   for (const label of ["Save", "Don&#x27;t Save", "Cancel"]) assert.match(html, new RegExp(`>${label}<`));
+  assert.match(html, /data-variant="primary"[^>]*><span class="ui-button-label">Save</, "Save is the one primary action");
 });
 
 test("M17's tested core languages resolve and load through language-data", async () => {
@@ -223,8 +236,8 @@ test("KAI-181: Markdown and HTML editors keep a Source | Preview switch; the pre
   const { editorViewsFor } = await import("../dist/renderer/files/EditorPanel.js");
   const header = renderToStaticMarkup(createElement(EditorHeader, { path: "a.html", snapshot: snap(), onSave: noop, views: editorViewsFor("a.html"), viewMode: "preview", onViewMode: noop }));
   assert.match(header, /aria-label="Editor view"/);
-  assert.match(header, /aria-pressed="false"[^>]*>Source</);
-  assert.match(header, /aria-pressed="true"[^>]*>Preview</);
+  assert.match(header, /aria-checked="false"[^>]*><span class="ui-segmented-label">Source</);
+  assert.match(header, /aria-checked="true"[^>]*><span class="ui-segmented-label">Preview</);
   assert.doesNotMatch(renderToStaticMarkup(createElement(EditorHeader, { path: "a.ts", snapshot: snap(), onSave: noop })), /Editor view/);
   const md = previewViewFor("a.md");
   const html = renderToStaticMarkup(createElement(EditorPreview, { bridge: new FakeBridge(), root: ROOT, path: "a.md", read: read({ path: "a.md", text: "# On disk", truncated: true }), text: "# Unsaved *edit*", view: md.view, visible: true, onOpenDocument: noop }));
@@ -242,11 +255,11 @@ test("KAI-181: a Markdown panel offers Reading | Live Preview | Source, opens in
   assert.equal(isRenderedView("live"), false);
   const header = renderToStaticMarkup(createElement(EditorHeader, { path: "plan.md", snapshot: snap(), onSave: noop, views: editorViewsFor("plan.md"), viewMode: "live", onViewMode: noop }));
   assert.match(header, />Reading</);
-  assert.match(header, /aria-pressed="true"[^>]*>Live Preview</);
+  assert.match(header, /aria-checked="true"[^>]*><span class="ui-segmented-label">Live Preview</);
   assert.match(header, />Source</);
   // The panel's first render, before any effect: Reading view, with the switch.
   const panel = renderToStaticMarkup(createElement(EditorPanel, { bridge: new FakeBridge(), root: ROOT, path: "plan.md" }));
-  assert.match(panel, /aria-pressed="true"[^>]*>Reading</);
+  assert.match(panel, /aria-checked="true"[^>]*><span class="ui-segmented-label">Reading</);
   const missing = renderToStaticMarkup(createElement(EditorBody, { session: sessionStub, onSave: noop, snapshot: snap({ phase: "error", error: "plan.md does not exist.", missing: true, read: null }) }));
   assert.match(missing, /does not exist yet/);
   assert.match(missing, /opens here as soon as it is written/);

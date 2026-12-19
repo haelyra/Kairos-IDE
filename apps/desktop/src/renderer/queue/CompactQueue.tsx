@@ -17,6 +17,7 @@ import type { QueueTask } from "../api/tasks.js";
 import { agentDisplayTitle } from "./agent-labels.js";
 import { isArchivedAgent } from "../supervise/model.js";
 import { sortTasks, statusLabel, taskHandle, unarchived } from "./queue-view.js";
+import { Button, Select } from "../ui/index.js";
 
 /** KAI-127: records that still call for the user (a viewed finished turn does not). */
 const countedRecords = (records: readonly AttentionRecord[] | undefined): number => (records ?? []).filter(attentionCounts).length;
@@ -71,16 +72,16 @@ export function CompactQueue(props: { model: ListModel; onOpen?: (taskId: string
     <div className="compact-queue" data-phase={state.phase}>
       <header className="compact-queue-head">
         {state.projects.length > 1 ? (
-          <select aria-label="Project" value={state.selectedProjectId ?? ""} onChange={(e) => void props.model.selectProject(e.target.value)}>
+          <Select aria-label="Project" value={state.selectedProjectId ?? ""} onChange={(e) => void props.model.selectProject(e.target.value)}>
             {state.projects.map((p) => <option key={p.project_id} value={p.project_id}>{p.name}</option>)}
-          </select>
+          </Select>
         ) : <span className="compact-queue-project">{project?.name ?? "Kairos"}</span>}
         <span className="compact-queue-counts">{counts.tasks} open{counts.attention > 0 ? <span className={`fq-attention tone-${counts.attentionTone ?? "needs-you"}`}> · {counts.attention} attention</span> : null}</span>
       </header>
       {state.phase === "failed" ? (
         <div className="pane-empty compact-queue-empty" role="alert">
-          {state.error ?? "Coordinator unavailable"}
-          <button type="button" onClick={() => void props.model.load()}>Retry</button>
+          Kairos could not load your tasks{state.error !== null ? `: ${state.error}` : "."}
+          <Button variant="link" onClick={() => void props.model.load()}>Retry</Button>
         </div>
       ) : state.phase !== "ready" && rows.length === 0 ? (
         <div className="pane-empty compact-queue-empty">Loading…</div>

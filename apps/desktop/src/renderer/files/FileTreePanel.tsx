@@ -10,8 +10,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import { errorMessage, listFiles, type FileEntry } from "../api/files.js";
 import type { KairosBridge } from "../bridge.js";
 import { listChanges } from "../review/diff-api.js";
+import { AGENT_GONE_MESSAGE, agentGone } from "../review/changes-model.js";
+import { IconButton, StatusDot, TextInput, type Tone } from "../ui/index.js";
 import { rootKey, type FileRoot, type WorkbenchIntents } from "../workbench/intents.js";
-import { ChevronIcon, FileIcon, FolderIcon, LinkIcon, RefreshIcon, SearchIcon } from "./icons.js";
+import { ChevronDownIcon, ChevronRightIcon, FileIcon, FolderIcon, FolderOpenIcon, LinkIcon, RotateCwIcon, SearchIcon } from "lucide-react";
 import { changeMarks, navigate, PINNED_PLAN, visibleRows, type ChangeMark, type DirState, type TreeRow } from "./tree-model.js";
 
 export type FileTreePanelProps = {
@@ -55,7 +57,7 @@ function FileTreeFor(props: FileTreePanelProps) {
       return entries;
     },
     (error: unknown) => {
-      if (live.current) setDirs((prev) => new Map(prev).set(path, { entries: prev.get(path)?.entries ?? [], truncated: false, loading: false, error: errorMessage(error) }));
+      if (live.current) setDirs((prev) => new Map(prev).set(path, { entries: prev.get(path)?.entries ?? [], truncated: false, loading: false, error: agentGone(error) ? AGENT_GONE_MESSAGE : errorMessage(error) }));
       return [];
     },
   ), [bridge, root, rootFilter]);
@@ -149,6 +151,7 @@ function FileTreeFor(props: FileTreePanelProps) {
   return (
     <FileTreeView
       title={title ?? rootLabel(root)}
+      heading={title !== undefined}
       rows={rows}
       pinPlan={pinPlan}
       {...(marks !== undefined ? { marks } : {})}
@@ -180,6 +183,8 @@ export function rootLabel(root: FileRoot): string {
 
 export type FileTreeViewProps = {
   title: string;
+  /** Shows the title above the tree: for a panel that stacks trees (Docs), whose tab names neither. */
+  heading?: boolean;
   rows: TreeRow[];
   /** KAI-112: mark a root-level plan.md as the tree's pinned first row. */
   pinPlan?: boolean;
@@ -195,23 +200,25 @@ export type FileTreeViewProps = {
 };
 
 const MARK_LABEL: Record<ChangeMark, string> = { modified: "Modified", added: "Added", renamed: "Renamed", deleted: "Deleted", folder: "Contains changes" };
+/** Added and deleted take the diff colors; the rest stay neutral, as Review's status letters do. */
+const MARK_TONE: Record<ChangeMark, Tone> = { modified: "neutral", added: "success", renamed: "neutral", deleted: "danger", folder: "neutral" };
 
 /** The tree's markup, separate from loading so tests render it statically. */
-export function FileTreeView({ title, rows, pinPlan = false, marks, selected, filter, treeRef, onFilter, onRefresh, onRowClick, onKeyDown }: FileTreeViewProps) {
+export function FileTreeView({ title, heading = false, rows, pinPlan = false, marks, selected, filter, treeRef, onFilter, onRefresh, onRowClick, onKeyDown }: FileTreeViewProps) {
   const active = rows.find((r) => r.type === "entry" && r.entry.path === selected);
   const idBase = useId();
   const rowId = (path: string) => `${idBase}-${encodeURIComponent(path).replace(/%/g, "_")}`;
   return (
     <div className="files-tree-panel">
-      <div className="files-tree-header">
-        <span className="files-tree-title">{title}</span>
-        <span className="files-spacer" />
-        <button type="button" className="files-icon-button" onClick={onRefresh} title="Refresh" aria-label="Refresh"><RefreshIcon /></button>
+      {/* The panel's tab names a tree of its own, so that panel starts with its controls; the name stays the tree's label. */}
+      {heading ? <h3 className="files-tree-heading">{title}</h3> : null}
+      <div className="files-tree-bar">
+        <label className="files-tree-filter">
+          <SearchIcon />
+          <TextInput type="search" placeholder="Filter loaded files…" spellCheck={false} autoComplete="off" value={filter} onChange={(e) => onFilter(e.target.value)} aria-label="Filter files" />
+        </label>
+        <IconButton size="sm" label="Refresh" icon={<RotateCwIcon />} onClick={onRefresh} />
       </div>
-      <label className="files-tree-filter">
-        <SearchIcon />
-        <input className="files-input" type="search" placeholder="Filter loaded files" value={filter} onChange={(e) => onFilter(e.target.value)} aria-label="Filter files" />
-      </label>
       <div
         className="files-tree"
         role="tree"
@@ -243,9 +250,9 @@ export function FileTreeView({ title, rows, pinPlan = false, marks, selected, fi
               onClick={() => onRowClick(row)}
               title={pinned ? "The task's central plan, which every agent receives" : entry.path}
             >
-              {marks !== undefined ? <span className="files-tree-mark">{mark !== undefined ? <span className={`files-change-dot change-${mark}`} role="img" aria-label={MARK_LABEL[mark]} title={MARK_LABEL[mark]} /> : null}</span> : null}
-              <span className="files-tree-twisty">{isDir ? <ChevronIcon open={row.expanded} /> : null}</span>
-              {isDir ? <FolderIcon open={row.expanded} className="files-tree-icon files-tree-folder" /> : entry.kind === "symlink" ? <LinkIcon className="files-tree-icon" /> : <FileIcon className="files-tree-icon" />}
+              {marks !== undefined ? <span className="files-tree-mark">{mark !== undefined ? <StatusDot tone={MARK_TONE[mark]} label={MARK_LABEL[mark]} /> : null}</span> : null}
+              <span className="files-tree-twisty">{isDir ? row.expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} /> : null}</span>
+              {isDir ? row.expanded ? <FolderOpenIcon className="files-tree-icon files-tree-folder" /> : <FolderIcon className="files-tree-icon files-tree-folder" /> : entry.kind === "symlink" ? <LinkIcon className="files-tree-icon" /> : <FileIcon className="files-tree-icon" />}
               <span className="files-tree-name">{entry.name}</span>
               {row.loading ? <span className="files-muted files-tree-loading">…</span> : null}
             </div>

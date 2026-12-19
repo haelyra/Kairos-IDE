@@ -232,7 +232,7 @@ pub fn status(endpoint: &Endpoint) -> DaemonStatus {
     let started = Instant::now();
     answered(hello(endpoint, FIRST_HELLO_TIMEOUT), Some(StartedBy::AlreadyRunning), started).unwrap_or_else(|reason| DaemonStatus {
         state: DaemonState::Absent,
-        remediation: Some(format!("kairosd is not answering ({reason}). Call daemon_ensure_started.")),
+        remediation: Some(format!("The Kairos service is not answering ({reason}).")),
         hello: None,
         started_by: None,
         elapsed_ms: started.elapsed().as_millis() as u64,

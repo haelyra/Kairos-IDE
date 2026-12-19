@@ -44,6 +44,8 @@ class FakeElement extends FakeNode {
   getBoundingClientRect() { return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   querySelector() { return null; }
   querySelectorAll() { return []; }
+  /** Only a tag name, enough for the design system's controls asking for their form. */
+  closest(tag) { for (let n = this; n?.nodeType === 1; n = n.parentNode) if (n.localName === tag) return n; return null; }
   /** Every element below this one that `match` accepts. */
   all(match) { return this.childNodes.flatMap((n) => (n.nodeType === 1 ? [...(match(n) ? [n] : []), ...n.all(match)] : [])); }
   labelled(label) { return this.all((n) => n.getAttribute("aria-label") === label)[0] ?? null; }
@@ -66,9 +68,10 @@ export function installFakeDom() {
     matchMedia: () => Object.assign(new FakeEvents(), { matches: false }),
     getSelection: () => null, getComputedStyle: () => ({ getPropertyValue: () => "" }),
     requestAnimationFrame: (fn) => setTimeout(fn, 0), cancelAnimationFrame: (id) => clearTimeout(id),
+    setTimeout, clearTimeout, setInterval, clearInterval,
   });
   document.defaultView = window;
-  for (const [key, value] of Object.entries({ window, document, localStorage: new MemoryStore(), requestAnimationFrame: window.requestAnimationFrame, cancelAnimationFrame: window.cancelAnimationFrame, HTMLElement: FakeElement, Node: FakeNode })) {
+  for (const [key, value] of Object.entries({ window, document, localStorage: new MemoryStore(), requestAnimationFrame: window.requestAnimationFrame, cancelAnimationFrame: window.cancelAnimationFrame, getComputedStyle: window.getComputedStyle, HTMLElement: FakeElement, HTMLFormElement: class extends FakeElement {}, Node: FakeNode })) {
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
   return document;

@@ -18,7 +18,7 @@ import { MobileShell } from "../dist/renderer/mobile/MobileShell.js";
 import { demoBridge } from "../dist/renderer/mobile/demo-bridge.js";
 import { demoDrafts } from "../dist/renderer/mobile/demo-data.js";
 import { ListModel } from "../dist/renderer/load.js";
-import { applyTheme, readTheme, saveCheckGateway, readCheckGateway } from "../dist/renderer/mobile/preferences.js";
+import { saveCheckGateway, readCheckGateway } from "../dist/renderer/mobile/preferences.js";
 import { CheckSteps, ConnectionSection, linkLabel, SettingsScreen } from "../dist/renderer/mobile/SettingsScreen.js";
 import { NativeSession } from "../dist/renderer/mobile/native-session.js";
 import { PROTOTYPE_CSP } from "../scripts/serve-mobile.mjs";
@@ -29,7 +29,7 @@ const cssImports = (source) => [...source.matchAll(/^import "([^"]+\.css)";/gm)]
 
 test("both entries load the shared stylesheet module, which includes the theme tokens", () => {
   const styles = cssImports(read("../src/renderer/styles.ts"));
-  assert.ok(styles.includes("./theme/tokens.css"), "styles.ts must load the --fq-* tokens");
+  assert.ok(styles.includes("./theme/tokens.css"), "styles.ts must load the theme tokens");
   assert.ok(styles.includes("./app.css") && styles.includes("./mobile/mobile.css"));
   for (const entry of ["../src/renderer/main.tsx", "../src/renderer/mobile/entry.tsx"]) {
     const source = read(entry);
@@ -55,11 +55,11 @@ test("Files opens Markdown rendered through the desktop viewer", () => {
   assert.match(html, /<h1[^>]*>Plan<\/h1>/);
   assert.match(html, /<strong>done<\/strong>/);
   assert.match(html, /viewer-md-table/);
-  assert.match(html, />Source<\/button>/);
+  assert.match(html, />Source<\/span><\/button>/);
   assert.doesNotMatch(html, /class="ln"/, "Markdown opens rendered, not as numbered source");
   const code = renderToStaticMarkup(createElement(FileViewer, { file: { ...file, path: "a.ts", language: "TypeScript", text: "x\n" }, onBack: () => {}, onOpen: () => {} }));
   assert.match(code, /class="ln"/);
-  assert.doesNotMatch(code, />Source<\/button>/);
+  assert.doesNotMatch(code, />Source<\/span><\/button>/);
   const drafts = demoDrafts();
   // KAI-186: the Review tab's file browser (FilesScreen became FileBrowser under Review).
   assert.match(renderToStaticMarkup(createElement(FileBrowser, { root: drafts.files, onOpen: () => {}, missing: null })), /plan\.md/);
@@ -72,12 +72,14 @@ test("the Tasks tab has the Settings gear; Settings shows the connection and app
   // KAI-158 (the maintainer, 2026-12-18): the gear is on the Tasks tab only.
   for (const initialTab of ["tasks", "agent", "review", "plans", "prototype"]) {
     const html = renderToStaticMarkup(createElement(MobileShell, { ...base, initialTab }));
-    assert.equal(/<button class="m-top-gear" aria-label="Settings"/.test(html), initialTab === "tasks", `${initialTab}: the gear is on Tasks only`);
-    assert.equal(/<header class="m-top">/.test(html), initialTab !== "agent", `${initialTab}: only the Agent tab has no top bar`);
+    assert.equal(/<button data-slot="icon-button"[^>]*aria-label="Settings" aria-pressed="false"/.test(html), initialTab === "tasks", `${initialTab}: the gear is on Tasks only`);
+    // With no agent open, the Agent tab lists every agent under the project's bar; an open agent has none (mobile-review-grid).
+    assert.match(html, /<header class="m-top">/, `${initialTab}: the top bar shows with no agent open`);
   }
   const check = async () => [];
   const html = renderToStaticMarkup(createElement(MobileShell, { ...base, initialSettings: true, connection: { paired: null, link: null, notice: null, check } }));
   assert.match(html, /<span class="m-top-title">Settings<\/span>/);
+  assert.match(html, /<button data-slot="icon-button"[^>]*aria-label="Settings" aria-pressed="true"/, "the gear keeps its name; pressed says Settings is open");
   assert.match(html, /Not paired · demo data/);
   assert.match(html, new RegExp(`${capital(THIS_HOST)} address to check`));
   assert.match(html, /Appearance/);
@@ -89,12 +91,12 @@ test("paired Settings lists the Mac, its address, this phone, and the live link"
   const link = { state: "online", whoami: { device_id: "d1", label: "the maintainer's iPhone", access: "respond", project_scope: "all" }, daemon_epoch: 1, generation: 1 };
   const html = renderToStaticMarkup(createElement(SettingsScreen, { connection: { paired, link, notice: null, check: async () => [], forget: async () => {} } }));
   assert.match(html, /https:\/\/mac\.tail\.ts\.net:8443/);
-  assert.match(html, /m-pill ok">Online/);
+  assert.match(html, /data-tone="success"[^>]*><span class="ui-dot" aria-hidden="true"><\/span>Online</);
   assert.match(html, /respond/);
   assert.match(html, new RegExp(String.raw`Forget this ${THIS_HOST}`));
-  assert.deepEqual(linkLabel({ state: "reconnecting", attempt: 2, retry_at: 5_000, unreachable: true, error: "x" }, 1_000), { tone: "bad", text: `${capital(THIS_HOST)} unreachable · retry in 4 s` });
+  assert.deepEqual(linkLabel({ state: "reconnecting", attempt: 2, retry_at: 5_000, unreachable: true, error: "x" }, 1_000), { tone: "danger", text: `${capital(THIS_HOST)} unreachable · retry in 4 s` });
   const settingsLess = renderToStaticMarkup(createElement(ConnectionSection, { connection: null }));
-  assert.match(settingsLess, /runs in the Kairos iPhone app/);
+  assert.doesNotMatch(settingsLess, new RegExp(`Check connection|${capital(THIS_HOST)} address to check`), "outside the iPhone app there is nothing to check with");
 });
 
 test("check steps render their state, time, and detail", () => {
@@ -107,17 +109,9 @@ test("check steps render their state, time, and detail", () => {
   assert.match(html, /m-check-step fail/);
 });
 
-test("preferences: the theme sets data-theme, System clears it; the checked address is remembered", () => {
-  const root = { dataset: {} };
-  applyTheme("light", root);
-  assert.equal(root.dataset.theme, "light");
-  applyTheme("system", root);
-  assert.equal(root.dataset.theme, undefined);
+test("preferences: the checked address is remembered", () => {
   const mem = new Map();
   const store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
-  assert.equal(readTheme(store), "system");
-  mem.set("kairos.theme", "dark");
-  assert.equal(readTheme(store), "dark");
   saveCheckGateway("https://m.t.ts.net:8443", store);
   assert.equal(readCheckGateway(store), "https://m.t.ts.net:8443");
 });
@@ -261,7 +255,7 @@ test("Check connection opens its own short socket, named -check, and leaves the 
   assert.match(readFileSync(new URL("../src/renderer/mobile/native-session.ts", import.meta.url), "utf8"), /run\.finally\(\(\) => void live\.control\.probe\(\)\)/);
 });
 
-test("KAI-161: mobile Settings replicates all five desktop tabs, Separate theme toggle, and Operate access gating", () => {
+test("KAI-161: the phone's Settings has the Mac's five tabs, Separate appearance, and Operate access gating", () => {
   setRemoteHost(LOCAL_HOST); // Earlier tests paired with a mock gateway that sends no host_os, which reads as a Mac.
   const paired = { mac: "mac", gateway: "https://mac.tail.ts.net:8443", label: "iPhone", deviceId: "d1", pairedAt: "2026-12-17T18:00:00Z" };
   const makeRemoteBridge = (access) => ({
@@ -280,8 +274,8 @@ test("KAI-161: mobile Settings replicates all five desktop tabs, Separate theme 
 
   // All five desktop tabs sit in the top tablist.
   const general = renderToStaticMarkup(createElement(SettingsScreen, { connection: conn, bridge: operateBridge, initialTab: "general" }));
-  for (const title of ["Agent Configs", "Appearance", "General", "Devices", "Harness Configs"]) {
-    assert.match(general, new RegExp(`role="tab"[^>]*>[\\s\\S]*?<span>${title}</span>`), `tab ${title}`);
+  for (const title of ["General", "Agents", "Appearance", "Devices", "Automation"]) {
+    assert.match(general, new RegExp(`role="tab"[^>]*>${title}</button>`), `tab ${title}`);
   }
   assert.match(general, /Updates/);
   assert.match(general, new RegExp(`${capital(THIS_HOST)} restarts`));
@@ -289,46 +283,47 @@ test("KAI-161: mobile Settings replicates all five desktop tabs, Separate theme 
   assert.match(general, /Notifications/);
   assert.match(general, /Scheduled reports/);
   assert.match(general, /Token analytics/);
+  // The Mac's files and keyboard stay on the Mac; the connection is under Devices.
+  assert.doesNotMatch(general, /Keyboard shortcuts|Advanced configuration|Add project/);
+  assert.doesNotMatch(general, new RegExp(String.raw`${capital(THIS_HOST)} address to check|https:\/\/mac\.tail\.ts\.net:8443`));
 
   const agents = renderToStaticMarkup(createElement(SettingsScreen, { connection: conn, bridge: operateBridge, initialTab: "agents" }));
   assert.match(agents, /Sign-in/);
   assert.match(agents, /Permissions/);
-  assert.match(agents, /Claude permissions/);
-  assert.match(agents, /Kairos sandboxing/);
 
   const appearance = renderToStaticMarkup(createElement(SettingsScreen, { connection: conn, bridge: operateBridge, initialTab: "appearance" }));
-  assert.match(appearance, /Separate theme on this device/);
-  assert.match(appearance, /Background/);
-  assert.match(appearance, /Highlight color/);
-  assert.match(appearance, /Accent colors/);
-  assert.match(appearance, /Task appearance/);
-  assert.match(appearance, /Terminal/);
-  assert.match(appearance, /Phone terminal layout/);
-  // KAI-158: the phone has the desktop's Agent view card, for its own agent screen.
-  assert.match(appearance, /Agent view/);
-  assert.match(appearance, /aria-label="Chat font"/);
-  assert.match(appearance, new RegExp(`Your ${THIS_HOST} keeps its own choice`));
+  assert.match(appearance, /Separate appearance on this phone/);
+  assert.match(appearance, /Task notifications/);
+  assert.match(appearance, /Capacity panel/);
+  assert.match(appearance, /Terminal on this phone/);
+  assert.doesNotMatch(appearance, /Always show usage meters|Click to move the cursor/, "the phone has no status bar or mouse");
+  assert.doesNotMatch(appearance, /<fieldset[^>]*disabled/, "an Operate phone may change the Mac's appearance");
+  // KAI-158: the phone has the desktop's Agent view card, for its own agent screen and Sessions grid.
+  assert.match(appearance, /aria-label="Default agent view"/);
+  assert.match(appearance, new RegExp(`This phone keeps its own choice, apart from your ${THIS_HOST}`));
+
 
   const devices = renderToStaticMarkup(createElement(SettingsScreen, { connection: conn, bridge: operateBridge, initialTab: "devices" }));
   assert.match(devices, /https:\/\/mac\.tail\.ts\.net:8443/);
   assert.match(devices, new RegExp(`${capital(THIS_HOST_PLURAL)} and paired phones`));
 
   const harness = renderToStaticMarkup(createElement(SettingsScreen, { connection: conn, bridge: operateBridge, initialTab: "harness" }));
+  // With experimental features off, as here, the Automation tab shows the agents that run for everyone.
   assert.match(harness, /Provider order/);
-  assert.match(harness, /QChat Orchestrator/);
-  assert.match(harness, /QChat App assistant/);
   assert.match(harness, /Task placement agent/);
-  assert.match(harness, /Data placement agent/);
+  assert.match(harness, /Memory model/);
   assert.match(harness, /Development steward/);
-  assert.match(harness, /Structured output/);
-  assert.match(harness, /Prompt history/);
   assert.match(harness, /Built-in agent prompts/);
 
   // An observe-only phone sees the Operate access notice on Mac settings and on synced Appearance.
   const observeGeneral = renderToStaticMarkup(createElement(SettingsScreen, { connection: conn, bridge: observeBridge, initialTab: "general" }));
   assert.match(observeGeneral, new RegExp(`Changing ${THIS_HOST} settings needs Operate access`));
   const observeAppearance = renderToStaticMarkup(createElement(SettingsScreen, { connection: conn, bridge: observeBridge, initialTab: "appearance" }));
-  assert.match(observeAppearance, /Separate theme on this device/);
-  assert.match(observeAppearance, /m-set-readonly/);
-  assert.ok(observeAppearance.indexOf("Agent view") < observeAppearance.indexOf("m-set-readonly"), "Agent view is the phone's own, so Observe can change it");
+  assert.match(observeAppearance, /Separate appearance on this phone/);
+  assert.match(observeAppearance, /<fieldset class="settings-fieldset" disabled=""/);
+  // The phone's own terminal card stays outside the disabled fieldset.
+  assert.match(observeAppearance, /<\/fieldset>[\s\S]*Terminal on this phone/);
+  // So does its Agent view card (KAI-158): an Observe phone can change it.
+  assert.ok(observeAppearance.indexOf("Default agent view") > observeAppearance.lastIndexOf("</fieldset>"), "Agent view is the phone's own, so Observe can change it");
+
 });
