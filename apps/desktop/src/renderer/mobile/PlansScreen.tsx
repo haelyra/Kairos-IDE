@@ -21,7 +21,11 @@ import { MarkdownView } from "../viewers/MarkdownView.js";
 import { SECTION_LABELS, SECTION_ORDER, classifyEvidence, type SectionId } from "../viewers/evidence.js";
 import type { EvidenceItem, PlanDoc } from "./draft-sources.js";
 import { OutputsView } from "./OutputsView.js";
-import { DraftBanner, Empty, Segmented, formatBytes } from "./common.js";
+import { isMissingService } from "../service-version.js";
+import { DraftBanner, Empty } from "./common.js";
+import { formatBytes } from "../format.js";
+import { Badge, Button, SegmentedControl } from "../ui/index.js";
+import { remoteHost } from "@kairos/domain/host";
 
 function PlanView(props: { plan: PlanDoc }) {
   const [source, setSource] = useState(false);
@@ -29,7 +33,7 @@ function PlanView(props: { plan: PlanDoc }) {
     <article className="m-card">
       <div className="m-card-head">
         <span className="m-task-title">{props.plan.title}</span>
-        <button className="m-small" onClick={() => setSource((v) => !v)}>{source ? "Rendered" : "Source"}</button>
+        <Button size="sm" onClick={() => setSource((v) => !v)}>{source ? "Rendered" : "Source"}</Button>
       </div>
       <div className="muted m-path">{props.plan.path}</div>
       {source ? <pre className="m-code">{props.plan.markdown}</pre> : <div className="m-md"><MarkdownView source={props.plan.markdown} documentPath={props.plan.path} /></div>}
@@ -63,7 +67,7 @@ function EvidenceList(props: { items: EvidenceItem[] }) {
                   <span className="m-list-main">
                     <span>{e.label}</span>
                     <span className="muted m-path">{e.path}</span>
-                    {e.hashMismatch === true ? <span className="m-pill bad">Hash mismatch</span> : null}
+                    {e.hashMismatch === true ? <Badge tone="danger" dot>Hash mismatch</Badge> : null}
                   </span>
                   <span className="muted">{formatBytes(e.sizeBytes)}{e.sha256 !== undefined ? ` · ${e.sha256}` : ""}</span>
                 </div>
@@ -85,37 +89,42 @@ function LiveLibrary(props: { bridge: KairosBridge; taskId: string }) {
     let current = true;
     void listLibrary(props.bridge, { taskId: props.taskId }, { verify: true }).then(
       (listing) => current && setState({ phase: "ready", listing }),
-      (error: unknown) => current && setState({ phase: "error", message: (error as Error)?.message ?? String(error) }),
+      (error: unknown) => current && setState({ phase: "error", message: isMissingService(error) ? `The library needs the updated Kairos service on the ${remoteHost()}.` : `Could not read the library: ${(error as Error)?.message ?? String(error)}` }),
     );
     return () => { current = false; };
   }, [props.bridge, props.taskId]);
   if (state.phase === "loading") return <Empty>Loading library…</Empty>;
-  if (state.phase === "error") return <Empty>Could not read the library: {state.message}</Empty>;
+  if (state.phase === "error") return <Empty>{state.message}</Empty>;
   return <LibraryList listing={state.listing} selected={null} onSelect={() => {}} />;
 }
 
 type PlansView = "plan" | "evidence" | "library" | "outputs";
 
 export function PlansScreen(props: {
-  plans: PlanDoc[];
-  evidence: EvidenceItem[];
+  /** Draft data (the demo); without it the screen offers only what it reads live: Library and Outputs. */
+  plans?: PlanDoc[];
+  evidence?: EvidenceItem[];
   library?: LibraryListing;
   live?: { bridge: KairosBridge; taskId: string } | null;
   /** KAI-156 lane D: the task whose outputs/ the Outputs segment lists (the demo bridge answers with demo files). */
   outputs?: { bridge: KairosBridge; taskId: string } | null;
   initialView?: PlansView;
 }) {
-  const [view, setView] = useState<PlansView>(props.initialView ?? "plan");
+  const drafts = props.plans !== undefined && props.evidence !== undefined ? { plans: props.plans, evidence: props.evidence } : null;
+  const [chosen, setView] = useState<PlansView>(props.initialView ?? "plan");
+  // Plan and Evidence exist only with draft data; without it the screen opens on Library.
+  const view: PlansView = drafts === null && (chosen === "plan" || chosen === "evidence") ? "library" : chosen;
   const library = props.live
     ? <LiveLibrary key={props.live.taskId} bridge={props.live.bridge} taskId={props.live.taskId} />
     : props.library ? <LibraryList listing={props.library} selected={null} onSelect={() => {}} /> : <Empty>No library yet.</Empty>;
   return (
     <div className="m-screen">
-      {view === "outputs" ? null : <DraftBanner tab="plans" />}
-      <Segmented label="Plan, evidence, library, or outputs" value={view} onChange={setView} options={[{ value: "plan", label: "Plan" }, { value: "evidence", label: "Evidence" }, { value: "library", label: "Library" }, { value: "outputs", label: "Outputs" }]} />
-      {view === "plan"
-        ? (props.plans.length === 0 ? <Empty>No plan yet.</Empty> : props.plans.map((p) => <PlanView key={p.path} plan={p} />))
-        : view === "evidence" ? <EvidenceList items={props.evidence} />
+      {drafts !== null && view !== "outputs" ? <DraftBanner tab="plans" /> : null}
+      <SegmentedControl ariaLabel={drafts !== null ? "Plan, evidence, library, or outputs" : "Library or outputs"} value={view} onValueChange={setView}
+        options={[...(drafts !== null ? [{ value: "plan" as const, label: "Plan" }, { value: "evidence" as const, label: "Evidence" }] : []), { value: "library", label: "Library" }, { value: "outputs", label: "Outputs" }]} />
+      {view === "plan" && drafts !== null
+        ? (drafts.plans.length === 0 ? <Empty>No plan yet.</Empty> : drafts.plans.map((p) => <PlanView key={p.path} plan={p} />))
+        : view === "evidence" && drafts !== null ? <EvidenceList items={drafts.evidence} />
         : view === "library" ? library
         : props.outputs ? <OutputsView key={props.outputs.taskId} bridge={props.outputs.bridge} taskId={props.outputs.taskId} /> : <Empty>No task to show outputs for.</Empty>}
     </div>

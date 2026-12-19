@@ -7,7 +7,8 @@ import { MATCH_STRATEGIES, strategyById } from "@kairos/domain/task-matching";
 import { findTaskMatch, placedLaunchBody } from "../dist/renderer/launch-options.js";
 import { MatchQuestion } from "../dist/renderer/queue/PlacementList.js";
 import { dropPlace, placedProvider, ProviderOrderSection } from "../dist/renderer/settings/harness-provider-order.js";
-import { ruleSentence, TaskMatchingRows } from "../dist/renderer/settings/harness-matching.js";
+import { JOIN_AT_HELP, ruleSentence, STRATEGY_HELP, TaskMatchingRows } from "../dist/renderer/settings/harness-matching.js";
+
 import { placementNote } from "../dist/renderer/launch-options.js";
 
 const ctx = (strategy) => ({
@@ -17,11 +18,17 @@ const ctx = (strategy) => ({
 });
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+test("each help text is one sentence", () => {
+  for (const text of [JOIN_AT_HELP, ...Object.values(STRATEGY_HELP)]) assert.match(text, /^[^.]+\.$/, text);
+  for (const s of MATCH_STRATEGIES) assert.equal(typeof STRATEGY_HELP[s.id], "string", s.id);
+});
+
 test("the dropdown lists every strategy; Off shows no slider and no prompt", () => {
   const html = renderToStaticMarkup(createElement(TaskMatchingRows, { ctx: ctx("off"), disabled: false }));
   assert.match(html, /aria-label="Task matching strategy"/);
   for (const s of MATCH_STRATEGIES) assert.ok(html.includes(`<option value="${s.id}"`), s.id);
-  assert.ok(html.includes(escape(strategyById("off").description)));
+  assert.ok(html.includes(escape(STRATEGY_HELP.off)));
+  assert.ok(html.includes(`title="${escape(strategyById("off").description)}"`), "the longer description stays as the option's tooltip");
   assert.doesNotMatch(html, /Edit in Review|aria-label="Join at"/);
 });
 
@@ -48,17 +55,20 @@ test("Join at is a slider at 60% until it is moved", () => {
   assert.match(html({}), /<input type="range" aria-label="Join at" min="0.3" max="1" step="0.05" aria-valuetext="60%" value="0.6"\/>/);
   assert.match(html({ "placement.match_confidence": 0.75 }), /aria-valuetext="75%"/);
   assert.match(html({ "placement.match_confidence": 0.75 }), /at 75% confidence or more/);
+  assert.ok(html({}).includes(escape(JOIN_AT_HELP)));
 });
 
 test("Provider order lists the ticked providers in order, then the rest; the last ticked one stays", () => {
   const html = (order) => renderToStaticMarkup(createElement(ProviderOrderSection, { ctx: { ...ctx(), settings: order === undefined ? {} : { "models.provider_order": order } } }));
-  const labels = (text) => [...text.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1]);
+  const labels = (text) => [...text.matchAll(/class="ui-check-label">([^<]*)<\/label>/g)].map((m) => m[1]);
   assert.deepEqual(labels(html()), ["1. Claude", "2. Codex", "3. Copilot", "Antigravity", "Kimi"]);
   assert.deepEqual(labels(html(["codex", "antigravity", "kimi"])), ["1. Codex", "2. Antigravity", "3. Kimi", "Claude", "Copilot"]);
   assert.deepEqual(labels(html(["codex"])), ["1. Codex", "Claude", "Copilot", "Antigravity", "Kimi"]);
-  assert.match(html(["codex"]), /aria-label="Use Codex" disabled="" checked=""/);
-  assert.equal(html().match(/class="settings-order-grip"[^>]*aria-label="Move /g).length, 3, "only ticked rows have a grip");
-  assert.doesNotMatch(html(), /↑|↓/);
+  // Named by its visible label, position included ("1. Codex"), not a separate aria-label.
+  assert.match(html(["codex"]), /role="checkbox" aria-checked="true"[^>]*disabled=""[\s\S]*?>1\. Codex</);
+  assert.doesNotMatch(html(["codex"]), /aria-label="Use /);
+  assert.equal(html().match(/aria-label="Move [^"]*, place \d of 3"[^>]*class="[^"]*settings-order-grip/g)?.length, 3, "only ticked rows have a grip");
+  assert.doesNotMatch(html(), /Move [A-Za-z ]+ (up|down)"/, "the grip replaces the up and down buttons");
 });
 
 test("A dragged provider lands on the nearest place, and never outside the list", () => {
@@ -67,6 +77,7 @@ test("A dragged provider lands on the nearest place, and never outside the list"
   assert.deepEqual(placedProvider(["claude", "codex"], "codex", 9), ["claude", "codex"]);
   assert.deepEqual(placedProvider(["claude"], "kimi", 0), ["claude"], "an unticked provider stays out");
   assert.deepEqual([dropPlace(1, 14, 30, 3), dropPlace(1, 16, 30, 3), dropPlace(1, -400, 30, 3), dropPlace(1, 400, 30, 3), dropPlace(1, 50, 0, 3)], [1, 2, 0, 2, 1]);
+
 });
 
 test("New Task asks kairosd for a match first, and its launch says what was decided", async () => {

@@ -1,15 +1,13 @@
 // KAI-242: the model menus follow each provider CLI's own list (models.list), and keep the built-in one without it.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { MODEL_CHOICES, effortChoices, modelChoices, profilePlan, relaunchFlags, rememberChoices, validChoices } from "../dist/renderer/launch-options.js";
 import { CATALOG_MIN_GAP_MS, liveModels, parseModelCatalog, refreshModelCatalog, setLiveModels } from "../dist/renderer/model-catalog.js";
 import { modelLabel } from "../dist/renderer/queue/agent-labels.js";
 import { qchatModelChoices } from "../dist/renderer/qchat/QChatPanel.js";
 import { coreModelChoices } from "../dist/renderer/settings/harness-core-agents.js";
-import { LaunchButton } from "../dist/renderer/Sidebar.js";
-import { FakeBridge, taskView } from "./fake-bridge.mjs";
+import { FakeBridge } from "./fake-bridge.mjs";
+import { agentChipItems, menuSection } from "./sheet-frame.mjs";
 
 const row = (provider, ...models) => ({ provider, models: models.map(([model, label, ...efforts]) => ({ model, label, efforts })), observed_at: "2026-12-16T23:00:00.000Z", stale: false });
 const BODY = { providers: [row("codex", ["gpt-7-nova", "GPT-7 Nova", "low", "medium", "hyper"], ["gpt-6.1-terra", "GPT-6.1 Terra", "low", "medium"]), row("copilot", ["gpt-7-nova", "GPT-7 Nova"])] };
@@ -27,8 +25,8 @@ test("a model only the CLI knows is offered, labelled, and launched with its own
   assert.equal(modelLabel("codex", "gpt-5.6-sol"), "GPT-5.6 Sol", "an agent on a model the CLI dropped keeps its label");
   assert.equal(qchatModelChoices("codex", null)[0].label, "GPT-7 Nova");
   assert.deepEqual(coreModelChoices("copilot", []).map((c) => c.model), ["gpt-7-nova"]);
-  const html = renderToStaticMarkup(createElement(LaunchButton, { bridge: new FakeBridge(), task: taskView({ task_id: "t1" }), onLaunched: () => {} }));
-  assert.match(html, /<option value="gpt-7-nova">GPT-7 Nova<\/option>/);
+  const { items } = await agentChipItems(new FakeBridge());
+  assert.ok(menuSection(items, "Model").some((label) => label.startsWith("GPT-7 Nova")), "the New agent menu offers it");
 });
 
 test("a picked or start model the CLI no longer lists becomes one it does", () => {

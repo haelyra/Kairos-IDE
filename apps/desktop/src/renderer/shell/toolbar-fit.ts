@@ -1,15 +1,18 @@
 // KAI-240: keeps the window toolbar on one line. Text widths depend on the system's font and on
 // what the bar shows (a task title, the updates pill), so the bar measures itself instead of using
 // fixed window widths: while something does not fit, the next step below shortens or hides one
-// part. shell.css hides it; a hidden control is in the "⋯" menu (ToolbarMore.tsx).
+// part, as shell.css says. Nothing the user acts on is hidden: Reset layout, Process and the
+// walkthrough are in the View menu at every width.
 import { useLayoutEffect, type RefObject } from "react";
+import { MENU_TRIGGER_HIDDEN } from "../ui/Menu.js";
 
 /**
- * In order: the Experimental tag, Reset layout, the mode's name (the mode switcher shows it too),
- * Process, the walkthrough, Supervise's counts, the mode switcher as one menu button, the pills as dots,
- * and last (beside an open inspector in a small window) the task's title, with tighter spacing.
+ * In order: the working count (what needs the user stays), the pills' short labels (a pill without
+ * one shows only its mark), the mode switch with less padding, the mode switch as one menu button,
+ * the task's title (its pane shows it too), and last every pill as its mark: a pill that asks for
+ * the user keeps its words longest.
  */
-export const FIT_STEPS = ["tag", "reset", "title", "process", "help", "counts", "modes", "pills", "compact"] as const;
+export const FIT_STEPS = ["counts", "pills", "tight", "modes", "title", "marks"] as const;
 export type FitStep = (typeof FIT_STEPS)[number];
 
 /**
@@ -28,31 +31,40 @@ export function stepsToFit(fits: (steps: readonly FitStep[]) => boolean): readon
   return steps;
 }
 
-/** Parts whose content spills out when they get too little room. */
-const SHRINKING = ".sv-summary, .task-badge";
-/** Titles that shorten with an ellipsis, and the width a longer one must keep. */
+/** Parts whose content spills out or is cut when they get too little room. */
+const SHRINKING = ".sv-summary, .task-badge, .toolbar-pill .ui-button-label";
+/**
+ * Titles that shorten with an ellipsis, and the width a longer one must keep: less once the mode
+ * switch is a menu, since the bar is then as narrow as it gets and a short title still says which
+ * task it is.
+ */
 const TITLES = ".sv-task, .task-badge-title";
-const TITLE_MIN_PX = 96;
+const titleMinPx = (steps: readonly FitStep[]) => (steps.includes("modes") ? 48 : 96);
 
-function overflows(bar: HTMLElement): boolean {
+function overflows(bar: HTMLElement, steps: readonly FitStep[]): boolean {
   const right = bar.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(bar).paddingRight);
   for (const child of bar.children) {
-    // An open menu is a fixed-position child.
-    if (!child.classList.contains("fq-menu") && child.getBoundingClientRect().right > right + 0.5) return true;
+    if (child.getBoundingClientRect().right > right + 0.5) return true;
   }
-  return [...bar.querySelectorAll(SHRINKING)].some((el) => el.scrollWidth > el.clientWidth + 1)
-    || [...bar.querySelectorAll(TITLES)].some((el) => el.clientWidth < Math.min(TITLE_MIN_PX, el.scrollWidth) - 1);
+  // A label kept only for screen readers is 1 px wide on purpose.
+  return [...bar.querySelectorAll(SHRINKING)].some((el) => el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1)
+    || [...bar.querySelectorAll(TITLES)].some((el) => el.clientWidth < Math.min(titleMinPx(steps), el.scrollWidth) - 1);
 }
 
 export function fitToolbar(bar: HTMLElement): void {
   const apply = (steps: readonly FitStep[]) => { bar.dataset["fit"] = steps.join(" "); };
-  apply(stepsToFit((steps) => { apply(steps); return !overflows(bar); }));
-  // The control that had the keyboard focus may be hidden now: the one that stands in for it gets the focus.
+  apply(stepsToFit((steps) => { apply(steps); return !overflows(bar, steps); }));
   const focused = document.activeElement;
-  if (focused === null || !bar.contains(focused) || focused.getClientRects().length > 0) return;
-  const within = (selector: string) => focused.closest(selector) !== null;
-  const standIn = within(".wb-mode-menu") ? ".wb-segmented [aria-checked=true]" : within(".wb-segmented") ? ".wb-mode-menu button" : within(".toolbar-more") ? "[data-fit-hide=reset]" : ".toolbar-more button";
-  bar.querySelector<HTMLElement>(standIn)?.focus({ preventScroll: true });
+  if (focused !== null && bar.contains(focused) && focused.getClientRects().length === 0) focusStandIn(bar, focused);
+}
+
+/**
+ * The mode switcher and the mode menu stand in for each other: when the one with the keyboard focus
+ * is hidden, or a choice in the menu hid it, the other takes the focus.
+ */
+function focusStandIn(bar: HTMLElement, hidden: Element): void {
+  const standIn = hidden.closest(".wb-mode-menu") !== null ? ".wb-mode-switcher [data-state=on]" : hidden.closest(".wb-mode-switcher") !== null ? ".wb-mode-menu" : null;
+  if (standIn !== null) bar.querySelector<HTMLElement>(standIn)?.focus({ preventScroll: true });
 }
 
 /** Fits the bar before it is first painted, and again when its width, its content or the fonts change. */
@@ -66,11 +78,11 @@ export function useToolbarFit(ref: RefObject<HTMLElement | null>): void {
     const size = new ResizeObserver(fit);
     // The last step changes the padding, which must not count as a new size.
     size.observe(bar, { box: "border-box" });
-    // Trying the steps hides a menu button for a moment, and an open menu inside it could lose the keyboard
-    // focus. A menu that closes is a change too, so the bar fits then.
-    const content = new MutationObserver(() => { if (bar.querySelector(".fq-menu") === null) fit(); });
+    // Menus open in a portal outside the bar, so its content changes only when its parts do.
+    const content = new MutationObserver(fit);
     content.observe(bar, { childList: true, characterData: true, subtree: true });
     void document.fonts?.ready.then(fit);
+    bar.addEventListener(MENU_TRIGGER_HIDDEN, (event) => { if (event.target instanceof Element) focusStandIn(bar, event.target); }, { signal: unmounted.signal });
     return () => { unmounted.abort(); size.disconnect(); content.disconnect(); };
   }, [ref]);
 }

@@ -9,9 +9,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BridgeContext } from "../dist/renderer/bridge.js";
 import { ListModel } from "../dist/renderer/load.js";
-import { QueueRail, ScheduleToggle } from "../dist/renderer/queue/QueueRail.js";
+import { QueueRail, railViewItems } from "../dist/renderer/queue/QueueRail.js";
 import { ProjectHeader, ScheduledLink } from "../dist/renderer/queue/ProjectHeader.js";
-import { NewTaskSheet, StartRepeatFields } from "../dist/renderer/queue/Sheets.js";
+import { NewTaskForm, StartRepeatFields } from "../dist/renderer/queue/Sheets.js";
 import { openReportsSettings, ProcessScheduleCard, ScheduleRowCard, SCHEDULE_HELP, scheduleCardSubtitle } from "../dist/renderer/schedule/entry.js";
 import { scheduleModelFor } from "../dist/renderer/schedule/model.js";
 import { appCommands, commandTitle, IDLE_CONTEXT } from "../dist/renderer/commands/app-commands.js";
@@ -19,7 +19,6 @@ import { FakeBridge, PROJECT, taskView } from "./fake-bridge.mjs";
 import { THIS_HOST } from "@kairos/domain/host";
 
 const noIntents = { openAgent() {}, openDocument() {}, openFiles() {}, setMode() {} };
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 async function loadedRail(extra, { projects = [PROJECT] } = {}) {
   const bridge = new FakeBridge();
@@ -32,38 +31,29 @@ async function loadedRail(extra, { projects = [PROJECT] } = {}) {
   return renderToStaticMarkup(createElement(QueueRail, { bridge, model, intents: noIntents, selectedAgentId: null, ...extra }));
 }
 
-test("the rail's map-views row carries a Schedule toggle with Focus Queue's help, beside Tree, Board, and Grid", async () => {
+const viewItems = (extra) => railViewItems({ taskMapView: null, hasProject: true, scheduleOpen: false, archivedOpen: false, archivedCount: null, onArchived() {}, qchatOpen: false, ...extra });
+const labels = (items) => items.filter((item) => item.kind === undefined).map((item) => item.label);
+
+test("the rail's List options menu carries Schedule after Tree, Board, and Grid", async () => {
   const html = await loadedRail({ taskMapView: null, onTaskMapView() {}, scheduleOpen: false, onToggleSchedule() {}, onOpenSchedule() {}, scheduledCount: 2 });
-  const row = html.slice(html.indexOf('class="fq-map-views"'), html.indexOf('class="fq-search-row"'));
-  assert.match(row, />Tree<|> Tree</);
-  assert.match(row, /aria-label="Open schedule"[^>]*>.*Schedule<\/button>/s);
-  assert.ok(row.includes(`title="${esc(SCHEDULE_HELP)}"`));
+  assert.match(html, /aria-label="List options"[^>]*aria-haspopup="menu"/);
+  assert.deepEqual(labels(viewItems({ onTaskMapView() {}, onToggleSchedule() {} })), ["Tree", "Board", "Grid", "Devices", "Schedule"]);
+  assert.equal(viewItems({ onToggleSchedule() {}, scheduleOpen: true }).find((item) => item.label === "Schedule").checked, true, "checked while the schedule is open");
   assert.equal(SCHEDULE_HELP, `A timeline of scheduled launches, existing-agent resumes, scheduled reports, and heavy builds on this ${THIS_HOST}. Drag to retime.`);
-  assert.ok(row.indexOf("Grid") < row.indexOf("Schedule"), "after Tree, Board, and Grid");
-  // Open: selected, and its title says where a click goes.
-  const open = renderToStaticMarkup(createElement(ScheduleToggle, { open: true, onToggle() {} }));
-  assert.match(open, /aria-selected="true"/);
-  assert.match(open, /class="on"/);
-  assert.match(open, /aria-label="Close schedule"/);
-  assert.match(open, /title="Back to the workbench"/);
-  assert.doesNotMatch(open, /disabled/, "it never needs a project");
 });
 
-test("the Schedule toggle stays enabled with no project (the page then shows all projects); no handler, no toggle", async () => {
-  const none = await loadedRail({ onToggleSchedule() {}, scheduleOpen: false }, { projects: [] });
-  assert.match(none, /aria-label="Open schedule"/);
-  assert.doesNotMatch(none.match(/<button[^>]*aria-label="Open schedule"[^>]*>/)[0], /disabled/);
-  const without = await loadedRail({});
-  assert.doesNotMatch(without, /Open schedule/);
-  assert.doesNotMatch(without, /fq-map-views/);
+test("Schedule stays enabled with no project (the page then shows all projects); no handler, no Schedule entry", () => {
+  const none = viewItems({ hasProject: false, onTaskMapView() {}, onToggleSchedule() {} });
+  assert.equal(none.find((item) => item.label === "Tree").disabled, true, "the project views need a project");
+  assert.notEqual(none.find((item) => item.label === "Schedule").disabled, true);
+  assert.deepEqual(labels(viewItems({})), [], "no Tree, Board, Grid or Schedule without their handlers");
 });
 
-test("the project header's '· N scheduled' link opens the schedule and is hidden at 0", async () => {
+test("the scheduled count is the List options menu's Schedule hint, not a header link, and is hidden at 0", async () => {
   const at3 = await loadedRail({ onToggleSchedule() {}, onOpenSchedule() {}, scheduledCount: 3 });
-  assert.match(at3, /<button type="button" class="fq-link fq-scheduled-link" aria-label="Open schedule, 3 scheduled" title="Open the schedule timeline">· 3 scheduled<\/button>/);
-  assert.ok(at3.indexOf("active task") < at3.indexOf("· 3 scheduled"), "after N active tasks");
-  const at0 = await loadedRail({ onToggleSchedule() {}, onOpenSchedule() {}, scheduledCount: 0 });
-  assert.doesNotMatch(at0, /scheduled<\/button>/);
+  assert.doesNotMatch(at3, /· \d+ scheduled/, "the header carries no count");
+  assert.equal(viewItems({ onToggleSchedule() {}, scheduledCount: 3 }).find((item) => item.label === "Schedule").hint, "3 scheduled");
+  assert.equal(viewItems({ onToggleSchedule() {}, scheduledCount: 0 }).find((item) => item.label === "Schedule").hint, undefined);
   assert.equal(renderToStaticMarkup(createElement(ScheduledLink, { count: 0, onOpen() {} })), "");
   assert.equal(renderToStaticMarkup(createElement(ScheduledLink, { count: 1 })), '<span class="fq-scheduled-link">· 1 scheduled</span>');
   assert.equal(typeof ProjectHeader, "function");
@@ -107,23 +97,24 @@ test("the palette offers Open schedule, or Close schedule while it is open", () 
 
 test("New Task shows Start (default now) and Repeat after the agent options, and Every N unit with Repeat on", () => {
   const bridge = new FakeBridge();
-  const sheet = renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {} }));
-  assert.ok(sheet.indexOf('class="fq-launch-fields"') < sheet.indexOf("fq-schedule-fields"), "after AgentLaunchFields");
-  assert.match(sheet, /<input type="datetime-local" aria-label="Start" value="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"\/>/);
-  assert.match(sheet, /<span>Repeat<\/span>/);
-  assert.match(sheet, /Launch ⌘↩/, "Start at now launches at once");
-  assert.match(sheet, /leave it at now to launch at once/);
+  const sheet = renderToStaticMarkup(createElement(NewTaskForm, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, defaultOptionsOpen: true }));
+  assert.ok(sheet.indexOf('aria-label="Agent: ') < sheet.indexOf('fq-device-box') && sheet.indexOf('fq-device-box') < sheet.indexOf("fq-schedule-fields"), "after the agent menu and the Device box");
+  assert.match(sheet, /<label class="ui-field-label" for="([^"]+)">Start<\/label><input data-slot="input" class="ui-input" type="datetime-local" id="\1" value="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"\/>/);
+  assert.match(sheet, /<label for="[^"]+" class="ui-check-label">Repeat<\/label>/);
+  assert.match(sheet, />Launch</, "Start at now launches at once");
+  assert.doesNotMatch(sheet, /starts at this time/, "no note while it launches at once");
   const on = renderToStaticMarkup(createElement(StartRepeatFields, { start: "2026-12-04T02:00", onStart() {}, repeats: true, onRepeats() {}, amount: 6, onAmount() {}, unit: "hours", onUnit() {}, scheduled: true }));
-  assert.match(on, /<span>Every<\/span><input type="number" aria-label="Repeat every" min="1" max="999" step="1" value="6"\/>/);
+  assert.match(on, /<span>Every<\/span><input data-slot="input" class="ui-input" type="number" aria-label="Repeat every" min="1" max="999" step="1" value="6"\/>/);
   assert.match(on, /<option value="hours" selected="">hours<\/option>/);
-  assert.match(on, /The task is created now; the agent starts at the time above. Kairos&#x27;s coordinator fires scheduled launches at their time, even with this app closed./);
+  assert.match(on, /The task is created now\. The agent starts at this time, even if Kairos is closed\./);
   const one = renderToStaticMarkup(createElement(StartRepeatFields, { start: "2026-12-04T02:00", onStart() {}, repeats: true, onRepeats() {}, amount: 1, onAmount() {}, unit: "days", onUnit() {}, scheduled: true }));
   assert.match(one, /<option value="days" selected="">day<\/option>/);
 });
 
 test("a phone without Operate creates tasks but gets no Start or Repeat (no launch)", () => {
   const bridge = new FakeBridge();
-  const sheet = renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, canLaunch: false, launchNote: "Launching an agent needs Operate access." }));
+  const sheet = renderToStaticMarkup(createElement(NewTaskForm, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, canLaunch: false, launchNote: "Launching an agent needs Operate access.", defaultOptionsOpen: true }));
+  assert.match(sheet, /fq-composer-options/);
   assert.doesNotMatch(sheet, /fq-schedule-fields/);
 });
 

@@ -1,19 +1,19 @@
-// KAI-127 lane 2: Settings › Appearance. The per-device store (parse, defaults, apply, save), the
-// token blocks each choice switches on, and the tab's render.
+// KAI-127 lane 2: Settings › Appearance. The per-device theme store (parse, default, apply, save)
+// and the tab's render: the theme, the queue toggles, then the Terminal card.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  ACCENT_KEY, ACCENT_LABELS, ACCENT_STYLES, AppearanceStore, DEFAULT_APPEARANCE_PREFS, OPAQUE_KEY, THEME_KEY,
-  appearanceAttributes, applyAppearancePrefs, parseAccent, parseOpaque, parseTheme, readAppearancePrefs,
+  AppearanceStore, DEFAULT_APPEARANCE_PREFS, THEME_KEY, appearanceAttributes, applyAppearancePrefs, parseTheme, readAppearancePrefs,
 } from "../dist/renderer/theme/appearance-prefs.js";
 import { APPEARANCE_KEY as WALKTHROUGH_KEY, storedAppearance } from "../dist/renderer/walkthrough/steps.js";
 import { AppearanceTab } from "../dist/renderer/settings/sections/AppearanceTab.js";
+import { viewPrefs } from "../dist/renderer/shell/view-prefs.js";
 import { MemoryStore } from "./workbench-fakes.mjs";
 import { APPEARANCE_KEY, FONT_CHOICES, THEME_CHOICES, normalizeAppearance } from "../dist/renderer/terminal-appearance.js";
 import { TerminalSettings } from "../dist/renderer/queue/TerminalSettings.js";
+import { checkControl } from "./ui-markup.mjs";
 
 class FakeRoot {
   constructor() { this.attrs = new Map(); }
@@ -21,25 +21,14 @@ class FakeRoot {
   removeAttribute(name) { this.attrs.delete(name); }
 }
 
-test("defaults: System, Vibrant, translucent; anything malformed reads as the default", () => {
-  assert.deepEqual(DEFAULT_APPEARANCE_PREFS, { theme: "system", accent: "vibrant", opaque: false });
+test("the default is System; anything malformed reads as the default", () => {
+  assert.deepEqual(DEFAULT_APPEARANCE_PREFS, { theme: "system" });
   assert.deepEqual(readAppearancePrefs(null), DEFAULT_APPEARANCE_PREFS);
   assert.deepEqual(readAppearancePrefs(new MemoryStore()), DEFAULT_APPEARANCE_PREFS);
-  for (const bad of [null, undefined, "", "Dark", "auto", "{}"]) {
-    assert.equal(parseTheme(bad), "system");
-    assert.equal(parseAccent(bad), "vibrant");
-    assert.equal(parseOpaque(bad), false);
-  }
-  assert.equal(parseOpaque("true"), false);
-  assert.equal(parseOpaque("on"), true);
+  for (const bad of [null, undefined, "", "Dark", "auto", "{}"]) assert.equal(parseTheme(bad), "system");
+  for (const good of ["light", "dark", "system"]) assert.equal(parseTheme(good), good);
   const throwing = { getItem() { throw new Error("denied"); } };
   assert.deepEqual(readAppearancePrefs(throwing), DEFAULT_APPEARANCE_PREFS);
-});
-
-test("Focus Queue's four accent styles, in its order and with its names", () => {
-  assert.deepEqual([...ACCENT_STYLES], ["muted", "pastel", "monochrome", "vibrant"]);
-  assert.deepEqual(ACCENT_STYLES.map((s) => ACCENT_LABELS[s]), ["Muted", "Pastel", "No Color", "Vibrant"]);
-  for (const style of ACCENT_STYLES) assert.equal(parseAccent(style), style);
 });
 
 test("the theme shares the walkthrough's key, so both pickers read one value", () => {
@@ -51,15 +40,14 @@ test("the theme shares the walkthrough's key, so both pickers read one value", (
   assert.equal(storedAppearance(storage), "dark");
 });
 
-test("apply: defaults leave <html> bare; each choice sets its attribute", () => {
-  assert.deepEqual(appearanceAttributes(DEFAULT_APPEARANCE_PREFS), { "data-theme": null, "data-accent": null, "data-opaque": null });
+test("apply: System leaves <html> bare; Light and Dark set data-theme", () => {
+  assert.deepEqual(appearanceAttributes(DEFAULT_APPEARANCE_PREFS), { "data-theme": null });
   const root = new FakeRoot();
   root.setAttribute("data-theme", "dark");
-  root.setAttribute("data-accent", "muted");
   applyAppearancePrefs(DEFAULT_APPEARANCE_PREFS, root);
   assert.equal(root.attrs.size, 0);
-  applyAppearancePrefs({ theme: "light", accent: "monochrome", opaque: true }, root);
-  assert.deepEqual(Object.fromEntries(root.attrs), { "data-theme": "light", "data-accent": "monochrome", "data-opaque": "on" });
+  applyAppearancePrefs({ theme: "light" }, root);
+  assert.deepEqual(Object.fromEntries(root.attrs), { "data-theme": "light" });
   applyAppearancePrefs(DEFAULT_APPEARANCE_PREFS, null); // No document: nothing happens, nothing throws.
 });
 
@@ -69,31 +57,26 @@ test("the store saves, applies, and notifies once per real change", () => {
   const store = new AppearanceStore(storage, root);
   let calls = 0;
   const off = store.subscribe(() => { calls += 1; });
-  store.update({ accent: "pastel" });
-  store.update({ accent: "pastel" });
+  store.update({ theme: "dark" });
+  store.update({ theme: "dark" });
   assert.equal(calls, 1);
-  assert.equal(storage.getItem(ACCENT_KEY), "pastel");
-  assert.equal(root.attrs.get("data-accent"), "pastel");
-  store.update({ opaque: true, theme: "dark" });
-  assert.equal(storage.getItem(OPAQUE_KEY), "on");
+  assert.equal(storage.getItem(THEME_KEY), "dark");
   assert.equal(root.attrs.get("data-theme"), "dark");
-  // Back to the defaults: the keys go and the attributes go.
-  store.update({ accent: "vibrant", opaque: false, theme: "system" });
-  assert.equal(storage.getItem(ACCENT_KEY), null);
-  assert.equal(storage.getItem(OPAQUE_KEY), null);
+  store.update({ theme: "system" });
+  assert.equal(storage.getItem(THEME_KEY), "system");
   assert.equal(root.attrs.size, 0);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
   off();
-  store.update({ accent: "muted" });
-  assert.equal(calls, 3);
+  store.update({ theme: "light" });
+  assert.equal(calls, 2);
 });
 
 test("a storage error never throws; the choice still applies for this run", () => {
   const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); }, removeItem() { throw new Error("denied"); } };
   const root = new FakeRoot();
   const store = new AppearanceStore(broken, root);
-  store.update({ theme: "light", accent: "muted" });
-  assert.deepEqual(store.current, { theme: "light", accent: "muted", opaque: false });
+  store.update({ theme: "light" });
+  assert.deepEqual(store.current, { theme: "light" });
   assert.equal(root.attrs.get("data-theme"), "light");
 });
 
@@ -106,69 +89,40 @@ test("refresh picks up a change another window or the walkthrough wrote", () => 
   store.refresh();
   assert.equal(calls, 0);
   storage.setItem(THEME_KEY, "dark");
-  storage.setItem(ACCENT_KEY, "monochrome");
   store.refresh();
   assert.equal(calls, 1);
-  assert.deepEqual(store.current, { theme: "dark", accent: "monochrome", opaque: false });
-  assert.equal(root.attrs.get("data-accent"), "monochrome");
+  assert.deepEqual(store.current, { theme: "dark" });
+  assert.equal(root.attrs.get("data-theme"), "dark");
 });
 
-const tokensCss = () => readFileSync(new URL("../src/renderer/theme/tokens.css", import.meta.url), "utf8");
-/** Every rule whose selector names data-accent, as [selector, body]. */
-function accentRules(css) {
-  return [...css.matchAll(/([^{}]*data-accent[^{}]*)\{([^{}]*)\}/g)].map((m) => [m[1].trim(), m[2]]);
-}
-
-test("tokens.css has a block for every non-default accent in dark, OS light, and forced light, and an opaque chrome", () => {
-  const css = tokensCss();
-  const roles = ["--fq-agent-working", "--fq-agent-needs-you", "--fq-agent-review", "--fq-agent-error", "--fq-priority-critical", "--fq-priority-high",
-    "--fq-priority-medium", "--fq-status-in-progress", "--fq-status-resolved", "--fq-sync-live", "--fq-sync-down", "--fq-progress-done", "--fq-progress-active"];
-  const blockOf = (selector) => {
-    const start = css.indexOf(`${selector} {`);
-    assert.ok(start >= 0, `missing ${selector}`);
-    return css.slice(start, css.indexOf("}", start));
-  };
-  for (const style of ["muted", "pastel"]) {
-    for (const selector of [`:root[data-accent="${style}"]`, `:root[data-accent="${style}"]:not([data-theme="dark"])`, `:root[data-accent="${style}"][data-theme="light"]`]) {
-      const block = blockOf(selector);
-      for (const role of roles) assert.ok(block.includes(`${role}:`), `${selector} sets ${role}`);
-    }
-  }
-  const mono = blockOf(`:root[data-accent="monochrome"]`);
-  for (const role of roles) assert.ok(mono.includes(`${role}: var(--fq-text-muted)`), `No Color greys ${role}`);
-  assert.match(blockOf(`:root[data-opaque="on"]`), /--fq-chrome: #[0-9a-f]{6};/);
-  assert.match(blockOf(`:root[data-opaque="on"][data-theme="light"]`), /--fq-chrome: #[0-9a-f]{6};/);
-  // Vibrant is the base palette: no block may name it.
-  assert.ok(!css.includes(`data-accent="vibrant"`));
-});
-
-test("accent styles never touch the app-wide semantic colors (errors, diffs, destructive buttons)", () => {
-  const rules = accentRules(tokensCss());
-  assert.equal(rules.length, 7, "muted and pastel in three themes, plus No Color");
-  for (const [selector, body] of rules) {
-    for (const name of ["--fq-success", "--fq-warning", "--fq-danger", "--fq-success-soft", "--fq-warning-soft", "--fq-danger-soft", "--fq-accent"]) {
-      assert.ok(!new RegExp(`${name}\\s*:`).test(body), `${selector} sets ${name}`);
-    }
-  }
-});
-
-test("Vibrant looks as before: the sync and progress tokens alias the semantic colors in the base palette", () => {
-  const css = tokensCss();
-  const base = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
-  for (const [token, semantic] of [["--fq-sync-live", "success"], ["--fq-sync-degraded", "warning"], ["--fq-sync-down", "danger"], ["--fq-progress-done", "success"], ["--fq-progress-active", "warning"]]) {
-    assert.ok(base.includes(`${token}: var(--fq-${semantic});`), token);
-  }
-});
-
-test("the tab renders Focus Queue's appearance card, then the Terminal card", () => {
+test("the tab renders the theme, the queue toggles, then the Terminal card", () => {
   const html = renderToStaticMarkup(createElement(AppearanceTab, { ctx: {} }));
-  for (const text of ["Appearance", "#141816", "Light", "Dark", "System", "Muted", "Pastel", "No Color", "Vibrant", "Advanced", "Opaque backgrounds", "Terminal", "Restore default look", "Click to move the cursor"]) {
+  for (const text of ["Colors", "Light", "Dark", "System", "Task notifications", "Capacity panel", "Terminal", "Restore default look", "Click to move the cursor"]) {
     assert.ok(html.includes(text), text);
   }
-  assert.ok(html.indexOf("Opaque backgrounds") < html.indexOf("Terminal preview"), "Appearance card comes first");
-  assert.ok(!html.includes("Screen location"));
+  // The Terminal card has its own Background color; the window background choice is gone.
+  for (const gone of ["Liquid Glass", "Highlight color", "Accent colors", "Opaque backgrounds", "Advanced", "Task layout", "Task view", "Supervise panes", "Maximal", "Minimal"]) {
+    assert.ok(!html.includes(gone), gone);
+  }
+  const order = ["System", "Task notifications", "Capacity panel", "Terminal preview"].map((text) => html.indexOf(text));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "theme, then the queue toggles, then Terminal");
   // System is the default choice.
-  assert.match(html, /<button type="button" role="radio" aria-checked="true" class="on" title="Follow macOS[^"]*">System<\/button>/);
+  assert.match(html, /role="radio" aria-checked="true"[^>]*><span class="ui-segmented-label">System<\/span><\/button>/);
+});
+
+test("the queue toggles show the view preferences", (t) => {
+  const before = { ...viewPrefs.current };
+  t.after(() => viewPrefs.update({ taskNotices: before.taskNotices, capacityPanel: before.capacityPanel }));
+  /** Whether the switch for a label is on, as rendered by SettingToggle (a Radix switch named by its visible label). */
+  const on = (html, label) => checkControl(html, label)?.checked;
+  viewPrefs.update({ taskNotices: false, capacityPanel: true });
+  let html = renderToStaticMarkup(createElement(AppearanceTab, { ctx: {} }));
+  assert.equal(on(html, "Task notifications"), false);
+  assert.equal(on(html, "Capacity panel"), true);
+  viewPrefs.update({ taskNotices: true, capacityPanel: false });
+  html = renderToStaticMarkup(createElement(AppearanceTab, { ctx: {} }));
+  assert.equal(on(html, "Task notifications"), true);
+  assert.equal(on(html, "Capacity panel"), false);
 });
 
 test("terminal preview renders saved fonts, size, and line height; the menu includes every common palette", () => {
@@ -195,19 +149,19 @@ test("terminal preview renders saved fonts, size, and line height; the menu incl
 
 test("the walkthrough's theme picker reads the one appearance store, so Settings and the tour never disagree", async () => {
   const { appearancePrefs } = await import("../dist/renderer/theme/appearance-prefs.js");
-  const { Walkthrough } = await import("../dist/renderer/walkthrough/Walkthrough.js");
+  const { CardStepContent } = await import("../dist/renderer/walkthrough/Walkthrough.js");
   const { FakeBridge } = await import("./fake-bridge.mjs");
-  const render = () => renderToStaticMarkup(createElement(Walkthrough, {
-    bridge: new FakeBridge(), state: { phase: "ready", projects: [], tasks: [], subscriptionActive: true }, storage: new MemoryStore(), onFinish() {},
+  const render = () => renderToStaticMarkup(createElement(CardStepContent, {
+    step: "welcome", bridge: new FakeBridge(), state: { phase: "ready", projects: [], tasks: [], subscriptionActive: true },
   }));
-  const chosen = (html) => /<div class="tour-segmented"[^>]*>(.*?)<\/div>/.exec(html)[1].match(/aria-checked="true" class="on">(\w+)</)[1];
+  const chosen = (html) => /aria-label="Appearance"[^>]*>(.*?)<\/div>/.exec(html)[1].match(/aria-checked="true"[^>]*><span class="ui-segmented-label">(\w+)</)[1];
   const before = appearancePrefs.current.theme;
   try {
     appearancePrefs.update({ theme: "dark" });
     assert.equal(chosen(render()), "Dark");
-    appearancePrefs.update({ theme: "light", accent: "muted" });
+    appearancePrefs.update({ theme: "light" });
     assert.equal(chosen(render()), "Light");
   } finally {
-    appearancePrefs.update({ theme: before, accent: "vibrant" });
+    appearancePrefs.update({ theme: before });
   }
 });

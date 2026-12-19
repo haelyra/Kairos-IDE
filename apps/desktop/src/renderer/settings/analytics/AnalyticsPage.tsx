@@ -3,9 +3,9 @@
 // Token usage from kairosd's usage records and the providers' own transcripts; no model is called
 // to render it. The snapshot is read once when the page opens and every range is built from it,
 // so switching the range or hovering a chart never refetches.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { KairosBridge } from "../../bridge.js";
-import { Segmented } from "../primitives.js";
+import { Disclosure, PageHeader, SegmentedControl, Spinner } from "../../ui/index.js";
 import { Card, ComponentBars, DayBars, HBars, slotColor } from "./charts.js";
 import { compact, DEFAULT_RANGE, isRangeDays, localTimeZone, RANGE_OPTIONS, type RangeDays } from "./format.js";
 import { loadAnalyticsInput } from "./load.js";
@@ -13,9 +13,9 @@ import { actualLabel, buildAnalytics, cachedLabel, callsLabel, dayHasTokens, typ
 import { remoteHost } from "@kairos/domain/host";
 // analytics.css is loaded by styles.ts.
 
-export const SESSIONS_NOTE = "Per-agent usage needs the next kairosd update.";
-export const STEPS_NOTE = "Per-step usage needs the next kairosd update.";
-export const USAGE_NOTE = "App step usage needs the next Kairos update.";
+export const SESSIONS_NOTE = "Per-agent usage needs the updated Kairos service.";
+export const STEPS_NOTE = "Per-step usage needs the updated Kairos service.";
+export const USAGE_NOTE = "App step usage needs the updated Kairos service.";
 
 /** What the page shows before the snapshot arrives: every section in its empty state. */
 export function emptyInput(now: number, timeZone: string): AnalyticsInput {
@@ -43,29 +43,28 @@ const RANGE_CHOICES = RANGE_OPTIONS.map((n) => ({ value: String(n), label: n ===
 
 export function AnalyticsView(props: { model: AnalyticsModel; loading: boolean; range: RangeDays; onRange(next: RangeDays): void; onClose(): void }) {
   const { model, range } = props;
+  // The page takes focus when it opens (not its back button, whose tooltip would cover the header).
+  const pageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { pageRef.current?.focus({ preventScroll: true }); }, []);
   return (
-    <div className="analytics-page" role="region" aria-label="Token analytics">
-      <header className="analytics-header">
-        <button type="button" className="settings-back" aria-label="Back to settings" title="Back to settings" onClick={props.onClose}>‹</button>
-        <h1>Token analytics</h1>
-        {props.loading ? <span className="analytics-spinner" role="progressbar" aria-label="Loading" /> : null}
-        <span className="analytics-spacer" />
-        <Segmented label="Range" value={String(range)} choices={RANGE_CHOICES}
-          onChange={(next) => { const n = Number(next); if (isRangeDays(n)) props.onRange(n); }} />
-      </header>
+    <div className="analytics-page" role="region" aria-label="Token analytics" tabIndex={-1} ref={pageRef}>
+      <PageHeader className="analytics-header" title="Token analytics" backLabel="Back to settings" onBack={props.onClose}
+        actions={<SegmentedControl ariaLabel="Range" value={String(range)} options={RANGE_CHOICES} onValueChange={(next) => { const n = Number(next); if (isRangeDays(n)) props.onRange(n); }} />}>
+        {props.loading ? <Spinner label="Loading" /> : null}
+      </PageHeader>
       <div className="analytics-scroll">
         <div className="analytics-column">
-          <Explanation />
-          <p className="analytics-caption">
-            Snapshot taken when opened. Reopen to update. Days follow your {remoteHost()}'s time zone; 1 day means today. Calls show reported usage / attempts; attempts without reports may have failed or been stopped.
-          </p>
           <SummaryTiles model={model} range={range} />
+          <p className="analytics-caption">
+            Snapshot taken when opened; reopen to update. Days follow your {remoteHost()}&apos;s time zone. Calls show reported usage / attempts; attempts without reports may have failed or been stopped.
+          </p>
           <AgentDaily model={model} range={range} />
           <StepDaily model={model} range={range} />
           <QChatUsage model={model} range={range} />
           <PerAgent model={model} range={range} />
           <ContextBreakdown model={model} range={range} />
           <Components model={model} range={range} />
+          <Explanation />
           <Footer model={model} />
         </div>
       </div>
@@ -91,9 +90,10 @@ function stepsNote(model: AnalyticsModel): string | null {
   return null;
 }
 
+/** The terms the charts use, collapsed under the charts. */
 function Explanation() {
   return (
-    <Card title="Where these numbers come from">
+    <Disclosure className="analytics-explanation" summary="Where these numbers come from">
       <dl className="analytics-sources">
         <dt>Actual</dt>
         <dd>Tokens the provider reported. Agent sessions come from Claude and Codex transcripts on this {remoteHost()}; app steps come from each model call's usage report. Actual counts include cached tokens the model re-reads on every turn.</dd>
@@ -102,7 +102,7 @@ function Explanation() {
         <dt>CLI prompt &amp; other</dt>
         <dd>Actual input minus Kairos text: the CLI's own system prompt, tool definitions, and instruction files Kairos does not measure.</dd>
       </dl>
-    </Card>
+    </Disclosure>
   );
 }
 
@@ -120,14 +120,14 @@ function SummaryTiles({ model, range }: SectionProps) {
   const r = model.ranges[range];
   const agents = model.sessionsState === "ready";
   const steps = model.usageState === "full" || model.usageState === "legacy";
-  const missing = model.sessionsState === "unavailable" ? "Needs the next kairosd update" : "Transcripts unavailable";
+  const missing = model.sessionsState === "unavailable" ? "Needs the updated Kairos service" : "Transcripts unavailable";
   return (
     <div className="analytics-tiles">
       <Tile title={`Agent tokens · ${range}d`} value={agents ? compact(r.agentTotal) : "—"} detail={agents ? `${r.agents.length} active agents` : missing} />
       <Tile title={`Average per agent · ${range}d`} value={agents ? compact(r.agentAverage) : "—"} detail={agents ? `Last 12 months: ${compact(model.yearAverage)}` : missing} />
       <Tile title="Average starting context" value={agents ? compact(model.averageStart) : "—"} detail="First model turn of an agent, last 12 months" />
       <Tile title={`App model calls · ${range}d`} value={steps ? compact(r.stepTotal) : "—"} detail="Development steward, contract generator" />
-      <Tile title={`QChat · ${range}d`} value={model.usageState === "full" ? compact(r.qchatTotal) : "—"} detail={model.usageState === "full" ? qchatTileDetail(r.qchat) : "Needs the next kairosd update"} />
+      <Tile title={`Queue chat · ${range}d`} value={model.usageState === "full" ? compact(r.qchatTotal) : "—"} detail={model.usageState === "full" ? qchatTileDetail(r.qchat) : "Needs the updated Kairos service"} />
     </div>
   );
 }
@@ -163,24 +163,24 @@ export function qchatTileDetail(rows: readonly StepRow[]): string {
   return total > 0 ? `${count} · watcher ${Math.round((watch * 100) / total)}%` : count;
 }
 
-/** KAI-180: QChat's tokens by mode: the watcher, the Orchestrator chat, and the App assistant. */
+/** KAI-180: Queue chat's tokens by mode: the watcher, the Orchestrator chat, and the App assistant. */
 function QChatUsage({ model, range }: SectionProps) {
   const r = model.ranges[range];
   const note = model.usageState === "legacy" ? STEPS_NOTE : stepsNote(model);
   const reported = r.qchat.some((row) => row.attempts > 0);
   return (
-    <Card title="QChat usage" subtitle="Actual tokens for each QChat turn, by who started it.">
+    <Card title="Queue chat usage" subtitle="Actual tokens for each Queue chat turn, by who started it.">
       {note !== null ? <Note text={note} /> : (
         <>
-          {!dayHasTokens(r.qchatDaily) ? <Empty text={reported ? "No reported QChat tokens in this range." : "No QChat turns in this range."} /> : <DayBars stack={r.qchatDaily} height={200} label="Daily QChat usage" />}
+          {!dayHasTokens(r.qchatDaily) ? <Empty text={reported ? "No reported Queue chat tokens in this range." : "No Queue chat turns in this range."} /> : <DayBars stack={r.qchatDaily} height={200} label="Daily Queue chat usage" />}
           <StepRows rows={r.qchat} first="Mode" unit="turn" total={r.qchatTotal} />
           <p className="analytics-caption">
-            Watcher (experimental): Orchestrator turns Kairos starts when a supervised agent stops. Orchestrator: turns you send in the Orchestrator tab or a task chat. App assistant: QChat's other tabs. A stopped turn counts what its provider reported before it stopped.
+            Watcher (experimental): Orchestrator turns Kairos starts when a supervised agent stops. Orchestrator: turns you send in Queue chat's Orchestrator mode or a task chat. App assistant: turns in Queue chat's App assistant tabs. A stopped turn counts what its provider reported before it stopped.
           </p>
           {r.qchatBreakdown.rows.length > 0 ? (
             <>
               <h3 className="analytics-h3">Average prompt per turn</h3>
-              <HBars chart={r.qchatBreakdown} rowHeight={30} label="QChat: average prompt per turn" />
+              <HBars chart={r.qchatBreakdown} rowHeight={30} label="Queue chat: average prompt per turn" />
               <p className="analytics-caption">A turn's input adds up every model call in its tool loop, so "other" includes the conversation the model re-reads on each call.</p>
             </>
           ) : null}
@@ -331,7 +331,7 @@ function Components({ model, range }: SectionProps) {
 function Footer({ model }: { model: AnalyticsModel }) {
   return (
     <footer className="analytics-footer">
-      <span>kairosd usage_events{model.sessionsState === "ready" ? ` · ${model.filesRead.toLocaleString("en-US")} transcript files read` : ""} · {model.timeZone}</span>
+      <span>Usage events from the Kairos service{model.sessionsState === "ready" ? ` · ${model.filesRead.toLocaleString("en-US")} transcript files read` : ""} · {model.timeZone}</span>
       {model.dataQuality.map((n) => <span key={n}>{n}</span>)}
     </footer>
   );

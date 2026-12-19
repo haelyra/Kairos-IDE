@@ -30,7 +30,7 @@ Pair from the icon, not the browser tab: on an iPhone the two do not share their
 
 ## Native iPhone app
 
-You build the app on your Mac and install it on your own phone, which needs iOS 17 or later.
+You build the app on your Mac and install it on your own phone, which needs iOS 17.5 or later.
 
 **Prepare the Mac once**
 

@@ -7,20 +7,18 @@
 // reports: their KSP rows have no remote access), so the phone shows the ones it can read.
 import { useEffect, useMemo, useState } from "react";
 import { joinDisplayParts } from "@kairos/domain/format-status";
-import { KIND_COLORS } from "@kairos/domain/schedule";
 import type { KairosBridge } from "../bridge.js";
 import { useNow } from "../hooks.js";
 import { useScheduleSnapshot } from "../schedule/entry.js";
 import { LIST_PARAMS } from "../api/schedule.js";
 import { scheduleModelFor, type ScheduleModel } from "../schedule/model.js";
 import { Empty } from "./common.js";
+import { Badge, Banner, Button, Spinner } from "../ui/index.js";
 import {
   buildItems, groupByDay, intervalText, KIND_INFO, OUTCOME_INFO, pastItems, repeatsText, RESUME_ACTION_LABEL, targetText, timeText, upcomingItems,
   type PastItem, type UpcomingItem,
 } from "./schedule-list.js";
 import { remoteHost } from "@kairos/domain/host";
-
-const BUILD_COLOR = KIND_COLORS.build;
 
 export function ScheduleScreen(props: {
   bridge: KairosBridge;
@@ -43,17 +41,13 @@ export function ScheduleScreen(props: {
   const builds = useMemo(() => buildItems(data, now), [data, now]);
   const [openId, setOpenId] = useState<string | null>(null);
   const toggle = (id: string) => setOpenId((was) => (was === id ? null : id));
-  const count = snap.scheduledCount;
 
   return (
     <div className="m-screen m-schedule">
-      <div className="m-schedule-head">
-        <span className="m-schedule-count">{count} scheduled {count === 1 ? "job" : "jobs"}</span>
-        <button type="button" className="m-schedule-reload" onClick={() => model.reload()} aria-label="Reload scheduled jobs">Reload</button>
-      </div>
-      {data.unsupported ? <div className="banner" role="note">This kairosd has no schedules. Update Kairos to use them.</div> : null}
-      {data.error !== null ? <div className="banner bad" role="alert">{data.error}</div> : null}
-      {snap.truncated ? <div className="banner" role="note">Showing the soonest {LIST_PARAMS.limit} schedules.</div> : null}
+      {data.unsupported ? <Banner role="note">Schedules need the updated Kairos service on the {remoteHost()}.</Banner> : null}
+      {/* The list follows kairosd's events, so reading it again is only needed after a failure. */}
+      {data.error !== null ? <Banner role="alert" tone="danger" actions={<Button variant="link" onClick={() => model.reload()}>Retry</Button>}>{data.error}</Banner> : null}
+      {snap.truncated ? <Banner role="note">Showing the soonest {LIST_PARAMS.limit} schedules.</Banner> : null}
       {!data.loaded ? <div className="muted">Loading…</div> : null}
       {data.loaded && upcoming.length === 0 && past.length === 0 && builds.length === 0 && !data.unsupported ? (
         <Empty>Nothing scheduled. Schedule an agent from New task, run <code>kairos schedule add</code>, or turn on a scheduled report in Settings on the {remoteHost()}.</Empty>
@@ -65,8 +59,8 @@ export function ScheduleScreen(props: {
             <div key={b.id} className="m-schedule-row">
               <div className="m-schedule-summary m-schedule-build">
                 <span className="m-schedule-main">
-                  <span className="m-schedule-title"><span className="m-schedule-kind" style={{ background: BUILD_COLOR, opacity: b.running ? 1 : 0.7 }}>{b.state}</span> {b.title}</span>
-                  <span className="m-schedule-meta">{joinDisplayParts([b.when, b.who])}</span>
+                  <span className="m-schedule-title">{b.running ? <Spinner className="m-schedule-spinner" /> : null}{b.title}</span>
+                  <span className="m-schedule-meta">{joinDisplayParts([b.state, b.when, b.who])}</span>
                   {b.why !== "" ? <span className="m-schedule-meta">{b.why}</span> : null}
                 </span>
               </div>
@@ -93,11 +87,6 @@ export function ScheduleScreen(props: {
   );
 }
 
-function KindBadge(props: { kind: UpcomingItem["kind"] }) {
-  const info = KIND_INFO[props.kind];
-  return <span className="m-schedule-kind" style={{ background: info.color }} title={info.explanation}>{info.label}</span>;
-}
-
 function UpcomingRow(props: { item: UpcomingItem; open: boolean; onToggle: () => void; model: ScheduleModel; actionsEnabled: boolean; actionsNote: string | null }) {
   const { item } = props;
   const s = item.schedule;
@@ -117,8 +106,8 @@ function UpcomingRow(props: { item: UpcomingItem; open: boolean; onToggle: () =>
       <button type="button" className="m-schedule-summary" aria-expanded={props.open} onClick={props.onToggle}>
         <span className="m-schedule-time">{timeText(item.atMs)}</span>
         <span className="m-schedule-main">
-          <span className="m-schedule-title"><KindBadge kind={item.kind} /> {item.title}</span>
-          <span className="m-schedule-meta">{joinDisplayParts([...(item.taskKey !== null ? [item.taskKey] : []), ...(resume ? [RESUME_ACTION_LABEL] : []), ...(repeats !== null ? [repeats] : [])])}</span>
+          <span className="m-schedule-title">{item.title}</span>
+          <span className="m-schedule-meta" title={KIND_INFO[item.kind].explanation}>{joinDisplayParts([KIND_INFO[item.kind].label, ...(item.taskKey !== null ? [item.taskKey] : []), ...(resume ? [RESUME_ACTION_LABEL] : []), ...(repeats !== null ? [repeats] : [])])}</span>
         </span>
       </button>
       {props.open ? (
@@ -134,10 +123,10 @@ function UpcomingRow(props: { item: UpcomingItem; open: boolean; onToggle: () =>
           </dl>
           {s !== null ? <p className="m-schedule-prompt">{s.prompt}{s.prompt_truncated ? "…" : ""}</p> : null}
           {s !== null && s.state === "pending" ? (props.actionsEnabled
-            ? <button type="button" className="danger" onClick={() => void cancel()} disabled={busy}>{busy ? "Cancelling…" : "Cancel schedule"}</button>
+            ? <Button variant="danger" onClick={() => void cancel()} disabled={busy}>{busy ? "Cancelling…" : "Cancel schedule"}</Button>
             : props.actionsNote !== null ? <p className="m-access-note">Cancel schedule: {props.actionsNote}</p> : null) : null}
-          {s === null ? <p className="muted">Change a report's time in Settings › Reports on the {remoteHost()}, or drag it on the {remoteHost()}'s schedule.</p> : null}
-          {message !== null ? <div className="banner bad" role="alert">{message}</div> : null}
+          {s === null ? <p className="muted">Change a report's time in Settings › General › Reports on the {remoteHost()}, or drag it on the {remoteHost()}'s schedule.</p> : null}
+          {message !== null ? <Banner role="alert" tone="danger">{message}</Banner> : null}
         </div>
       ) : null}
     </div>
@@ -152,8 +141,10 @@ function PastRow(props: { item: PastItem; open: boolean; onToggle: () => void })
       <button type="button" className="m-schedule-summary" aria-expanded={props.open} onClick={props.onToggle}>
         <span className="m-schedule-time">{timeText(item.atMs)}</span>
         <span className="m-schedule-main">
-          <span className="m-schedule-title"><span className="m-schedule-outcome" style={{ color: outcome.color, borderColor: outcome.color }} title={outcome.explanation}>{outcome.label}</span> {item.title}</span>
-          <span className="m-schedule-meta">{joinDisplayParts([KIND_INFO[item.kind].label, ...(item.taskKey !== null ? [item.taskKey] : []), ...(item.resume ? [RESUME_ACTION_LABEL] : [])])}</span>
+          {/* Titles keep one column with the upcoming jobs. Most runs complete, so only another outcome
+              (failed, skipped, interrupted) gets a badge, leading the line under the title; the details say Completed. */}
+          <span className="m-schedule-title">{item.title}</span>
+          <span className="m-schedule-meta">{item.outcome !== "completed" ? <><Badge className="m-schedule-kind" tone={outcome.tone} dot title={outcome.explanation}>{outcome.label}</Badge> </> : null}{joinDisplayParts([KIND_INFO[item.kind].label, ...(item.taskKey !== null ? [item.taskKey] : []), ...(item.resume ? [RESUME_ACTION_LABEL] : [])])}</span>
         </span>
       </button>
       {props.open ? (

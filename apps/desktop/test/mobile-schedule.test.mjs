@@ -13,7 +13,7 @@ import { demoBridge } from "../dist/renderer/mobile/demo-bridge.js";
 import { demoDrafts, demoSchedules } from "../dist/renderer/mobile/demo-data.js";
 import { MOBILE_PARITY } from "../dist/renderer/mobile/parity.js";
 import { dayLabel, groupByDay, intervalText, pastItems, reportScheduleTitle, targetText, timeText, upcomingItems } from "../dist/renderer/mobile/schedule-list.js";
-import { ScheduleModel } from "../dist/renderer/schedule/model.js";
+import { ScheduleModel, scheduleModelFor } from "../dist/renderer/schedule/model.js";
 import { FakeBridge } from "./fake-bridge.mjs";
 import { THIS_HOST } from "@kairos/domain/host";
 
@@ -53,19 +53,20 @@ test("list helpers: Today, Tomorrow, then dates; Focus Queue's interval text; ti
   assert.match(targetText(schedules[2]), /^PWA install · Codex · session 019a7c4e$/);
 });
 
-test("the screen lists upcoming jobs by day with time, kind badge, title, task key, and the resume label; past runs carry outcomes", async () => {
+test("the screen lists upcoming jobs by day as plain rows: time, title, and a meta line with the type, task key, and the resume label; past runs carry outcomes", async () => {
   const { bridge, model } = await loadedStore();
   const html = renderToStaticMarkup(createElement(ScheduleScreen, { bridge, model, actionsEnabled: true, now: NOW }));
-  assert.match(html, /3 scheduled jobs/);
+  assert.doesNotMatch(html, /scheduled jobs?</, "the top bar's Schedule button carries the count");
   assert.match(html, /<section class="m-schedule-day" aria-label="Today"><h3>Today<\/h3>/);
   assert.match(html, /<section class="m-schedule-day" aria-label="Tomorrow"><h3>Tomorrow<\/h3>/);
-  assert.match(html, /class="m-schedule-kind"[^>]*>Timer<\/span> Workspace cleanup/);
-  assert.match(html, /class="m-schedule-kind"[^>]*>Repeat<\/span> Nightly gateway check/);
-  assert.match(html, /KAI-094 · every day/);
+  assert.match(html, /<span class="m-schedule-title">Workspace cleanup<\/span><span class="m-schedule-meta"[^>]*>Timer · KAI-088</, "the type is muted meta text, not a chip");
+  assert.match(html, /<span class="m-schedule-title">Nightly gateway check<\/span>/);
+  assert.match(html, /Repeat · KAI-094 · every day/);
   assert.match(html, /KAI-097 · Resume existing agent/);
   assert.match(html, /Past runs/);
-  assert.match(html, />Completed<\/span> Sidebar reorder tests/);
-  assert.match(html, />Failed<\/span> Ping the gateway agent/);
+  assert.match(html, /m-schedule-title">Sidebar reorder tests<\/span><span class="m-schedule-meta">Timer/, "a completed run carries no badge; completing is the usual outcome");
+  assert.match(html, /m-schedule-title">Ping the gateway agent<\/span><span class="m-schedule-meta"><span[^>]*>(<span[^>]*><\/span>)?Failed<\/span> /);
+  assert.match(html, /data-tone="danger"[^>]*><span class="ui-dot" aria-hidden="true"><\/span>Failed<\/span>/, "a failed run takes the danger tone; a completed one stays neutral");
   assert.doesNotMatch(html, /Cancel schedule/, "details stay closed until a tap");
   model.dispose();
 });
@@ -75,7 +76,7 @@ test("an older kairosd, a failed read, and a truncated list each say so", async 
   const oldModel = new ScheduleModel(older, { delay: async () => {} });
   oldModel.attach();
   await settle();
-  assert.match(renderToStaticMarkup(createElement(ScheduleScreen, { bridge: older, model: oldModel, actionsEnabled: false, now: NOW })), /This kairosd has no schedules/);
+  assert.match(renderToStaticMarkup(createElement(ScheduleScreen, { bridge: older, model: oldModel, actionsEnabled: false, now: NOW })), new RegExp(String.raw`Schedules need the updated Kairos service on the ${THIS_HOST}\.`));
   oldModel.dispose();
 
   const failing = new FakeBridge();
@@ -83,7 +84,7 @@ test("an older kairosd, a failed read, and a truncated list each say so", async 
   const failModel = new ScheduleModel(failing, { delay: async () => {} });
   failModel.attach();
   await settle();
-  assert.match(renderToStaticMarkup(createElement(ScheduleScreen, { bridge: failing, model: failModel, actionsEnabled: false, now: NOW })), new RegExp(String.raw`role="alert">Not connected to your ${THIS_HOST}<`));
+  assert.match(renderToStaticMarkup(createElement(ScheduleScreen, { bridge: failing, model: failModel, actionsEnabled: false, now: NOW })), new RegExp(String.raw`role="alert"><span data-slot="status-dot" data-tone="danger"[^>]*><\/span><div class="ui-banner-body"><div class="ui-banner-text">Not connected to your ${THIS_HOST}<`));
   failModel.dispose();
 
   const { bridge, model } = await loadedStore({ ...demoSchedules(NOW), truncated: true });
@@ -103,14 +104,24 @@ test("the demo bridge answers schedule.list and refuses cancel; the shell's Task
   await assert.rejects(bridge.ksp.call("report.list", {}), (e) => e.code === "E_DEMO");
   const model = new ListModel(bridge);
   await model.load();
+  const before = renderToStaticMarkup(createElement(MobileShell, { bridge, model, selectedAgentId: null, onOpenAgent() {}, onCloseAgent() {}, drafts: demoDrafts(), demo: true, initialTab: "tasks" }));
+  assert.match(before, /<button data-slot="icon-button"[^>]*aria-label="Schedule" aria-pressed="false" class="[^"]*m-top-schedule"/, "no count before the schedule loads");
+  assert.doesNotMatch(before, /m-top-schedule[^>]*>(?:(?!<\/button>).)*data-slot="badge"/s);
+  const schedules = scheduleModelFor(bridge);
+  schedules.attach();
+  await settle();
+  const scheduled = schedules.getSnapshot().scheduledCount;
+  assert.ok(scheduled > 0, "the demo has scheduled jobs");
   const tasks = renderToStaticMarkup(createElement(MobileShell, { bridge, model, selectedAgentId: null, onOpenAgent() {}, onCloseAgent() {}, drafts: demoDrafts(), demo: true, initialTab: "tasks" }));
-  assert.match(tasks, /<button class="m-top-gear m-top-schedule" aria-pressed="false" aria-label="Open schedule, \d+ scheduled">/);
+  // A toggle with a fixed name and the count on its icon; pressed says whether Schedule is open.
+  assert.match(tasks, new RegExp(`<button data-slot="icon-button"[^>]*aria-label="Schedule, ${scheduled} scheduled" aria-pressed="false" class="[^"]*m-top-schedule"[^>]*>(?:(?!</button>).)*<span data-slot="badge" data-tone="neutral"[^>]*>${scheduled}</span></button>`, "s"));
   const onAgent = renderToStaticMarkup(createElement(MobileShell, { bridge, model, selectedAgentId: null, onOpenAgent() {}, onCloseAgent() {}, drafts: demoDrafts(), demo: true, initialTab: "agent" }));
   assert.doesNotMatch(onAgent, /m-top-schedule/, "only the Tasks tab carries it");
   const open = renderToStaticMarkup(createElement(MobileShell, { bridge, model, selectedAgentId: null, onOpenAgent() {}, onCloseAgent() {}, drafts: demoDrafts(), demo: true, initialTab: "tasks", initialSchedule: true }));
   assert.match(open, /<span class="m-top-title">Schedule<\/span>/);
   assert.match(open, /class="m-screen m-schedule"/);
-  assert.match(open, /aria-label="Close schedule"/);
+  assert.match(open, new RegExp(`aria-label="Schedule, ${scheduled} scheduled" aria-pressed="true"`), "the same name, pressed");
+  assert.doesNotMatch(open, /Close schedule|Open schedule/);
 });
 
 // KAI-246: this Mac's heavy builds.
@@ -129,8 +140,8 @@ test("the phone lists the Mac's builds above the schedule", async () => {
   const { bridge, model } = await loadedStore({ schedules: [], runs: [], now: buildAt(NOW), truncated: false, builds: [build(), queuedDrain()] });
   const html = renderToStaticMarkup(createElement(ScheduleScreen, { bridge, model, actionsEnabled: true, now: NOW }));
   assert.match(html, new RegExp(String.raw`Builds on your ${THIS_HOST}`));
-  assert.match(html, /Running<\/span> KAI-236 iPhone app build/);
-  assert.match(html, /Next<\/span> Drain/);
+  assert.match(html, /<span data-slot="spinner"[^>]*><\/span>KAI-236 iPhone app build<\/span><span class="m-schedule-meta">Running · /, "a running build spins; its state is meta text");
+  assert.match(html, /<span class="m-schedule-title">Drain<\/span><span class="m-schedule-meta">Next · /);
   assert.match(html, /Claude: Lane A/);
   assert.doesNotMatch(html, /Nothing scheduled/);
 });

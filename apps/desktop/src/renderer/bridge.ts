@@ -64,12 +64,10 @@ export interface KairosBridge {
   /**
    * KAI-119 (outline 3.4): the compact queue window. Optional: only the desktop shell has
    * windows. `openCompactQueue` works from the workbench; `focusWorkbench` from the compact queue.
-   * KAI-223: `setGlass` puts the native Liquid Glass behind the caller's own window, or removes it.
    */
   windows?: {
     openCompactQueue(): Promise<void>;
     focusWorkbench(): Promise<void>;
-    setGlass?(on: boolean): Promise<void>;
   };
   accounts?: {
     status(provider: "claude" | "codex" | "kimi" | "copilot" | "gemini" | "antigravity" | "github"): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>;

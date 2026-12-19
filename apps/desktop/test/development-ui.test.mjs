@@ -14,10 +14,12 @@ import { ProcessOff } from "../dist/renderer/development/ProcessTab.js";
 import { ProcessBoard } from "../dist/renderer/development/ProcessView.js";
 import { developmentFor } from "../dist/renderer/development/model.js";
 import { ReviewBarView } from "../dist/renderer/development/viewer-bar.js";
-import { StepChip, WaitsOnLine, PhaseHeading, linkMenuItems } from "../dist/renderer/development/queue-hooks.js";
-import { layoutProjectMap } from "../dist/renderer/development/panels.js";
+import { DependenciesForm, LinkStepForm, StepChip, WaitsOnLine, PhaseHeading, linkMenuItems } from "../dist/renderer/development/queue-hooks.js";
+import { ProjectMapView, layoutProjectMap } from "../dist/renderer/development/panels.js";
+import { ContractsCard, contractActions, documentInfoItems, stepMenuItems } from "../dist/renderer/development/parts.js";
+import { taskStatusTone } from "../dist/renderer/queue/queue-view.js";
 import {
-  OFF_TEXT, artifactState, contractForPath, contractOpenPath, linkOp, looseModuleTaskKeys, markIncompleteOp, markerAdvanceOp, moduleLinkOp, moduleTaskKeys, nextForYou, stepChipLabel,
+  CONTRACTS_FOOTNOTE, NO_MODULES_TEXT, OFF_TEXT, OVERDUE_TEXT, artifactState, contractForPath, contractOpenPath, linkOp, looseModuleTaskKeys, markIncompleteOp, markerAdvanceOp, moduleLinkOp, moduleTaskKeys, nextForYou, stepChipLabel,
 } from "../dist/renderer/development/view.js";
 import { PANEL_COMPONENTS } from "../dist/renderer/workbench/PanelViews.js";
 import { PANEL_KINDS, defaultTitle, panelId, parseParams } from "../dist/renderer/workbench/panels.js";
@@ -82,28 +84,26 @@ function boardCtx(dev, model) {
 
 // ------------------------------------------------- Process in the toolbar
 
-test("the rail shows Focus and Completed (Archived is in their right-click menu); Process is a toolbar button beside the mode switcher", async () => {
+test("the rail shows open tasks with no list switch; Process is not a toolbar button", async () => {
   const { bridge, model } = await loaded();
   const html = renderToStaticMarkup(createElement(QueueRail, { bridge, model, intents: noIntents, selectedAgentId: null }));
   assert.doesNotMatch(html, />Process</);
-  const focus = html.indexOf(">Focus "), completed = html.indexOf(">Completed");
-  assert.ok(focus > 0 && completed > focus, "Focus, then Completed");
-  assert.doesNotMatch(html, />Archived/, "Archived is not a tab until chosen from the right-click menu");
-  assert.match(html, /role="tab" aria-selected="true"[^>]*>Focus /, "Focus stays a selected tab");
+  assert.doesNotMatch(html, />Completed<|>Archived</, "completed and archived tasks are in the List options menu");
 
-  const bar = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "supervise", onMode: () => {}, onReset: () => {}, onProcess: () => {}, processDisabled: false }));
-  const segmented = bar.indexOf('role="radiogroup"');
-  assert.ok(bar.indexOf('>Process<span class="wb-experimental">Experimental</span></button>') > segmented, "the Process button follows the mode switcher and says it is experimental");
-  // Without a selected project the button is disabled, like the process.open command.
-  const disabled = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "supervise", onMode: () => {}, onReset: () => {}, onProcess: () => {}, processDisabled: true }));
-  assert.match(disabled, /<button type="button" class="chrome"[^>]*disabled=""[^>]*>Process</);
+  // The Process view opens from the View menu (experimental, ⇧⌘D) and the process.open command, not the mode switcher.
+  const bar = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "supervise", onMode: () => {}, onReset: () => {} }));
+  assert.match(bar, /aria-label="Work mode"/);
+  assert.doesNotMatch(bar, /Process/);
 });
 
 test("off, the Process view shows Focus Queue's text and Enable; Enable sends set_enabled true", async () => {
   const { bridge, dev } = await loaded({ get: devGet(processFixture({ enabled: false })) });
   const html = renderToStaticMarkup(createElement(ProcessOff, { dev, snap: dev.current, projectName: "Kairos" }));
-  assert.ok(html.includes(OFF_TEXT.replace(/→/g, "→")), "the off text");
-  assert.match(html, />Enable development process</);
+  assert.ok(html.includes(OFF_TEXT), "the off text");
+  // Help is one sentence each, about what the user can do.
+  for (const text of [OFF_TEXT, CONTRACTS_FOOTNOTE, NO_MODULES_TEXT]) assert.doesNotMatch(text, /[.!?]\s+\S/, `one sentence: ${text}`);
+  // The heading names the process, so the button says Enable and fits a narrow panel; its accessible name stays whole.
+  assert.match(html, /aria-label="Enable development process for Kairos"[^>]*>(<span[^>]*>)?Enable</);
 
   await dev.mutate({ kind: "set_enabled", enabled: true }, "Enabling…");
   const [call] = mutateCalls(bridge);
@@ -152,7 +152,7 @@ test("a refused mutation shows Focus Queue's message without the error code", as
   assert.equal(dev.current.message, "Accept the criteria of M1 first.");
 });
 
-test("artifact chips: checked, exists, or missing, with matching classes in the full view", async () => {
+test("artifact chips: checked, exists, or missing, with matching states in the full view", async () => {
   const artifacts = [
     { artifact: "concept.md", file: "concept.md", step_id: "concept", exists: true, checked: true },
     { artifact: "research.md", file: "research.md", step_id: "research", exists: true, checked: false },
@@ -161,9 +161,9 @@ test("artifact chips: checked, exists, or missing, with matching classes in the 
   assert.deepEqual(artifacts.map(artifactState), ["checked", "exists", "missing"]);
   const { dev, model } = await loaded({ get: devGet(processFixture(), { artifacts }) });
   const html = renderToStaticMarkup(createElement(ProcessBoard, { ctx: boardCtx(dev, model), maximized: true }));
-  assert.match(html, /class="dev-chip doc checked"[^>]*>[\s\S]*?concept\.md/);
-  assert.match(html, /class="dev-chip doc exists"[^>]*>[\s\S]*?research\.md/);
-  assert.match(html, /class="dev-chip doc missing" disabled=""[^>]*>[\s\S]*?prd\.md/);
+  assert.match(html, /data-variant="ghost"[^>]*data-artifact="concept\.md" data-artifact-state="checked"[^>]*>[\s\S]*?concept\.md/);
+  assert.match(html, /data-variant="ghost"[^>]*data-artifact="research\.md" data-artifact-state="exists"[^>]*>[\s\S]*?research\.md/);
+  assert.match(html, /data-variant="ghost"[^>]*disabled=""[^>]*data-artifact="prd\.md" data-artifact-state="missing"[^>]*>[\s\S]*?prd\.md/);
   // Next for you: the existing, unchecked document comes first.
   assert.equal(nextForYou(devGet(processFixture(), { artifacts }), null).title, "Review research.md");
 });
@@ -233,10 +233,11 @@ test("the full view lists the phase's steps as lanes with linked task chips and 
   assert.match(html, /aria-label="Outside the process"/);
   // Steps phases show lanes; the module cards belong to the Modules phase only.
   assert.doesNotMatch(html, /class="dev-modules-phase"/);
-  assert.match(html, />Expand to grid</);
+  // The grid toggle keeps one label; aria-pressed says whether the grid is on.
+  assert.match(html, /aria-pressed="false" title="[^"]*"><span class="ui-button-label">Grid<\/span>/);
   const grid = renderToStaticMarkup(createElement(ProcessBoard, { ctx, maximized: true, initialGrid: true }));
   assert.match(grid, /class="dev-lanes grid"/);
-  assert.match(grid, />Side by side</);
+  assert.match(grid, /aria-pressed="true" title="[^"]*"><span class="ui-button-label">Grid<\/span>/);
 });
 
 test("the Modules phase shows one card per module in review order, its tasks as rows, and the sequential wait (canvas fb-3)", async () => {
@@ -257,15 +258,23 @@ test("the Modules phase shows one card per module in review order, its tasks as 
   const ctx = boardCtx(dev, model);
   const html = renderToStaticMarkup(createElement(ProcessBoard, { ctx, maximized: true }));
   assert.match(html, /class="dev-modules-phase"/);
-  // Real-app check: an earlier phase left open is overdue, not done; the view follows the current phase.
-  assert.match(html, /class="dev-tl overdue"[^>]*>\s*<button[^>]*aria-label="View Planning steps"/);
-  assert.match(html, /class="dev-tl current viewed"[^>]*>\s*<button[^>]*aria-label="View Modules steps"/);
+  // Real-app check: an earlier phase left open is overdue, not done, and its caption says so; the view follows the current phase.
+  // The phase buttons are named by their visible text (no aria-label).
+  assert.match(html, new RegExp(`class="dev-tl overdue"><button type="button" class="dev-tl-main" aria-pressed="false">[\\s\\S]*?<span class="dev-tl-name">Planning</span><span class="dev-caption">${OVERDUE_TEXT} · 0/\\d+ steps accepted`));
+  assert.match(html, /class="dev-tl current viewed"><button type="button" class="dev-tl-main" aria-pressed="true">[\s\S]*?<span class="dev-tl-name">Modules<\/span><span class="dev-caption">\d+\/\d+ steps accepted/);
+  assert.equal(html.split(OVERDUE_TEXT).length - 1, 2, "Planning and Phase 0 are not finished; the current and later phases say nothing");
+  assert.doesNotMatch(html, /class="dev-tl-main"[^>]*aria-label/);
   assert.doesNotMatch(html, /class="dev-tl done/);
+  // The module track is one image with a text alternative, not a list of empty items.
+  assert.match(html, /<div class="dev-module-track" role="img" aria-label="[^"]+, step \d of 5"><span/);
+  assert.doesNotMatch(html, /<ol class="dev-module-track"/);
+  // The module's Tasks toggle is a disclosure: its chevron points down while aria-expanded is true.
+  assert.match(html.slice(html.indexOf('data-module-id="m1"')), /aria-expanded="true"[^>]*><svg[^>]*class="lucide lucide-chevron-down"[^>]*>[\s\S]*?Tasks \(2\)/);
   assert.doesNotMatch(html, /class="dev-lanes( grid)?"/, "no step lanes in the Modules phase");
-  assert.doesNotMatch(html, />Expand to grid</);
+  assert.doesNotMatch(html, />Grid</);
   const m1 = html.indexOf('data-module-id="m1"'), m2 = html.indexOf('data-module-id="m2"'), loose = html.indexOf('aria-label="No module yet"');
   assert.ok(m1 > 0 && m2 > m1 && loose > m2, "M1, M2, then No module yet");
-  assert.match(html.slice(m1, m2), /Tasks \(2\)[\s\S]*KAI-1[\s\S]*BUILD[\s\S]*KAI-4[\s\S]*>QA</);
+  assert.match(html.slice(m1, m2), /Tasks \(2\)[\s\S]*KAI-1[\s\S]*data-slot="badge"[^>]*>Build<[\s\S]*KAI-4[\s\S]*data-slot="badge"[^>]*>QA</);
   assert.match(html.slice(m2, loose), /Waits on M1 · Coordinator: accept its criteria first/);
   assert.match(html.slice(loose), /KAI-2/);
   assert.deepEqual(moduleTaskKeys(process, "m1"), ["KAI-1", "KAI-4"]);
@@ -302,7 +311,7 @@ test("Phase order groups by the linked phase, then No phase yet, then Outside th
   assert.deepEqual(availableSortModes(false), ["queue", "priority", "state", "updated"]);
   assert.deepEqual(availableSortModes(true), ["queue", "priority", "state", "updated", "phase"]);
   assert.equal(resolvedSort("phase", false), "queue");
-  assert.match(renderToStaticMarkup(createElement(PhaseHeading, { title: "Planning", count: 2 })), /PLANNING[\s\S]*2/);
+  assert.match(renderToStaticMarkup(createElement(PhaseHeading, { title: "Planning", count: 2 })), /role="heading"[^>]*><span>Planning<\/span><span class="dev-caption">2</);
 });
 
 test("a card shows its step chip and the Waits on line; the chip menu lists each phase's steps, then Outside the process", async () => {
@@ -330,13 +339,43 @@ test("a card shows its step chip and the Waits on line; the chip menu lists each
   assert.deepEqual(linked, [null]);
 });
 
+test("the Link to step and Dependencies sheets pick a phase from a Select and prerequisites with Checkboxes", async () => {
+  const process = processFixture({
+    links: { "KAI-2": { phase: "phase0", step: "scaffolding", source: "human", updatedAt: NOW } },
+    dependencies: { "KAI-2": ["KAI-1"] },
+  });
+  const { dev } = await loaded();
+  const tasks = TASKS();
+  const development = { process, dev, openTasks: tasks };
+  const link = renderToStaticMarkup(createElement(LinkStepForm, { task: tasks[1], development, onClose: () => {} }));
+  assert.match(link, /data-slot="field"[\s\S]*?>Phase<\/label><span data-slot="select"[^>]*><select/);
+  for (const p of DEVELOPMENT_PHASES) assert.ok(link.includes(`value="${p}"`), `phase option ${p}`);
+  assert.match(link, /<option value="planning"[^>]*>Planning \(current\)</);
+  // Plain buttons, the linked step marked current; Outside the process is the last row of the same list.
+  assert.doesNotMatch(link, /role="(listbox|option)"|aria-selected/);
+  assert.match(link, /<div class="dev-sheet-list" role="group" aria-label="Phase 0 steps">/);
+  assert.match(link, /<button type="button" aria-current="true" class="dev-sheet-option"><strong>Scaffolding &amp; environment<\/strong>/);
+  assert.equal(link.split('aria-current="true"').length - 1, 1, "one current row");
+  assert.match(link, /<button type="button" class="dev-sheet-option"><strong>Outside the process<\/strong>[\s\S]*?<\/button><\/div>/);
+  assert.match(link, /data-slot="button"[^>]*>[\s\S]*?>Unlink</);
+  const outside = renderToStaticMarkup(createElement(LinkStepForm, {
+    task: tasks[1], development: { ...development, process: processFixture({ links: { "KAI-2": { phase: "phase0", step: null, source: "human", updatedAt: NOW } } }) }, onClose: () => {},
+  }));
+  assert.match(outside, /<button type="button" aria-current="true" class="dev-sheet-option"><strong>Outside the process<\/strong>/);
+
+  const deps = renderToStaticMarkup(createElement(DependenciesForm, { task: tasks[1], development, onClose: () => {} }));
+  assert.match(deps, /data-slot="checkbox"[\s\S]*?role="checkbox" aria-checked="true"[\s\S]*?KAI-1/);
+  assert.match(deps, /role="checkbox" aria-checked="false"[\s\S]*?KAI-4/);
+  assert.match(deps, /data-variant="primary"[^>]*>[\s\S]*?>Done</);
+});
+
 // ----------------------------------------------------------------------- viewer
 
 test("the viewer bar marks a step document reviewed through set_artifact_checked", async () => {
   const artifacts = [{ artifact: "research.md", file: "research.md", step_id: "research", exists: true, checked: false }];
   const { bridge, dev } = await loaded({ get: devGet(processFixture(), { artifacts }) });
   const html = renderToStaticMarkup(createElement(ReviewBarView, { dev, snap: dev.current, projectId: "p1", path: "research.md", text: "# Research" }));
-  assert.match(html, /○ Mark reviewed/);
+  assert.match(html, /data-slot="button"[^>]*aria-label="Mark research\.md reviewed" aria-pressed="false"[^>]*>[\s\S]*?>Mark reviewed</);
   assert.match(html, /Research &amp; system design/);
   assert.equal(renderToStaticMarkup(createElement(ReviewBarView, { dev, snap: dev.current, projectId: "p1", path: "notes.md", text: "" })), "");
   await dev.mutate({ kind: "set_artifact_checked", step: "research", artifact: "research.md", checked: true });
@@ -381,4 +420,63 @@ test("contract Open paths are project-relative and the viewer's sign-off bar mat
   assert.deepEqual(contractForPath(contracts, "agent-contract.md"), { status: live, isDraft: false });
   assert.deepEqual(contractForPath(contracts, "orchestration.draft.md"), { status: drafted, isDraft: true });
   assert.equal(contractForPath(contracts, "plan.md"), null);
+});
+
+// ----------------------------------------------------------------------- keyboard and quiet states
+
+test("a started step offers Mark incomplete in a ⋯ menu as well as on the marker's right-click", async () => {
+  const process = processFixture({ steps: { concept: { status: "done", updatedAt: NOW, source: "human", checkedArtifacts: [] } } });
+  const { bridge, dev, model } = await loaded({ get: devGet(process) });
+  const ctx = boardCtx(dev, model);
+  const html = renderToStaticMarkup(createElement(ProcessBoard, { ctx, maximized: true }));
+  // Only the done step has the menu; pending steps have nothing to undo.
+  assert.equal(html.split("dev-step-menu").length - 1, 1);
+  assert.match(html, /data-step-id="concept"[\s\S]*?<button type="button" data-slot="menu-trigger" class="[^"]*dev-step-menu" aria-label="Concept declaration: more actions"/);
+  const items = stepMenuItems(ctx, stepsIn("planning")[0]);
+  assert.deepEqual(items.map((i) => i.label), ["Mark incomplete"]);
+  items[0].onSelect();
+  await settle(5);
+  assert.deepEqual(mutateCalls(bridge).at(-1).body.op, { kind: "set_step_status", step: "concept", status: "pending" });
+  // A phase other than the current one is view-only: no menu.
+  const later = renderToStaticMarkup(createElement(ProcessBoard, { ctx: { ...ctx, process: { ...process, currentPhase: "phase0" } }, maximized: true }));
+  assert.doesNotMatch(later, /dev-step-menu/);
+});
+
+test("Module files is a disclosure with a chevron; the optional badge has no aria-label over its text", async () => {
+  const { dev, model } = await loaded();
+  const html = renderToStaticMarkup(createElement(ProcessBoard, { ctx: boardCtx(dev, model), maximized: true }));
+  assert.match(html, /aria-expanded="false" title="Browse the module folder[^"]*"><svg[^>]*class="lucide lucide-folder"[\s\S]*?<span class="ui-button-label">Module files<\/span><svg[^>]*class="lucide lucide-chevron-right"/);
+  assert.doesNotMatch(html, /aria-label="Module files/);
+  assert.doesNotMatch(html, /data-slot="badge"[^>]*aria-label/);
+});
+
+test("a contract's ⋯ menu offers Discard draft and Revoke sign-off, as its right-click menu does", async () => {
+  const signed = { role: "engineering", file: "/p/agent-contract.md", draft_file: "/p/agent-contract.draft.md", has_draft: true, file_exists: true, state: "pending", lint: [], signoff: { signedAt: NOW } };
+  const { dev, model } = await loaded();
+  const ctx = boardCtx(dev, model);
+  const actions = contractActions(ctx, signed);
+  assert.deepEqual(actions.map((i) => [i.label, i.danger === true]), [["Discard draft", false], ["Revoke sign-off", true]]);
+  const items = documentInfoItems({ ctx, description: "d", taskKeys: [], guidelines: [], open: () => {}, name: "agent-contract.md", actions });
+  assert.deepEqual(items.filter((i) => i.kind === undefined).map((i) => i.label), ["Open document", "Discard draft", "Revoke sign-off"]);
+  assert.deepEqual(contractActions(ctx, { ...signed, has_draft: false, signoff: undefined }), []);
+  // The card renders a ⋯ menu next to each chip.
+  const card = renderToStaticMarkup(createElement(ContractsCard, { ctx: { ...ctx, snap: { ...ctx.snap, contracts: { contracts: [signed] } } } }));
+  assert.match(card, /aria-label="Engineering contract, changes pending sign-off, draft waiting"[\s\S]*?aria-label="Document information: \/p\/agent-contract\.md"/);
+});
+
+test("task chips and the project map share one status tone", async () => {
+  assert.deepEqual(["backlog", "in-progress", "qa", "resolved", "cancelled", "other"].map(taskStatusTone), ["neutral", "info", "review", "success", "neutral", "neutral"]);
+  const process = processFixture({ links: { "KAI-1": { phase: "planning", step: "concept", source: "human", updatedAt: NOW } } });
+  const { dev, model } = await loaded({ get: devGet(process, { tickets: [{ id: "KAI-1", title: "Write the concept", summary: "", status: "in-progress", isOpen: true }] }) });
+  const html = renderToStaticMarkup(createElement(ProcessBoard, { ctx: boardCtx(dev, model), maximized: true }));
+  assert.match(html, /data-task-key="KAI-1"[^>]*><span data-slot="status-dot" data-tone="info"/);
+  const map = renderToStaticMarkup(createElement(ProjectMapView, { map: { path: "", tasks: [{ id: "KAI-1", title: "A", phase: "planning", step: "concept", status: "qa", agents: 0 }], ghosts: [], edges: [] }, onTask() {} }));
+  assert.match(map, /<circle class="dev-map-status" data-tone="review"/);
+});
+
+test("the viewer's Live badge is named by its text", async () => {
+  const live = { role: "engineering", file: "agent-contract.md", draft_file: "agent-contract.draft.md", has_draft: false, file_exists: true, state: "live", lint: [] };
+  const { dev } = await loaded();
+  const html = renderToStaticMarkup(createElement(ReviewBarView, { dev, snap: { ...dev.current, contracts: { contracts: [live] } }, projectId: "p1", path: "agent-contract.md", text: "x" }));
+  assert.match(html, /^<span data-slot="badge" data-tone="neutral" class="ui-badge ui-tone-neutral" title="Signed off\.[^"]*">Live<\/span>$/);
 });

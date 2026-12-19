@@ -11,15 +11,17 @@ import { joinDisplayParts } from "@kairos/domain/format-status";
 import type { AgentView, TaskView } from "@kairos/ksp/ksp";
 import type { KairosBridge } from "../bridge.js";
 import { useListState } from "../hooks.js";
+import { isMissingService } from "../service-version.js";
 import type { ListModel } from "../load.js";
 import { agentTitle } from "../queue/AgentRow.js";
+import { cliLabel } from "../queue/agent-labels.js";
 import { listChanges, readDiff, type DiffEntry, type DiffFile, type DiffList } from "../review/diff-api.js";
-import { describeError, diffNotice, groupChanges, invisibleChangeNotice, rangeLabel, splitPath, STATUS_LETTER, totals, type ErrorLike } from "../review/changes-model.js";
-import { Empty } from "./common.js";
+import { renameParts, describeError, diffNotice, groupChanges, invisibleChangeNotice, rangeLabel, splitPath, STATUS_LETTER, totals, type ErrorLike } from "../review/changes-model.js";
+import { BackButton, Empty } from "./common.js";
+import { Banner, Button, DiffCounts, Select, hasDiffCounts } from "../ui/index.js";
 import type { FileContent, FileNode } from "./draft-sources.js";
 import { FileBrowser, FileViewer } from "./FilesScreen.js";
 import { reviewTaskId, taskContext, unifiedDiff } from "./review-model.js";
-import { cliLabel } from "../queue/agent-labels.js";
 import { remoteHost } from "@kairos/domain/host";
 
 /** How often a shown Review reads its changes again. */
@@ -28,7 +30,8 @@ export const REVIEW_REFRESH_MS = 30_000;
 /** A file.diff failure in one sentence; an older Mac service refuses the call outright. */
 export function reviewError(error: unknown): string {
   const e = (error ?? {}) as ErrorLike;
-  if (e.code === "E_ROLE_FORBIDDEN" || e.code === "E_UNKNOWN_TYPE") return `The Kairos service on the ${remoteHost()} is older than this app. Update Kairos on the ${remoteHost()} to see diffs here.`;
+  // An older Mac service also refuses file.diff to a phone outright (E_ROLE_FORBIDDEN).
+  if (isMissingService(e) || e.code === "E_ROLE_FORBIDDEN") return `Diffs need the updated Kairos service on the ${remoteHost()}.`;
   if (e.code === "E_ACCESS_LEVEL") return `This device may not read diffs. Pair it again with more access on the ${remoteHost()}.`;
   if (e.code === "E_DISCONNECTED") return `Not connected to your ${remoteHost()}.`;
   return describeError(e);
@@ -69,7 +72,7 @@ function AgentChanges(props: { bridge: KairosBridge; agent: AgentView; task: Tas
       <div className="m-review-agent-head">
         <span className="m-review-agent-title">{agentTitle(props.agent, taskContext(props.task))}</span>
         <span className="m-dim">{cliLabel(props.agent)}</span>
-        {sum !== null && sum.files > 0 ? <span className="m-review-sum"><span className="m-add">+{sum.additions}</span> <span className="m-del">−{sum.deletions}</span></span> : null}
+        {sum !== null && sum.files > 0 ? <DiffCounts additions={sum.additions} deletions={sum.deletions} /> : null}
       </div>
       {changes.phase === "loading" ? <p className="m-dim">Loading changes…</p> : null}
       {changes.phase === "failed" ? <p className="m-dim" role="note">{changes.message}</p> : null}
@@ -82,10 +85,10 @@ function AgentChanges(props: { bridge: KairosBridge; agent: AgentView; task: Tas
               const { dir, name } = splitPath(entry.path);
               return (
                 <li key={`${group.status}:${entry.path}`}>
-                  <button className="m-review-file" onClick={() => props.onOpen(entry)} aria-label={`${group.label} ${entry.path}`}>
+                  <button type="button" className="m-review-file" onClick={() => props.onOpen(entry)} aria-label={`${group.label} ${entry.path}`}>
                     <span className={`m-review-letter s-${entry.status}`} aria-hidden="true">{STATUS_LETTER[entry.status]}</span>
                     <span className="m-list-main"><span className="m-review-name">{name}</span>{dir !== "" ? <span className="m-dim m-review-dir">{dir}</span> : null}</span>
-                    <span className="m-review-counts">{entry.binary ? <span className="m-dim">binary</span> : <><span className="m-add">+{entry.additions}</span> <span className="m-del">−{entry.deletions}</span></>}</span>
+                    <DiffCounts additions={entry.additions} deletions={entry.deletions} binary={entry.binary} />
                   </button>
                 </li>
               );
@@ -113,13 +116,14 @@ export function DiffScreen(props: { bridge: KairosBridge; agentId: string; agent
   }, [props.bridge, props.agentId, props.entry.path, props.entry.old_path]);
   return (
     <div className="m-screen m-file">
-      <button className="m-back" onClick={props.onBack}>‹ Review</button>
+      <BackButton onClick={props.onBack}>Review</BackButton>
       <div className="m-file-head">
-        <div className="m-file-name">{props.entry.old_path !== null && props.entry.old_path !== props.entry.path ? `${props.entry.old_path} → ` : ""}{props.entry.path}</div>
-        <div className="m-dim">{joinDisplayParts([props.agentLabel, props.entry.status, ""])}<span className="m-add">+{props.entry.additions}</span> <span className="m-del">−{props.entry.deletions}</span></div>
+        <div className="m-file-name">{props.entry.old_path !== null && props.entry.old_path !== props.entry.path
+          ? (() => { const r = renameParts(props.entry.old_path, props.entry.path); return `${r.dir}${r.from} → ${r.to}`; })() : props.entry.path}</div>
+        <div className="m-dim">{joinDisplayParts([props.agentLabel, props.entry.status, ...(hasDiffCounts(props.entry) ? [""] : [])])}<DiffCounts additions={props.entry.additions} deletions={props.entry.deletions} binary={props.entry.binary} /></div>
       </div>
       {loaded.phase === "loading" ? <Empty>Loading the diff…</Empty> : null}
-      {loaded.phase === "failed" ? <div className="banner bad" role="alert">{loaded.message}</div> : null}
+      {loaded.phase === "failed" ? <Banner role="alert" tone="danger">{loaded.message}</Banner> : null}
       {loaded.phase === "ready" ? <DiffBody file={loaded.file} /> : null}
     </div>
   );
@@ -130,11 +134,11 @@ function DiffBody(props: { file: DiffFile }) {
   const notice = diffNotice(file);
   const lines = useMemo(() => (notice === null ? unifiedDiff(file.base_text, file.work_text) : null), [file, notice]);
   const invisible = invisibleChangeNotice(file);
-  if (notice !== null) return <div className="banner" role="note">{notice}</div>;
-  if (lines === null) return <div className="banner" role="note">The file changed too much to show here. Open it in Review on the {remoteHost()}.</div>;
+  if (notice !== null) return <Banner role="note">{notice}</Banner>;
+  if (lines === null) return <Banner role="note">The file changed too much to show here. Open it in Review on the {remoteHost()}.</Banner>;
   return (
     <>
-      {invisible !== null ? <div className="banner" role="note">{invisible}</div> : null}
+      {invisible !== null ? <Banner role="note">{invisible}</Banner> : null}
       {lines.length === 0 ? <Empty>No line changes.</Empty> : (
         <pre className="m-code m-diff m-review-diff">
           {lines.map((line, i) => line.kind === "hunk"
@@ -152,8 +156,9 @@ export function ReviewScreen(props: {
   bridge: KairosBridge;
   model: ListModel;
   selectedAgentId: string | null;
-  files: FileNode;
-  fileContents: Record<string, FileContent>;
+  /** Draft data for the file browser; without it the screen has no Files section. */
+  files?: FileNode;
+  fileContents?: Record<string, FileContent>;
 }) {
   const state = useListState(props.model);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -171,22 +176,18 @@ export function ReviewScreen(props: {
   if (open?.kind === "diff" && task !== null) {
     return <DiffScreen bridge={props.bridge} agentId={open.agent.agent_id} agentLabel={agentTitle(open.agent, taskContext(task))} entry={open.entry} onBack={() => setOpen(null)} />;
   }
-  const file = open?.kind === "file" ? props.fileContents[open.path] : undefined;
+  const file = open?.kind === "file" ? props.fileContents?.[open.path] : undefined;
   if (file !== undefined) return <FileViewer key={file.path} file={file} onBack={() => setOpen(null)} onOpen={(path) => setOpen({ kind: "file", path })} />;
 
   return (
     <div className="m-screen m-review">
       <div className="m-review-task">
         {state.tasks.length > 1 ? (
-          <label className="m-review-picker">
-            <span className="m-review-task-title">{task?.title ?? "No task"}</span>
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>
-            <select aria-label={`Task: ${task?.title ?? "none"}`} value={taskId ?? ""} onChange={(e) => { setChosen(e.target.value); setOpen(null); }}>
-              {state.tasks.map((t) => <option key={t.task_id} value={t.task_id}>{joinDisplayParts([...(t.key != null ? [t.key] : []), t.title])}</option>)}
-            </select>
-          </label>
+          <Select className="m-review-picker" aria-label={`Task: ${task?.title ?? "none"}`} value={taskId ?? ""} onChange={(e) => { setChosen(e.target.value); setOpen(null); }}>
+            {state.tasks.map((t) => <option key={t.task_id} value={t.task_id}>{joinDisplayParts([...(t.key != null ? [t.key] : []), t.title])}</option>)}
+          </Select>
         ) : <span className="m-review-task-title">{task?.title ?? "No task"}</span>}
-        <button className="m-small" onClick={() => setTick((n) => n + 1)} aria-label="Refresh changes">Refresh</button>
+        <Button onClick={() => setTick((n) => n + 1)} aria-label="Refresh changes">Refresh</Button>
       </div>
       <section aria-label="Recent changes">
         <h3 className="m-ev-heading">Recent changes</h3>
@@ -196,7 +197,7 @@ export function ReviewScreen(props: {
           </div>
         )}
       </section>
-      <FileBrowser root={props.files} onOpen={(path) => setOpen({ kind: "file", path })} missing={open?.kind === "file" ? open.path : null} />
+      {props.files === undefined ? null : <FileBrowser root={props.files} onOpen={(path) => setOpen({ kind: "file", path })} missing={open?.kind === "file" ? open.path : null} />}
     </div>
   );
 }

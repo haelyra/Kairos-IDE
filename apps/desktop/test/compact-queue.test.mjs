@@ -95,7 +95,7 @@ test("a failed load says so and offers a retry; an empty project says so", async
   failing.on("project.list", async () => new Error("socket closed"));
   const model = createCompactQueueModel(failing);
   await model.load();
-  assert.match(renderToStaticMarkup(createElement(CompactQueue, { model })), /role="alert"[^>]*>Coordinator unavailable: socket closed<button[^>]*>Retry/);
+  assert.match(renderToStaticMarkup(createElement(CompactQueue, { model })), /role="alert"[^>]*>Kairos could not load your tasks: socket closed<button[^>]*data-variant="link"[^>]*><span class="ui-button-label">Retry/);
   const { bridge } = seeded([]);
   const empty = createCompactQueueModel(bridge);
   await empty.load();

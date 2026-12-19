@@ -10,7 +10,6 @@
 // number, because a reset says nothing about what has been used since (finding 2). A failed read
 // keeps the last numbers but marks every provider stale with a note (finding 4).
 // A connection that cannot read usage.limits (an older kairosd or app, a phone) stops asking.
-import { joinDisplayParts } from "@kairos/domain/format-status";
 import { errorCode } from "../api/analytics.js";
 
 export type LimitWindowKind = "five_hour" | "daily" | "weekly" | "monthly";
@@ -35,12 +34,12 @@ export type UsageLimitsState = { providers: ProviderLimitsView[]; unsupported: b
 export const INITIAL_USAGE_LIMITS: UsageLimitsState = { providers: [], unsupported: false, readAt: 0, clock: 0, failed: false };
 /** Reads after events are at least this far apart. */
 export const USAGE_LIMITS_MIN_GAP_MS = 60_000;
-export const FAILED_READ_NOTE = "kairosd did not answer the last read; these numbers are from an earlier one";
+export const FAILED_READ_NOTE = "The Kairos service did not answer the last read; these numbers are from an earlier one.";
 
 export const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", kimi: "Kimi", copilot: "Copilot", gemini: "Gemini", antigravity: "Antigravity" };
 /** Which models a provider's limits cover, where it meters model groups apart. */
 export const LIMIT_SCOPE: Record<string, string> = { antigravity: "Gemini models" };
-export const WINDOW_LABELS: Record<LimitWindowKind, string> = { five_hour: "5h", daily: "Day", weekly: "Wk", monthly: "Mo" };
+export const WINDOW_LABELS: Record<LimitWindowKind, string> = { five_hour: "5h", daily: "day", weekly: "week", monthly: "month" };
 const WINDOW_NAMES: Record<LimitWindowKind, string> = { five_hour: "5-hour", daily: "Daily", weekly: "Weekly", monthly: "Monthly" };
 
 const UNSUPPORTED = new Set(["E_UNKNOWN_TYPE", "E_IPC_DENIED", "E_ROLE_FORBIDDEN", "E_ACCESS_LEVEL", "E_CAPABILITY_REQUIRED"]);
@@ -111,11 +110,16 @@ export function displayProviders(state: UsageLimitsState): DisplayProvider[] {
 /**
  * KAI-203 (the maintainer, 2026-12-14 and 12-15): the windows the status bar shows, to save room: only the
  * 5-hour session window when the provider reports one, else every window it has (Codex's weekly,
- * Copilot's monthly). The hover text and the details card always show all of them.
+ * Copilot's monthly). When any window is past the warning line, the one closest to its limit instead. The hover text and the details card always show all of them.
  */
-export function barWindows<W extends { window: LimitWindowKind }>(windows: readonly W[]): W[] {
+export function barWindows<W extends { window: LimitWindowKind; usedPercent?: number; unknown?: boolean }>(windows: readonly W[]): W[] {
   const session = windows.filter((w) => w.window === "five_hour");
-  return session.length > 0 ? session : [...windows];
+  if (session.length === 0) return [...windows];
+  // Still one meter, but the one closest to its limit among those past the warning line: a weekly
+  // window at 100% under a session at 75% shows the 100%, and a quiet session never hides a hot week.
+  const hot = (w: W) => w.unknown !== true && w.usedPercent !== undefined && usageTone(w.usedPercent) !== "ok";
+  const nearest = windows.filter(hot).sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0));
+  return nearest.length > 0 ? [nearest[0]!] : session;
 }
 
 /**
@@ -127,6 +131,15 @@ export function visibleProviders<P extends { provider: string }>(providers: read
   if (active === null) return [...providers];
   const used = providers.filter((p) => active.includes(p.provider));
   return used.length > 0 ? used : [...providers];
+}
+
+/**
+ * The providers worth a glance: a known window at the warning tone or past it (usageTone). The
+ * status bar shows only these unless Settings › Appearance asks for every meter: a meter appears
+ * only when it changes what the user should do.
+ */
+export function nearLimit<P extends { windows: readonly { usedPercent: number; unknown: boolean }[] }>(providers: readonly P[]): P[] {
+  return providers.filter((p) => p.windows.some((w) => !w.unknown && usageTone(w.usedPercent) !== "ok"));
 }
 
 /** KAI-203: the providers the open project's tasks' agents use, for visibleProviders. */
@@ -145,9 +158,9 @@ export function nextReset(state: UsageLimitsState): number | null {
   return Number.isFinite(next) ? next : null;
 }
 
-/** The meter colour: amber from 70 %, red from 90 %, as the slot count warns. */
+/** The meter colour: amber from 70 %; red only once the limit is reached (a high reading is a fact, not an alarm). */
 export function usageTone(percent: number): "ok" | "warn" | "full" {
-  return percent >= 90 ? "full" : percent >= 70 ? "warn" : "ok";
+  return percent >= 100 ? "full" : percent >= 70 ? "warn" : "ok";
 }
 
 /** A reading older than this says when it was taken. */
@@ -187,8 +200,9 @@ export function usageDetails(p: DisplayProvider, now: number): UsageDetailsView 
     unknown: w.unknown,
     reset: w.resetsAt === null ? "Reset time not reported"
       : w.unknown ? `Reset at ${resetText(w.resetsAt, now)} · was ${percentText(w.usedPercent)}, no new reading yet`
-      : w.resetsAt <= now ? `Resets now · ${resetText(w.resetsAt, now)}`
-      : joinDisplayParts([`Resets in ${durationText(w.resetsAt - now)}`, resetText(w.resetsAt, now)]),
+      // The clock time in parentheses: on a narrow pop-up the line breaks before it, never after a "·".
+      : w.resetsAt <= now ? `Resets now (${resetText(w.resetsAt, now)})`
+      : `Resets in ${durationText(w.resetsAt - now)} (${resetText(w.resetsAt, now)})`,
   }));
   const asOf = p.observedAt !== null && p.windows.length > 0 && (p.stale || now - p.observedAt > OLD_READING_MS) ? `As of ${resetText(p.observedAt, now)}` : null;
   return { rows, asOf, note: p.note };
@@ -323,7 +337,7 @@ export function usageLimitsFeedFor(bridge: CallingBridge): UsageLimitsFeed {
 
 /**
  * How much the status bar can show, richest first: a bar and percent per window ("Claude 5h ▬ 29%"),
- * the same with shorter bars (KAI-203), labelled percents ("Kimi 5h 29% Mo 74%"), the name and
+ * the same with shorter bars (KAI-203), labelled percents ("Kimi 5h 29% month 74%"), the name and
  * percents ("Kimi 29/74%"), then a two-letter name and percents ("Ki 29/74%").
  */
 export type MeterMode = "bars" | "short" | "percent" | "compact" | "mini";

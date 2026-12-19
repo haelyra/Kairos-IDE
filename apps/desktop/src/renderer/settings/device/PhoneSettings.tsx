@@ -7,7 +7,8 @@ import { capital, remoteHost } from "@kairos/domain/host";
 import type { CoreSettings } from "../../api/core-agents.js";
 import type { KairosBridge } from "../../bridge.js";
 import type { LineBreaks } from "../../mobile/preferences.js";
-import { Segmented, SettingCaption, SettingRow, SettingsSection, SettingToggle } from "../primitives.js";
+import { Banner, Button, SegmentedControl, Select } from "../../ui/index.js";
+import { SettingCaption, SettingRow, SettingsSection, SettingToggle } from "../primitives.js";
 import { DeviceAppearance } from "../sections/AppearanceTab.js";
 import { PhoneSettingsStore, type PhoneRecord } from "./phone-store.js";
 
@@ -61,12 +62,12 @@ export function PhoneSettingsView(props: {
       <DeliveryNote label={label} connected={record.connected} waiting={waiting} />
       <SettingsSection title="Terminals on this phone" detail={`How agent terminals are drawn on ${label}. They never resize this ${host}'s terminals.`}>
         <SettingRow label="Line breaks" detail={wrap ? "Agent text wraps at the phone's width." : `Shows this ${host}'s lines as they are, scaled down to fit the phone.`}>
-          <div className="settings-line-breaks"><Segmented<LineBreaks> label="Line breaks" value={wrap ? "wrap" : "mac"} choices={lineBreaks()} onChange={(next) => change({ "terminal.line_breaks": next })} /></div>
+          <SegmentedControl<LineBreaks> ariaLabel="Line breaks" value={wrap ? "wrap" : "mac"} options={lineBreaks()} onValueChange={(next) => change({ "terminal.line_breaks": next })} />
         </SettingRow>
         <SettingRow label="Wrapped text size" detail={wrap ? undefined : "Used only while lines wrap for the phone."}>
-          <select aria-label="Wrapped text size" value={String(size)} disabled={!wrap} onChange={(e) => change({ "terminal.text_size": Number(e.target.value) })}>
+          <Select aria-label="Wrapped text size" value={String(size)} disabled={!wrap} onChange={(e) => change({ "terminal.text_size": Number(e.target.value) })}>
             {sizes.map((n) => <option key={n} value={String(n)}>{n} px</option>)}
-          </select>
+          </Select>
         </SettingRow>
         <SettingToggle label="Use GPU (WebGL) rendering for visible terminals" checked={wanted["terminal.gpu"] === true} onChange={(next) => change({ "terminal.gpu": next })}
           detail="Off draws every terminal with the slower DOM renderer. Try it if terminal text looks wrong on the phone." />
@@ -84,11 +85,11 @@ export function PhoneSettingsView(props: {
           {separate ? null : <li>Theme, colors, and terminal look, while Separate theme is off</li>}
           <li>Agent permissions</li>
           <li>Notifications, idle agents, and restarts</li>
-          <li>QChat, task placement, and the other core agents</li>
+          <li>Queue chat, task placement, and the other core agents</li>
         </ul>
         <div className="settings-actions">
-          <button type="button" onClick={props.onShowThis}>Show this {host}&apos;s settings</button>
-          {props.openRemote !== undefined ? <button type="button" onClick={props.openRemote} title={`What ${label} may do on this ${host}, and unpairing it`}>Access and pairing</button> : null}
+          <Button onClick={props.onShowThis}>Show this {host}&apos;s settings</Button>
+          {props.openRemote !== undefined ? <Button onClick={props.openRemote} tooltip={`What ${label} may do on this ${host}, and unpairing it`}>Access and pairing</Button> : null}
         </div>
       </SettingsSection>
     </>
@@ -112,7 +113,7 @@ export function PhoneSettings(props: {
   }
   return (
     <>
-      {view.error !== null ? <div className="fq-card-message" role="alert">{capital(label)}&apos;s settings may be out of date: {view.error}</div> : null}
+      {view.error !== null ? <Banner tone="warning" role="alert">{capital(label)}&apos;s settings may be out of date: {view.error}</Banner> : null}
       <PhoneSettingsView label={label} record={view.record} wanted={store.wanted} waiting={store.waiting} change={(changes) => store.change(changes)}
         onShowThis={props.onShowThis} openRemote={props.openRemote} />
     </>

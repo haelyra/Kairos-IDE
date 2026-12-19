@@ -5,13 +5,16 @@
 // never a blank pane. Lane I's LaTeX view reuses PdfCanvas for its compiled output.
 // React holds the opened document, never the PDF's bytes (M15-C2): PdfCanvas takes a PdfSource,
 // a key plus a loader its effect calls.
+import { MinusIcon, PlusIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { openPdf } from "./pdf-loader.js";
-import { formatSize, loadBytes, useFileBytes } from "./file-bytes.js";
+import { loadBytes, useFileBytes } from "./file-bytes.js";
 import { BytesStatus, InfoTable } from "./ImageView.js";
 import { rootLabel } from "./root-label.js";
+import { formatBytes } from "../format.js";
 import type { FileViewProps } from "./view-registry.js";
+import { Banner, Button, IconButton } from "../ui/index.js";
 
 /** CSS pixels per PDF point at 100 % (pdf.js's PDF_TO_CSS_UNITS). */
 export const PDF_CSS_UNITS = 96 / 72;
@@ -120,7 +123,7 @@ function PdfPage(props: { doc: PDFDocumentProxy; number: number; width: number; 
   return (
     <div ref={holder} className="viewer-pdf-page" style={{ width: Math.floor(props.width), height: Math.floor(props.height) }} data-page={props.number}>
       <canvas ref={canvas} aria-label={`Page ${props.number}`} />
-      {failed !== null ? <div className="viewer-doc-notice bad">Page {props.number} could not be drawn: {failed}</div> : null}
+      {failed !== null ? <Banner className="viewer-doc-notice" tone="danger">Page {props.number} could not be drawn: {failed}</Banner> : null}
     </div>
   );
 }
@@ -150,11 +153,11 @@ export function PdfCanvas(props: { source: PdfSource }) {
   return (
     <div className="viewer-media">
       <div className="viewer-media-bar">
-        <span className="wb-segmented" role="group" aria-label="PDF zoom">
-          <button type="button" aria-pressed={zoom.kind === "fit"} onClick={() => setZoom({ kind: "fit" })}>Fit width</button>
-          <button type="button" aria-label="Zoom out" onClick={() => setZoom({ kind: "scale", scale: stepZoom(scale, -1) })}>−</button>
-          <button type="button" aria-pressed={zoom.kind === "scale" && zoom.scale === 1} onClick={() => setZoom({ kind: "scale", scale: 1 })}>{percent}%</button>
-          <button type="button" aria-label="Zoom in" onClick={() => setZoom({ kind: "scale", scale: stepZoom(scale, 1) })}>+</button>
+        <span role="group" aria-label="PDF zoom">
+          <Button variant="ghost" size="sm" aria-pressed={zoom.kind === "fit"} onClick={() => setZoom({ kind: "fit" })}>Fit width</Button>
+          <IconButton size="sm" label="Zoom out" icon={<MinusIcon />} onClick={() => setZoom({ kind: "scale", scale: stepZoom(scale, -1) })} />
+          <Button variant="ghost" size="sm" aria-pressed={zoom.kind === "scale" && zoom.scale === 1} title="Actual size" onClick={() => setZoom({ kind: "scale", scale: 1 })}>{percent}%</Button>
+          <IconButton size="sm" label="Zoom in" icon={<PlusIcon />} onClick={() => setZoom({ kind: "scale", scale: stepZoom(scale, 1) })} />
         </span>
         <span className="muted">{opened.doc.numPages} {opened.doc.numPages === 1 ? "page" : "pages"}</span>
       </div>
@@ -188,7 +191,7 @@ export function PdfView(props: FileViewProps) {
   const source = useFileSource(props);
   if (state.phase !== "ready") return <BytesStatus state={state} path={props.path} what="This PDF" />;
   if (!isPdf(state.file.media_type)) {
-    return <div className="viewer-doc-notice">{props.path} does not hold a PDF ({state.file.media_type}).</div>;
+    return <Banner className="viewer-doc-notice">{props.path} does not hold a PDF ({state.file.media_type}).</Banner>;
   }
   return <PdfCanvas source={source} />;
 }
@@ -207,7 +210,7 @@ export function PdfInfoView(props: FileViewProps) {
   }, [pdf, source]);
   const rows: [string, string][] = [
     ["Path", `${rootLabel(props.root)} / ${props.path}`],
-    ["Size", `${formatSize(props.read.bytes)} (${props.read.bytes.toLocaleString("en-US")} bytes)`],
+    ["Size", `${formatBytes(props.read.bytes)} (${props.read.bytes.toLocaleString("en-US")} bytes)`],
   ];
   if (state.phase === "ready") rows.push(["Type", state.file.media_type]);
   if (pages !== null) rows.push(["Pages", String(pages)]);

@@ -304,7 +304,7 @@ The workbench webview has no Node or OS access by construction. Tauri capabiliti
 | Setting | Value |
 |---|---|
 | Workbench capability | `src-tauri/capabilities/workbench.json` names only the `workbench` webview and grants only the Kairos command permissions (section 9.3) |
-| Other webviews | The compact queue webview `queue` has its own capability, `src-tauri/capabilities/queue.json` (outline 3.4, KAI-119): the four relay commands, `focus_workbench`, and `window_glass` (KAI-223), nothing else. Its relay connections are read-only (section 9.3 rule 3). No other capability names a webview; the preview surface (section 9.4) has zero permissions |
+| Other webviews | The compact queue webview `queue` has its own capability, `src-tauri/capabilities/queue.json` (outline 3.4, KAI-119): the four relay commands and `focus_workbench`, nothing else. Its relay connections are read-only (section 9.3 rule 3). No other capability names a webview; the preview surface (section 9.4) has zero permissions |
 | App commands | Declared in the app manifest (`tauri_build`'s `AppManifest`), so capabilities gate them. Without that declaration, Tauri lets every webview call app commands |
 | Plugins | No fs, shell, http, or other plugin permission is granted to any webview. `tauri-plugin-updater` and `tauri-plugin-notification` run from Rust only |
 | Core permissions | No `core:default` set. Each core permission the workbench needs is added only with a failing test and a recorded reason |
@@ -364,14 +364,14 @@ The Rust core is the only owner of KSP sockets. It speaks the [M1](m1-coordinato
 
    The label checks do not read the URL and are unaffected.
 
-   **The compact queue window (outline 3.4, KAI-119).** The four relay commands (`ksp_open`, `ksp_send`, `ksp_credit`, `ksp_close`) also accept the webview `queue` in the window `queue` on the app origin (`security::check_relay_caller`); a `queue` label in any other pairing fails with `E_IPC_SENDER`. The relay gives that window's connections the read-only allowlist `ksp::policy::QUEUE_CONTROL_REQUESTS`: `project.list`, `task.list`, `task.get`, `agent.get`, `attention.list`, and `event.subscribe`. Any other type fails with `E_IPC_DENIED` before it reaches the socket, and `ksp_open` refuses it a terminal connection. Every other command refuses the queue webview, except `focus_workbench`, which serves only it, and `window_glass`, which serves both windows (KAI-223). Both windows are built through one navigation guard (`lib.rs` `guarded`), which `security::tests::workbench_navigation_stays_on_the_app_origin` checks.
+   **The compact queue window (outline 3.4, KAI-119).** The four relay commands (`ksp_open`, `ksp_send`, `ksp_credit`, `ksp_close`) also accept the webview `queue` in the window `queue` on the app origin (`security::check_relay_caller`); a `queue` label in any other pairing fails with `E_IPC_SENDER`. The relay gives that window's connections the read-only allowlist `ksp::policy::QUEUE_CONTROL_REQUESTS`: `project.list`, `task.list`, `task.get`, `agent.get`, `attention.list`, and `event.subscribe`. Any other type fails with `E_IPC_DENIED` before it reaches the socket, and `ksp_open` refuses it a terminal connection. Every other command refuses the queue webview, except `focus_workbench`, which serves only it. Both windows are built through one navigation guard (`lib.rs` `guarded`), which `security::tests::workbench_navigation_stays_on_the_app_origin` checks.
 4. **Inbound frames pass through unchanged** on the connection's channel: responses, events, and binary `output` and `snapshot_chunk` frames. Binary frames cross as raw bytes and reach the webview as `ArrayBuffer`s, never as JSON number arrays. Outgoing `input` frames cross as a raw command body. Not verified, qualified in outline 0.7.
 5. **The relay is bounded.** The client returns credit (`ksp_credit`) after it handles relayed bytes. A terminal connection that runs out of credit stops being read, so `kairosd`'s own bound (`client_window`, M4 §8.1 and §8.2) resyncs the slow view. A control connection that runs out of credit closes with `buffer_full`. The credit bound is set and instrumented at outline 0.7 under the limits policy.
 6. **A lost webview closes its connections.** The relay closes every connection a webview opened when that webview reloads or navigates, when its window is destroyed, and when its web content process ends. Whether Tauri reports a web content process termination on macOS is not verified, qualified in outline 0.7.
 7. **Closures are reported.** When a connection closes, the relay sends a closed message with a reason (`daemon_lost`, `limit`, `error`, or `buffer_full`) on its channel, then drops the channel. The client derives `daemon_epoch` by comparing the epoch in each new `hello` result. The TypeScript client sends the view `closed` with `daemon_epoch` when a reconnect's `hello` shows a new epoch.
 8. **A terminal connection is bound to one view.** The first frame on a terminal connection must be `session.attach`. On it, the relay records the connection's `{session_id, runtime_epoch}` and `view_id`. It refuses with `E_IPC_DENIED` any later frame on that connection whose body names another session, epoch, or view. On Electron, main built these bodies itself, so the binding came free; the frame relay must enforce it (KAI-073 code inventory, section 1.1).
 
-**Commands.** The workbench capability grants all of these except `focus_workbench`; the queue capability grants the four `ksp_*` commands, `focus_workbench`, and `window_glass`.
+**Commands.** The workbench capability grants all of these except `focus_workbench`; the queue capability grants the four `ksp_*` commands and `focus_workbench`.
 
 | Command | Input | Result | Does |
 |---|---|---|---|
@@ -389,7 +389,6 @@ The Rust core is the only owner of KSP sockets. It speaks the [M1](m1-coordinato
 | `failure_reports` | `mode: "auto" \| "ask" \| "off"`, or null to read | The saved mode | Whether a failed install or sign-in is filed as a GitHub issue without asking. Saved in `<support>/reports/mode`, which `scripts/report-failure.mjs` reads; "ask" until the user chooses. Workbench only (KAI-240) |
 | `open_compact_queue` | None | Nothing | Opens the compact queue window (label `queue`, 340 by 560, always on top, the same bundle), or brings it forward when it is open. Workbench only (outline 3.4, KAI-119) |
 | `focus_workbench` | None | Nothing | Unminimizes, shows, and focuses the workbench window. Compact queue only (KAI-119) |
-| `window_glass` | `on: boolean` | Nothing | Settings › Appearance › Background › Liquid Glass. On: makes the caller's own window see-through: the NSWindow is not opaque, with a clear background (the title bar stays the system's), and the WKWebView has `drawsBackground` NO and a clear `underPageBackgroundColor`. No native material goes behind it, because a full-window `NSGlassEffectView` draws nearly solid and hid the apps behind, and a blur re-renders with whatever moves there. Off: restores the AppKit and WebKit defaults (opaque window, `drawsBackground` YES, `underPageBackgroundColor` nil). It does not use wry's `set_background_color(None)`, which paints the under-page color white and left a white title bar in dark mode. Fails off macOS, and the renderer then stays opaque. Workbench and compact queue (KAI-223) |
 | `file_drops` | A `Channel` | Nothing | Binds the channel that file drags on the workbench window arrive on (section 9.7). A second call replaces the first. Workbench only (KAI-174) |
 | `dropped_file_stat` | `path` (absolute) | `{ path, exists, kind, size, mtime_ms }` | Stats a path dropped in this app run. Any other path: `E_NOT_DROPPED` (KAI-174) |
 | `dropped_file_read` | `path`, `offset`, `length` | Raw bytes (`tauri::ipc::Response`, an `ArrayBuffer` in the webview) | Reads at most 4 MiB from a dropped regular file. Any other path: `E_NOT_DROPPED`; a folder: `E_INVALID_ARGUMENT` (KAI-174) |
@@ -418,10 +417,9 @@ interface KairosBridge {
     nodeSignIn?(node: string, provider: "codex"|"claude"|"kimi"|"copilot"|"antigravity"): Promise<void>   // KAI-306: node_sign_in
     failureReports?(mode?: "auto"|"ask"|"off"): Promise<"auto"|"ask"|"off">
   }
-  windows?: {                   // KAI-119: open_compact_queue, focus_workbench; KAI-223: window_glass
+  windows?: {                   // KAI-119: open_compact_queue, focus_workbench
     openCompactQueue(): Promise<void>
     focusWorkbench(): Promise<void>
-    setGlass?(on: boolean): Promise<void>
   }
   drops?: {                     // KAI-174: file_drops, dropped_file_stat, dropped_file_read, dropped_file_write
     onDrag(listener: (message: DropMessage) => void): () => void

@@ -195,7 +195,8 @@ const GLANCE: readonly { tone: StatusTone; word: string }[] = [
   { tone: "idle", word: "idle" },
 ];
 
-export type TileGlance = { word: string; tone: StatusTone; since: number | null };
+/** `agent` is the agent whose state the word is, or null when no agent has a state. */
+export type TileGlance = { word: string; tone: StatusTone; since: number | null; agent: QueueAgent | null };
 
 /**
  * KAI-231: a minimal pane's one state: the most urgent among the agents the tile stands for (a task's
@@ -203,21 +204,29 @@ export type TileGlance = { word: string; tone: StatusTone; since: number | null 
  */
 export function tileGlance(tile: Pick<SuperviseTile, "key" | "task" | "agent">, stale = false): TileGlance {
   const agents = tile.key === tile.task.task_id ? superviseAgents(tile.task) : [tile.agent];
-  let best = GLANCE.length, since: number | null = null, isStale = false;
+  // The word is the state of the agent that most needs attention (the newest, among equals), in
+  // the queue rail's own words ("needs approval", "completed"), so the pane and the rail agree.
+  let best = GLANCE.length, since: number | null = null, isStale = false, word: string | null = null, owner: QueueAgent | null = null;
   for (const agent of agents) {
     const status = agent.status ?? null;
     if (status === null) continue;
-    const tone = statusTone({ ...status, stale: false }, agentRecords(tile.task, agent));
+    const records = agentRecords(tile.task, agent);
+    const tone = statusTone({ ...status, stale: false }, records);
     const rank = GLANCE.findIndex((g) => g.tone === tone);
     if (rank < 0 || rank > best) continue;
     const at = Date.parse(status.since);
-    if (rank < best) { best = rank; since = null; isStale = false; }
-    if (!Number.isNaN(at) && (since === null || at > since)) since = at;
+    if (rank < best) { best = rank; since = null; isStale = false; word = null; owner = null; }
+    if (word === null || (!Number.isNaN(at) && (since === null || at > since))) {
+      word = status.state === "running" ? "running" : statusStateWord({ ...status, stale: false }, records);
+      owner = agent;
+      if (!Number.isNaN(at)) since = at;
+    }
     isStale ||= stale || status.stale;
   }
   const found = GLANCE[best];
-  if (found === undefined) return { word: "idle", tone: "idle", since: null };
-  return isStale ? { word: `${found.word}, stale`, tone: "stale", since } : { ...found, since };
+  if (found === undefined) return { word: "idle", tone: "idle", since: null, agent: null };
+  const shown = word ?? found.word;
+  return isStale ? { word: `${shown}, stale`, tone: "stale", since, agent: owner } : { word: shown, tone: found.tone, since, agent: owner };
 }
 
 /** Unarchived tasks with an agent that has a pane, in queue order (the list's order is the user's). */

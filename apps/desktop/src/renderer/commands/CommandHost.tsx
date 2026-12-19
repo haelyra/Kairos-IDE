@@ -9,15 +9,20 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
 import type { ListModel, ListState } from "../load.js";
 import { NewTaskSheet } from "../queue/Sheets.js";
+import { nextAsking } from "../supervise/SupervisePanel.js";
 import type { WorkbenchController } from "../workbench/controller.js";
 import type { TaskMapView } from "../taskmap/model.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import { defaultTitle } from "../workbench/panels.js";
-import { appRegistry, commandTitle, type AppActions, type FocusContext } from "./app-commands.js";
+import { viewPrefs } from "../shell/view-prefs.js";
+import { appRegistry, commandShown, commandTitle, type AppActions, type FocusContext } from "./app-commands.js";
 import { readFocusContext } from "./focus.js";
 import { detectPlatform, formatShortcut, SWALLOWED_WHEN_DISABLED, type Platform } from "./keyboard.js";
 import { Palette } from "./Palette.js";
-import { agentLabel, paletteItems, type PaletteItem, type PalettePanel, type PaletteTask } from "./palette-model.js";
+import type { AgentView } from "@kairos/ksp/ksp";
+import { agentDisplayTitle, type AgentTaskContext } from "../queue/agent-labels.js";
+import { noteSheetClosed } from "../queue/selection.js";
+import { paletteItems, type PaletteItem, type PalettePanel, type PaletteTask } from "./palette-model.js";
 
 export type CommandHostProps = {
   bridge: KairosBridge;
@@ -41,20 +46,24 @@ export type CommandHostProps = {
   toggleQChat?: () => void;
 };
 
-const PANEL_KIND_LABELS: Readonly<Record<string, string>> = { agent: "Terminal", document: "Document", editor: "Editor", files: "Files", evidence: "Evidence", placeholder: "Placeholder", welcome: "Welcome" };
+/** A panel's kind where it adds to the title; other kinds (Preview, Process…) are named by their title alone. */
+const PANEL_KIND_LABELS: Readonly<Record<string, string>> = { agent: "Terminal", document: "Document", editor: "Editor", files: "Files", evidence: "Evidence" };
 
 /** Open panels with readable titles (an agent panel shows the agent's label) and where they belong. */
 export function panelEntries(controller: Pick<WorkbenchController, "openPanels">, state: Pick<ListState, "tasks">): PalettePanel[] {
-  const agents = new Map(state.tasks.flatMap((task) => (task.agents ?? []).map((agent) => [agent.agent_id, agent] as const)));
+  // Each agent with its task's context, so an unnamed agent is named as the queue names it.
+  const agents = new Map(state.tasks.flatMap((task) => (task.agents ?? []).map((agent) => [agent.agent_id, { agent, task: { title: task.title, agentCount: task.agents?.length ?? 0 } }] as const)));
+  const agentName = (entry: { agent: AgentView; task: AgentTaskContext }) => agentDisplayTitle(entry.agent, entry.task);
   const taskName = (taskId: string) => { const task = state.tasks.find((t) => t.task_id === taskId); return task === undefined ? null : task.key ?? task.title; };
   return controller.openPanels().map((panel) => {
     const params = panel.params;
     const agent = params.kind === "agent" ? agents.get(params.agentId) : undefined;
-    const kind = PANEL_KIND_LABELS[panel.kind] ?? panel.kind;
+    const kind = PANEL_KIND_LABELS[panel.kind] ?? null;
     const root = params.kind === "document" || params.kind === "editor" || params.kind === "files" ? params.root : null;
     const owner = root?.kind === "task" ? taskName(root.task_id) : params.kind === "evidence" ? taskName(params.taskId)
-      : root?.kind === "workspace" ? (agents.has(root.agent_id) ? agentLabel(agents.get(root.agent_id)!) : null) : null;
-    return { id: panel.id, kind: panel.kind, title: agent !== undefined ? agentLabel(agent) : defaultTitle(params), detail: owner === null ? kind : `${kind} in ${owner}` };
+      : root?.kind === "workspace" ? (agents.has(root.agent_id) ? agentName(agents.get(root.agent_id)!) : null) : null;
+    return { id: panel.id, kind: panel.kind, title: agent !== undefined ? agentName(agent) : defaultTitle(params),
+      ...(owner === null ? (kind === null ? {} : { detail: kind }) : { detail: kind === null ? owner : `${kind} in ${owner}` }) };
   });
 }
 
@@ -88,6 +97,8 @@ export function createCommandHub(deps: {
     appScope: isAppProject(props?.listState.selectedProjectId), // KAI-187
     scheduleOpen: props?.scheduleOpen === true, // KAI-128
     qchatSideOpen: props?.qchatSideOpen === true, // KAI-130 QChat port
+    experimental: viewPrefs.current.experimental, // KAI-231: read at keydown, so the switch applies at once
+    supervising: controller.current.mode === "supervise",
   });
   const rememberFocus = () => {
     if (typeof document === "undefined") return;
@@ -116,6 +127,13 @@ export function createCommandHub(deps: {
       deps.setNewTask(true);
     },
     toggleRail: () => props?.toggleRail(),
+    showNextAsking: () => {
+      const next = nextAsking(props?.listState.tasks ?? [], controller.current.focusAgentId);
+      if (next === null) return;
+      // Always through setMode, as the toolbar's button does: it also closes a page (Settings, Schedule) over the work.
+      intents.setMode("supervise");
+      controller.superviseShowAgent(next.taskId, next.agentId);
+    },
     closePanel: (panelId) => controller.closePanel(panelId),
     resetLayout: () => controller.resetLayout(),
     toggleInspector: () => props?.toggleInspector(),
@@ -132,7 +150,7 @@ export function createCommandHub(deps: {
   const snapshotItems = (ctx: FocusContext): PaletteItem[] => {
     const tasks = props?.listState.tasks ?? [];
     return paletteItems({
-      commands: registry.list().filter((spec) => spec.id !== "palette.toggle").map((spec) => ({
+      commands: registry.list().filter((spec) => spec.id !== "palette.toggle" && commandShown(spec, ctx)).map((spec) => ({
         id: spec.id, title: commandTitle(spec, ctx), ...(spec.group === undefined ? {} : { group: spec.group }),
         ...(spec.keywords === undefined ? {} : { keywords: spec.keywords }),
         ...(spec.shortcut === undefined ? {} : { shortcut: formatShortcut(spec.shortcut, platform) }),
@@ -168,14 +186,13 @@ export function createCommandHub(deps: {
       spec.run(ctx);
     },
     closePalette,
-    /** A palette pick: close and give focus back first, so a command that opens a panel can move focus itself. */
+    /** A palette pick: close and give focus back first, so a command that opens a panel can move focus
+     *  itself, and a dialog it opens (New task) returns focus there when it closes (ui/Dialog). */
     runItem(item: PaletteItem) {
-      const target = returnFocus;
       closePalette();
-      returnFocus = target; // New Task returns focus here when its sheet closes.
       item.run();
     },
-    closeNewTask() { deps.setNewTask(false); restoreFocus(); },
+    closeNewTask() { deps.setNewTask(false); noteSheetClosed(); },
   };
 }
 

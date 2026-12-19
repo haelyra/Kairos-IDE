@@ -2,7 +2,7 @@
 // (owner.schema.json HostTag). One helper reads it for the desktop task tracker, the agent pane, and
 // the phone's task and agent screens: the badge ("on MacBook"), the owner's last-sent state with its
 // age (never a live claim), and why actions are off while the owner is offline.
-import { lastSeenText } from "./queue/LaunchDevices.js";
+import { timeAgo } from "./format.js";
 import { remoteHost } from "@kairos/domain/host";
 
 export type HostTag = {
@@ -59,7 +59,7 @@ export function offlineText(tag: HostTag, now: number): string {
 /** The owner's last-sent state and its age: "running, 2 min ago". Null when it sent none. */
 export function hostStateText(tag: HostTag, now: number): string | null {
   if (tag.state === null) return null;
-  const age = lastSeenText(tag.state_at, now);
+  const age = timeAgo(tag.state_at, now);
   return age === null ? tag.state : `${tag.state}, ${age}`;
 }
 
@@ -72,9 +72,12 @@ export function ownerBlocked(row: unknown, now: number): string | null {
 
 export function HostBadge(props: { tag: HostTag; now: number; className?: string }) {
   const badge = hostBadge(props.tag, props.now);
+  // The Mac's name shrinks first in a tight line; "on" and "offline" stay whole. The space is a
+  // no-break space: in a flex badge a plain one at the edge of "on " or " offline" collapses.
+  const name = <span className="fq-host-name">{props.tag.label}</span>;
   return (
     <span className={`fq-badge fq-host-badge${badge.offline ? " offline" : ""}${props.className === undefined ? "" : ` ${props.className}`}`} title={badge.title}>
-      {badge.text}
+      {badge.offline ? <>{name}{"\u00a0"}offline</> : <>on{"\u00a0"}{name}</>}
     </span>
   );
 }

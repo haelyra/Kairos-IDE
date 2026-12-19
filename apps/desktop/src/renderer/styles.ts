@@ -4,6 +4,7 @@
 // again (KAI-111: it had only app.css and mobile.css, which read --fq-*
 // variables nothing defined, so it rendered unstyled). Tests never load it.
 import "@xterm/xterm/css/xterm.css";
+import "./queue/queue.css"; // KAI-091 lane 3: the queue rail
 import "./theme/tokens.css";
 import "./workbench-host/workbench-host.css";
 import "./app.css";
@@ -31,9 +32,10 @@ import "./usage-limits/usage-limits.css"; // KAI-173: the status bar's usage-lim
 import "./qchat/qchat.css"; // KAI-130 QChat port: Focus Queue's queue chat
 import "./viewers/latex.css"; // KAI-122 lane I: the LaTeX views
 import "./devices-sync/devices-sync.css"; // KAI-193 L4: Devices and sync
+import "./remote/remote.css"; // The phone pairing and remote panel
 import "./updates/updates.css"; // KAI-195: Settings › Updates and its title-bar pill
 import "./agent-notices.css"; // KAI-240: why messages do not reach an agent, over its terminal
 import "./agent-role.css"; // KAI-236: the task orchestrator's icon, its drag, and its card
 import "./vault/vault.css"; // KAI-298: the Project Vault tab and Vault Manager
 import "./chat/chat.css"; // KAI-299: the Chat view of an agent (Settings › Appearance › Agent view)
-import "./theme/glass.css"; // KAI-223: Liquid Glass, last so it overrides the containers it clears
+import "./ui/ui.css"; // The design system's components, after every feature stylesheet so they look the same anywhere

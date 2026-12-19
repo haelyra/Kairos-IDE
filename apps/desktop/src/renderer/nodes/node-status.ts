@@ -3,7 +3,8 @@
 // `node.screen.open` holds an SSH tunnel on this Mac's loopback; the desktop shell then opens its
 // `vnc://127.0.0.1:<port>` in Screen Sharing, and refuses any other address.
 import type { KairosBridge } from "../bridge.js";
-import { errorCode, isUnavailable } from "../api/analytics.js";
+import { errorCode } from "../api/analytics.js";
+import { isMissingService } from "../service-version.js";
 import { uuidv7 } from "../uuid.js";
 import { remoteHost } from "@kairos/domain/host";
 
@@ -18,7 +19,7 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 /** One sentence for a node request that failed. */
 export function nodeFailure(node: string, error: unknown): string {
   if (errorCode(error) === "E_NODE_UNREACHABLE") return `Kairos cannot reach ${node} over SSH right now.`;
-  if (isUnavailable(error)) return `Update Kairos to open screens on ${node}.`;
+  if (isMissingService(error)) return `Opening screens on ${node} needs the updated Kairos service.`;
   return error instanceof Error && error.message !== "" ? error.message : `Kairos could not read ${node}.`;
 }
 

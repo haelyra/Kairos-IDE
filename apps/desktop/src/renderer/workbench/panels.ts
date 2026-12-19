@@ -89,6 +89,8 @@ export function shortId(id: string): string {
 
 export function defaultTitle(params: PanelParams): string {
   switch (params.kind) {
+    // Only until the agent list loads, or for an agent no longer in it: AgentPanel then names the tab
+    // with agentDisplayTitle (queue/agent-labels.ts). The ID is all there is to show here.
     case "agent": return `Agent ${shortId(params.agentId)}`;
     case "document": return basename(params.path);
     // A Markdown file can be open as viewer and editor at once; the editor tab says so.
@@ -96,7 +98,7 @@ export function defaultTitle(params: PanelParams): string {
     case "files": return params.root.kind === "workspace" ? "Workspace files" : params.root.kind === "task" ? "Task files" : params.root.kind === "project" ? "Project files" : params.root.kind === "dropped" ? "Dropped files" : "Repository";
     case "evidence": return "Evidence";
     case "welcome": return "Welcome";
-    case "placeholder": return params.slot === "diff" ? "Diff" : "Preview";
+    case "placeholder": return params.slot === "diff" ? "Changes" : "Preview";
     case "changes": return "Changes";
     case "diff": return joinDisplayParts([basename(params.path), "diff"]);
     case "multiplexer": return "Agents";

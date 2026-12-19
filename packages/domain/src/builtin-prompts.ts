@@ -81,8 +81,8 @@ function copilotInstructionsCatalog(): string {
     "## Tool-free model calls (task placement, data extraction, live status, development steward)",
     "`copilot -p` with built-in, MCP, and custom tools excluded, and custom instructions and hooks off. The one prompt:",
     copilotStructuredPrompt("{{SYSTEM_PROMPT}}", "{{JSON_SCHEMA}}", "{{USER_MESSAGE}}"),
-    "## QChat turns",
-    "The mode's QChat prompt (the QChat prompts entry), then these tool rules. Only the kairos_qchat MCP tools are available:",
+    "## Queue chat turns",
+    "The mode's Queue chat prompt (the Queue chat prompts entry), then these tool rules. Only the kairos_qchat MCP tools are available:",
     `{{QCHAT_PROMPT}}\n\n${COPILOT_QCHAT_TOOL_RULES}`,
   ].join("\n\n");
 }
@@ -109,11 +109,11 @@ function antigravityInstructionsCatalog(): string {
 
 /** All Focus Queue categories, plus the Kairos-specific activity and launch prompts. */
 export const BUILT_IN_PROMPTS: readonly BuiltInPrompt[] = [
-  active("queue-agent", "QChat prompts: Orchestrator and App assistant", "QChat runs one headless turn of its mode's provider per message. Each project has its own Orchestrator, All's covers them, and each task chat is one too; they supervise the agents in open tasks; with Watch agents on, Kairos also starts its turns when agents stop, and its NEEDS-YOU lines notify you. The App assistant (every other tab) answers about Kairos, settings, tasks, and documents, without orchestrator rules. Settings › Harness › QChat sets each mode's model.",
+  active("queue-agent", "Queue chat prompts: Orchestrator and App assistant", "Queue chat runs one headless turn of its mode's provider per message. Each project has its own Orchestrator, All's covers them, and each task chat is one too; they supervise the agents in open tasks; with Watch agents on, Kairos also starts its turns when agents stop, and its NEEDS-YOU lines notify you. The App assistant (every other tab) answers about Kairos, settings, tasks, and documents, without orchestrator rules. Settings › Automation › Orchestrator and App assistant set each mode's model.",
     qchatPromptCatalog()),
   active("task-placement", "Task placement prompt", "One small model call names new tasks and agents and infers the agent's contract role. A task key routes a launch to an open task deterministically; the model does not select a matching task. Fields you type are kept.",
     `## System prompt\n\n${PLACEMENT_SYSTEM_PROMPT}\n\n## User message: new task\n\n${placementMessage("{{USER_PROMPT}}", { projectName: "{{PROJECT}}", joining: null })}\n\n## User message: joined task\n\n${placementMessage("{{USER_PROMPT}}", { projectName: "{{PROJECT}}", joining: { key: "{{TASK_KEY}}", title: "{{TASK_TITLE}}", summary: "{{TASK_SUMMARY}}" }, agents: [exampleAgent] })}`),
-  active("data-extraction", "Data extraction prompt", "After each agent prompt, a background model call saves lasting preferences and deferred requirements to user, project, or task data. Settings › Harness Configs › Data placement agent › Save durable facts from prompts turns it on.",
+  active("data-extraction", "Memory prompt", "After each agent prompt, a background model call saves lasting preferences and deferred requirements as facts for the user, the project, or the task. Settings › Automation › Memory › Save facts from prompts turns it on.",
     `## System prompt\n\n${EXTRACTION_SYSTEM_PROMPT}\n\n## User message: relevant tasks\n\n${extractionMessage(extractionCatalog, "{{CURRENT_TASK_KEY}}", "{{USER_PROMPT}}")}\n\n## User message: no relevant tasks\n\n${extractionMessage({ ...extractionCatalog, tasks: [] }, null, "{{USER_PROMPT}}")}`),
   active("development-steward", "Development steward prompt", "A background model pass keeps a project's Process view current by linking tasks and files to steps. Sync in the Process view runs it on demand.",
     `${DEVELOPMENT_SYSTEM_PROMPT}\n\n${stewardMessage("{{PROJECT}}", defaultDevelopmentProcess("2000-01-01T00:00:00.000Z"), [], [])}\n\nRuntime task and file catalogs replace the empty example lists above; the project's current process replaces the example process.`),
@@ -126,11 +126,11 @@ export const BUILT_IN_PROMPTS: readonly BuiltInPrompt[] = [
   absent("daily-analysis", "Customer concern analysis prompt", "Kairos has no daily-report model pass for customer concern analysis."),
   absent("claude-editor", "Claude document editor system prompt", "Kairos runs Claude through its provider CLI. There is no separate tool-free document editor system prompt."),
   absent("kimi-profiles", "Kimi chat and document profiles", "Kairos launches Kimi's CLI with provider settings and the session's Kairos context. It does not select Focus Queue's chat, reader, editor, or tool-free profiles."),
-  active("copilot-instructions", "Copilot instructions", `Copilot agents get the Kairos launch instructions, the scoped facts, and their role's signed contract in ${COPILOT_INSTRUCTIONS_FILE}, which Kairos writes to the runtime folder and adds with COPILOT_CUSTOM_INSTRUCTIONS_DIRS beside the repository's own instruction files. Copilot's prompt mode has no system-prompt flag, so each tool-free model call and QChat turn sends one prompt, shown below. Kairos has no Copilot document-editing workflow.`,
+  active("copilot-instructions", "Copilot instructions", `Copilot agents get the Kairos launch instructions, the scoped facts, and their role's signed contract in ${COPILOT_INSTRUCTIONS_FILE}, which Kairos writes to the runtime folder and adds with COPILOT_CUSTOM_INSTRUCTIONS_DIRS beside the repository's own instruction files. Copilot's prompt mode has no system-prompt flag, so each tool-free model call and Queue chat turn sends one prompt, shown below. Kairos has no Copilot document-editing workflow.`,
     copilotInstructionsCatalog()),
-  active("gemini-instructions", "Gemini instructions", `Gemini CLI agents get the Kairos launch instructions, the scoped facts, and their role's signed contract in ${GEMINI_CONTEXT_FILE}, which Kairos writes to its own runtime folder and adds with --include-directories. Gemini's built-in system prompt stays in place. Kairos does not yet run Gemini for QChat or tool-free model calls.`,
+  active("gemini-instructions", "Gemini instructions", `Gemini CLI agents get the Kairos launch instructions, the scoped facts, and their role's signed contract in ${GEMINI_CONTEXT_FILE}, which Kairos writes to its own runtime folder and adds with --include-directories. Gemini's built-in system prompt stays in place. Kairos does not yet run Gemini for Queue chat or tool-free model calls.`,
     geminiInstructionsCatalog()),
-  active("antigravity-instructions", "Antigravity instructions", `Antigravity CLI (agy) agents get the Kairos launch instructions, the scoped facts, and their role's signed contract in ${ANTIGRAVITY_CONTEXT_FILE}, which Kairos writes to its own runtime folder and adds with --add-dir. Antigravity's built-in system prompt stays in place. Kairos does not yet run Antigravity for QChat or tool-free model calls.`,
+  active("antigravity-instructions", "Antigravity instructions", `Antigravity CLI (agy) agents get the Kairos launch instructions, the scoped facts, and their role's signed contract in ${ANTIGRAVITY_CONTEXT_FILE}, which Kairos writes to its own runtime folder and adds with --add-dir. Antigravity's built-in system prompt stays in place. Kairos does not yet run Antigravity for Queue chat or tool-free model calls.`,
     antigravityInstructionsCatalog()),
   active("canvas-feedback", "Canvas feedback prompt", "The kairos canvas await command returns feedback and the next instruction to the waiting agent. Paths and edit counts below are placeholders; Kairos does not make a separate feedback model call.",
     [
@@ -146,11 +146,11 @@ export const BUILT_IN_PROMPTS: readonly BuiltInPrompt[] = [
   planning("technical-design-generator", "Technical design generator prompt", "technical-design-guideline.md"),
   planning("module-generator", "Module design generator prompt", "module-guideline.md"),
   planning("devplan-generator", "Development plan generator prompt", "devplan-guideline.md"),
-  active("task-cleaner", "Task cleaner prompt", "One tool-free call per project on the task cleaner's model, only when you press Clean up tasks in Harness Configs. Kairos archives what it names and asks you about the rest.",
+  active("task-cleaner", "Task cleaner prompt", "One tool-free call per project on the task cleaner's model, only when you press Clean up tasks in Settings › Automation. Kairos archives what it names and asks you about the rest.",
     `## System prompt\n\n${CLEANER_SYSTEM_PROMPT}\n\n## User message\n\n${cleanerMessage({ today: "{{TODAY}}", project: "{{PROJECT_NAME}}",
       tasks: [{ id: "{{TASK_KEY}}", title: "{{TASK_TITLE}}", summary: "{{TASK_SUMMARY}}", status: "{{STATUS}}", priority: "{{PRIORITY}}", created: "{{DATE}}", changed: "{{DATE}}", agents: 1, running_agents: 0, completed_agents: 0, commits: ["{{COMMIT_SUBJECT}}"], log_end: "{{AGENT_LOG_END}}" }],
       finished: [{ id: "{{TASK_KEY}}", title: "{{TASK_TITLE}}" }], recent_commits: ["{{COMMIT_SUBJECT}}"] })}`),
-  active("live-status", "Live agent status prompt", "A background call on the data placement model writes the agent's current activity after a user prompt. Live agent status in Harness Configs controls it.",
+  active("live-status", "Live agent status prompt", "A background call on the memory model writes the agent's current activity after a user prompt. Settings › Automation › Agent status › Live agent status controls it.",
     `## System prompt\n\n${ACTIVITY_SYSTEM_PROMPT}\n\n## User message\n\n${activityMessage({ task: { key: "{{TASK_KEY}}", title: "{{TASK_TITLE}}", summary: "{{TASK_SUMMARY}}" }, agent: { title: "{{AGENT_TITLE}}", description: "{{AGENT_DESCRIPTION}}", activity: "{{PREVIOUS_STATUS}}" }, siblings: [exampleAgent], prompt: "{{USER_PROMPT}}" })}`),
   active("kairos-launch", "Kairos launch instructions", "Every managed launch receives Kairos's task and CLI context. Orchestrators also receive the built-in orchestration rules, and other agents the name of their task's orchestrator. When you move the role, Kairos types the messages below into the task's agents. Signed project contracts are added separately for the agent's role; each contract file shows these CLI lines in its Kairos CLI section, and an edited, signed section replaces them.",
     [
@@ -161,7 +161,7 @@ export const BUILT_IN_PROMPTS: readonly BuiltInPrompt[] = [
       "## To the agent that gave the role up", roleMessage({ ...exampleRole, notice: "stepped_down" }),
       "## To the task's other agents", roleMessage({ ...exampleRole, notice: "follow" }),
     ].join("\n\n")),
-  active("structured-output", "Structured output format", "Off by default. Settings › Harness Configs › Structured output adds this report format to every agent launch after you turn it on. A resumed Codex agent keeps the instructions it launched with.",
+  active("structured-output", "Structured output format", "Off by default. Settings › Automation › Structured output adds this report format to every agent launch after you turn it on. A resumed Codex agent keeps the instructions it launched with.",
     STRUCTURED_OUTPUT_LINES.join("\n")),
 ];
 

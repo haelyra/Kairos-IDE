@@ -1,23 +1,14 @@
 // KAI-127 lane 2: applies Settings › Appearance before the first render, in every window this
 // bundle loads (the workbench and the compact queue), and follows a change made in another
 // window: localStorage's storage event fires in the windows that did not write it.
-// KAI-131: the background colors (background-theme.ts) and the highlight color (highlight-color.ts)
-// apply and follow the same way; the highlight's link color is fitted to the background, so it is
-// rewritten whenever the background changes.
+import { writeStored } from "../storage.js";
 import { appearancePrefs } from "./appearance-prefs.js";
-import { backgroundPrefs } from "./background-theme.js";
-import { highlightPrefs } from "./highlight-color.js";
 
 appearancePrefs.apply();
-backgroundPrefs.apply();
-highlightPrefs.apply();
-backgroundPrefs.subscribe(() => highlightPrefs.apply());
+// Settings Kairos no longer has. The background could hold a whole image.
+for (const key of ["kairos.appearance.accent", "kairos.appearance.opaque", "kairos.appearance.background", "kairos.appearance.highlight", "kairos.queue.layout", "kairos.queue.view", "kairos.queue.layout-overrides"]) writeStored(key, null);
 try {
   window.addEventListener("storage", (event) => {
-    if (event.key === null || event.key.startsWith("kairos.appearance")) {
-      appearancePrefs.refresh();
-      backgroundPrefs.refresh();
-      highlightPrefs.refresh();
-    }
+    if (event.key === null || event.key.startsWith("kairos.appearance")) appearancePrefs.refresh();
   });
 } catch { /* No window: nothing to follow. */ }

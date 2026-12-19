@@ -174,7 +174,7 @@ export const SCHEDULE_TEXT = {
   launchDropped: (key: string) => `${key} is no longer in this Kairos; the launch was dropped.`,
   launchTaskClosed: (key: string) => `${key} is resolved; the launch was dropped.`,
   launchFailed: (reason: string) => capDetail(`The launch failed: ${reason}`),
-  launchInterrupted: "The launch was recorded, but kairosd stopped before it finished. It will not retry.",
+  launchInterrupted: "The launch was recorded, but the Kairos service stopped before it finished. It will not retry.",
   /** A pasted-prompt launch (Kimi) that started but whose prompt was refused before any byte was sent. */
   launchPromptNotSent: (provider: string, key: string, reason: string) =>
     capDetail(`Launched the ${providerDisplayName(provider)} agent for ${key}, but its prompt was not sent: ${reason}`),
@@ -186,7 +186,7 @@ export const SCHEDULE_TEXT = {
   notSent: (reason: string) => capDetail(`Prompt was not sent: ${reason}`),
   expired: "Latest delivery passed before dispatch.",
   /** KAI-159: a resume whose agent was busy stays pending and is checked again until its latest delivery time. */
-  waitingReady: "The agent was not ready for input yet; kairosd checks again until the latest delivery time.",
+  waitingReady: "The agent was not ready for input yet; the Kairos service checks again until the latest delivery time.",
   /** KAI-159: the latest delivery time passed while the agent stayed busy. */
   expiredNotReady: "Prompt was not sent: the agent was not ready for input before the latest delivery time.",
   /** KAI-240: a person's unsent text is in the agent's input box; Enter would send it with the prompt. */

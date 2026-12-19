@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
 import { rootKey, type FileRoot } from "../workbench/intents.js";
+import { Banner } from "../ui/index.js";
 
 export const DATA_FILE = "data.md";
 
@@ -31,7 +32,7 @@ export async function readFullNotice(bridge: KairosBridge, root: DataRoot): Prom
 }
 
 export function DataFullText(props: { text: string }) {
-  return <div className="viewer-doc-notice data-full-notice" role="status">{props.text}</div>;
+  return <Banner className="viewer-doc-notice data-full-notice" tone="warning" role="status">{props.text}</Banner>;
 }
 
 export function DataFullNotice(props: { bridge: KairosBridge; root: DataRoot; visible?: boolean; refresh?: string | number }) {

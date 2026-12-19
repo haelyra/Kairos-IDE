@@ -4,6 +4,7 @@
 // opened it, and the host returns focus to where it was on close (M14 focus rules B).
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { composing } from "./keyboard.js";
+import { Kbd } from "../ui/index.js";
 import { GROUP_LABELS, firstEnabled, highlightRuns, moveSelection, rankItems, type PaletteItem, type RankedItem } from "./palette-model.js";
 
 export type PaletteProps = {
@@ -71,7 +72,7 @@ export function Palette(props: PaletteProps) {
           aria-expanded="true"
           aria-controls="cmd-list"
           aria-activedescendant={current === undefined ? undefined : `cmd-item-${selected}`}
-          placeholder="Search commands, tasks, agents, and open panels"
+          placeholder="Type a command or search…"
           value={query}
           autoFocus
           spellCheck={false}
@@ -103,12 +104,12 @@ export function Palette(props: PaletteProps) {
                   {item.detail !== null ? <span className="cmd-item-detail">{item.detail}</span> : null}
                 </span>
                 {query.trim() !== "" ? <span className="cmd-item-kind">{GROUP_LABELS[item.group]}</span> : null}
-                {item.shortcut !== undefined ? <kbd className="cmd-kbd">{item.shortcut}</kbd> : null}
+                {item.shortcut !== undefined ? <Kbd>{item.shortcut}</Kbd> : null}
               </li>,
             ];
           })}
         </ul>
-        <div className="cmd-footer" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> run <kbd>esc</kbd> close</div>
+        <div className="cmd-footer" aria-hidden="true"><Kbd>↑</Kbd><Kbd>↓</Kbd> move <Kbd>↵</Kbd> run <Kbd>esc</Kbd> close</div>
       </div>
     </div>
   );

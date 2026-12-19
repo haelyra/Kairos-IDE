@@ -6,10 +6,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Palette } from "../dist/renderer/commands/Palette.js";
 import { createCommandHub, panelEntries } from "../dist/renderer/commands/CommandHost.js";
-import { namedAgentTitle, paletteItems } from "../dist/renderer/commands/palette-model.js";
+import { paletteItems } from "../dist/renderer/commands/palette-model.js";
 import { AgentRow, agentDescription, agentTitle } from "../dist/renderer/queue/AgentRow.js";
 import { agentTitle as panelAgentTitle } from "../dist/renderer/workbench/PanelViews.js";
 import { coordinatorLine } from "../dist/renderer/App.js";
+import { viewPrefs } from "../dist/renderer/shell/view-prefs.js";
 import { FakeBridge, agentView } from "./fake-bridge.mjs";
 
 const AGENT = "0193a6f0-aaaa-7d2a-9b3c-4d5e6f708194";
@@ -18,24 +19,22 @@ const unnamed = agentView({ agent_id: "0193a6f0-bbbb-7d2a-9b3c-4d5e6f708195" });
 
 test("an agent row shows its title and description; an unnamed one shows '<CLI> agent' (KAI-104), never its short ID, and no description line", () => {
   const html = renderToStaticMarkup(createElement(AgentRow, { bridge: new FakeBridge(), agent: named, selected: false, onOpen() {} }));
-  assert.match(html, /<span class="agent-title"[^>]*>Review diff<\/span>/);
+  assert.match(html, /<button type="button" class="agent-title"[^>]*>Review diff<\/button>/);
   assert.match(html, /<div class="fq-agent-desc" title="Builds the Review mode diff.">Builds the Review mode diff.<\/div>/);
   const plain = renderToStaticMarkup(createElement(AgentRow, { bridge: new FakeBridge(), agent: unnamed, selected: false, onOpen() {} }));
-  assert.match(plain, /<span class="agent-title"[^>]*>Codex agent<\/span>/);
+  assert.match(plain, /<button type="button" class="agent-title"[^>]*>Codex agent<\/button>/);
   assert.doesNotMatch(plain, />0193a6f0</);
   assert.doesNotMatch(plain, /fq-agent-desc/);
   assert.equal(agentTitle({ ...named, title: " " }), "Codex agent", "a blank title falls back");
   assert.equal(agentDescription({ ...named, description: null }), null);
 });
 
-test("an agent panel tab prefers the agent's title, else task title and provider", () => {
+test("an agent panel tab names the agent as the queue does: its title, else '<CLI> agent' beside other agents", () => {
   const model = { current: { tasks: [{ title: "IDE MVP", agents: [named, unnamed] }] } };
-  // AgentPanel sets namedAgentTitle(...) ?? agentTitle(...) as the tab title.
-  const tab = (id) => namedAgentTitle(model.current, id) ?? panelAgentTitle(model, id);
-  assert.equal(tab(AGENT), "Review diff");
-  assert.equal(tab(unnamed.agent_id), "IDE MVP · codex");
-  assert.equal(tab("missing"), null);
-  assert.equal(namedAgentTitle({ tasks: [{ agents: [{ ...named, title: "  " }] }] }, AGENT), null, "a blank title falls back");
+  assert.equal(panelAgentTitle(model, AGENT), "Review diff");
+  assert.equal(panelAgentTitle(model, unnamed.agent_id), "Codex agent", "never the raw provider");
+  assert.equal(panelAgentTitle(model, "missing"), null);
+  assert.equal(panelAgentTitle({ current: { tasks: [{ title: "IDE MVP", agents: [{ ...named, title: "  " }] }] } }, AGENT), "IDE MVP", "a blank title falls back: a lone agent takes its task's name");
 });
 
 test("palette panel entries name agent panels by agent label and others by their default title", () => {
@@ -43,12 +42,14 @@ test("palette panel entries name agent panels by agent label and others by their
     { id: `agent:${AGENT}`, kind: "agent", params: { kind: "agent", agentId: AGENT } },
     { id: "agent:gone", kind: "agent", params: { kind: "agent", agentId: "0193a6f0-cccc-7d2a-9b3c-4d5e6f708196" } },
     { id: "document:task:t1:plan.md", kind: "document", params: { kind: "document", root: { kind: "task", task_id: "t1" }, path: "plan.md" } },
+    { id: "placeholder:preview", kind: "placeholder", params: { kind: "placeholder", slot: "preview" } },
   ] };
   assert.deepEqual(panelEntries(controller, { tasks: [{ task_id: "t1", title: "IDE MVP", agents: [named] }] }), [
     { id: `agent:${AGENT}`, kind: "agent", title: "Review diff", detail: "Terminal" },
     { id: "agent:gone", kind: "agent", title: "Agent 0193a6f0", detail: "Terminal" },
     { id: "document:task:t1:plan.md", kind: "document", title: "plan.md", detail: "Document in IDE MVP" },
-  ]);
+    { id: "placeholder:preview", kind: "placeholder", title: "Preview" },
+  ], "no internal kind (Placeholder, development) as a detail");
 });
 
 test("the palette renders a labeled combobox, grouped rows, the first enabled row selected, and shortcuts", () => {
@@ -70,7 +71,7 @@ test("the palette renders a labeled combobox, grouped rows, the first enabled ro
   // Enabled commands list first; the selected row is the first enabled one.
   assert.match(html, /id="cmd-item-0" data-index="0" data-item-id="command:mode.review" role="option" aria-selected="true"/);
   assert.match(html, /data-item-id="command:task.new" role="option" aria-selected="false" aria-disabled="true"[^>]*class="cmd-item cmd-command disabled"/);
-  assert.match(html, /<kbd class="cmd-kbd">⌘2<\/kbd>/);
+  assert.match(html, /<kbd data-slot="kbd"[^>]*>⌘2<\/kbd>/);
   assert.match(html, /Builds the Review mode diff\./);
   assert.match(html, /KAI-091: open plan/);
 });
@@ -88,11 +89,13 @@ test("a query highlights matched title characters and labels each row's kind", (
 
 test("coordinatorLine keeps its text after moving to the shared display joiner", () => {
   const state = { phase: "ready", tasks: [{}, {}], subscriptionActive: true, stale: false, error: null };
-  assert.equal(coordinatorLine(state), "Coordinator ready · 2 open tasks · live");
-  assert.equal(coordinatorLine({ ...state, tasks: [{}], subscriptionActive: false, stale: true }), "Coordinator ready · 1 open task · polling after changes · stale");
+  assert.equal(coordinatorLine(state), "Kairos service ready · 2 open tasks · live");
+  assert.equal(coordinatorLine({ ...state, tasks: [{}], subscriptionActive: false, stale: true }), "Kairos service ready · 1 open task · polling after changes · stale");
 });
 
-test("the command hub: reserved keys run and stop, every other key passes untouched, and the palette snapshots its rows", () => {
+test("the command hub: reserved keys run and stop, every other key passes untouched, and the palette snapshots its rows", (t) => {
+  const experimental = viewPrefs.current.experimental;
+  t.after(() => viewPrefs.update({ experimental }));
   const calls = [];
   let palette = null;
   let sheet = false;
@@ -141,9 +144,20 @@ test("the command hub: reserved keys run and stop, every other key passes untouc
   hub.closeNewTask();
   assert.equal(sheet, false);
 
+  // KAI-231: with Experimental off (the default), the Process view and Queue chat commands are not listed,
+  // and their shortcut passes through to the focused element.
+  viewPrefs.update({ experimental: false });
   press("k", { metaKey: true });
   assert.notEqual(palette, null);
-  assert.deepEqual(palette.items.map((i) => i.id), ["command:mode.supervise", "command:mode.review", "command:mode.prototype", "command:task.new", "command:rail.toggle", "command:panel.close", "command:layout.reset", "command:inspector.toggle", "command:process.open", "command:taskmap.tree", "command:taskmap.board", "command:taskmap.grid", "command:taskmap.devices", "command:schedule.toggle", "command:qchat.toggle", "command:settings.open", `agent:${AGENT}`, "task:t1"]);
+  assert.deepEqual(palette.items.map((i) => i.id), ["command:mode.supervise", "command:mode.review", "command:mode.prototype", "command:task.new", "command:attention.next", "command:rail.toggle", "command:panel.close", "command:layout.reset", "command:inspector.toggle", "command:taskmap.tree", "command:taskmap.board", "command:taskmap.grid", "command:taskmap.devices", "command:schedule.toggle", "command:settings.open", `agent:${AGENT}`, "task:t1"]);
+  press("k", { metaKey: true });
+  assert.equal(palette, null);
+  assert.equal(press("d", { metaKey: true, shiftKey: true }).prevented, false, "⇧⌘D passes while the Process view is hidden");
+  viewPrefs.update({ experimental: true });
+  press("k", { metaKey: true });
+  assert.deepEqual(palette.items.map((i) => i.id), ["command:mode.supervise", "command:mode.review", "command:mode.prototype", "command:task.new", "command:attention.next", "command:rail.toggle", "command:panel.close", "command:layout.reset", "command:inspector.toggle", "command:process.open", "command:taskmap.tree", "command:taskmap.board", "command:taskmap.grid", "command:taskmap.devices", "command:schedule.toggle", "command:qchat.toggle", "command:settings.open", `agent:${AGENT}`, "task:t1"]);
+  assert.equal(palette.items.find((i) => i.id === "command:process.open").title, "Open Process view", "no (experimental) in a title that shows only with Experimental on");
+
   assert.equal(palette.items.find((i) => i.id === "command:mode.review").shortcut, "⌘2");
   // While open, other reserved keys wait (Cmd+W is swallowed and closes nothing); Cmd+K closes.
   calls.length = 0;

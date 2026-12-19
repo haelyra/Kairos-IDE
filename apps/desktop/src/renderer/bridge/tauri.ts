@@ -182,7 +182,6 @@ export function tauriHost(core: TauriCore, web: KspWeb): BridgeHost {
     windows: {
       openCompactQueue: () => call<void>("open_compact_queue"),
       focusWorkbench: () => call<void>("focus_workbench"),
-      setGlass: (on) => call<void>("window_glass", { on }),
     },
     notifications: tauriNotifications(core),
     drops: tauriDrops(core),

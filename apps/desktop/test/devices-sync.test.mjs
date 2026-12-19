@@ -7,15 +7,16 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CALLABLE_TYPES } from "../dist/renderer/bridge/create.js";
-import { DevicesSyncScreen, JoinSheet, Matrix, MatrixCell, YourMacs } from "../dist/renderer/devices-sync/DevicesSyncScreen.js";
+import { DevicesSyncScreen, JoinSheet, Matrix, MatrixCell, MatrixTitle } from "../dist/renderer/devices-sync/DevicesSyncScreen.js";
 import { DevicesTab } from "../dist/renderer/devices-sync/DevicesTab.js";
 import { cellFor, cellText, columns, headerFacts, projectRows, repoLine, syncLiveLine, syncPill } from "../dist/renderer/devices-sync/model.js";
 import { emptyCell, parseCatalog, parseConflicts, parseGithub as parseGithubBody, parsePeerState, parsePeers, parsePhones, parseProposal, parseSyncStatus } from "../dist/renderer/devices-sync/parse.js";
-import { AddSheetBody, ApproveSheetBody, JoinSheetBody, RemoveSheetBody, RevokeSheetBody, codeText } from "../dist/renderer/devices-sync/sheets.js";
+import { AddSheetBody, AddToMacSheet, ApproveSheet, ApproveSheetBody, JoinSheetBody, RemoveSheet, RemoveSheetBody, RevokeSheet, RevokeSheetBody, codeText } from "../dist/renderer/devices-sync/sheets.js";
 import { SyncPill } from "../dist/renderer/devices-sync/SyncPill.js";
 import { SYNC_POLL_MS, SyncStore, isOnlyCopyRefusal, isPeerJoinAttention } from "../dist/renderer/devices-sync/store.js";
 import { SYNC_REQUESTS } from "../dist/renderer/devices-sync/types.js";
 import { FakeBridge } from "./fake-bridge.mjs";
+import { elementTree, findElement } from "./sheet-frame.mjs";
 import {
   CATALOG, CONFLICTS, DEVICES, GITHUB_OUT, L2_PEER_LIST_1, L2_PEER_LIST_2, L2_PEER_STATE_1, NOW, PEERS_APPROVED, PEERS_DARK, PEERS_MEMBER, PEERS_NEW_MAC, PEERS_OFF, PEERS_REQUEST, PEERS_WAITING, PROPOSAL, STATUS, answerAll, L3_CONFLICTS_1,
 } from "./devices-sync-fixtures.mjs";
@@ -42,9 +43,35 @@ async function loaded(over = {}, clock = manualClock()) {
 }
 
 const screen = (store, extra = {}) => renderToStaticMarkup(createElement(DevicesSyncScreen, { store, now: NOW, ...extra }));
+/** The title of the sheet the screen has open, or null. Sheets render in a dialog portal, so this reads the element tree. */
+const openSheet = (store, extra = {}) => {
+  const tree = elementTree(DevicesSyncScreen, { store, now: NOW, ...extra });
+  for (const type of [AddToMacSheet, RemoveSheet, RevokeSheet, ApproveSheet, JoinSheet]) {
+    const element = findElement(tree, type);
+    if (element !== null) return elementTree(type, element.props).props.title;
+  }
+  return null;
+};
 const states = (html) => [...html.matchAll(/data-state="([a-z_]+)"/g)].map((m) => m[1]);
 
 // ------------------------------------------------------------------ parsing
+
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+/** The opening tag of the ui/ Button labeled `label`, or undefined. */
+const buttonTag = (html, label) => new RegExp(`<button[^>]*>(?:(?!</button>).)*?<span class="ui-button-label">${escape(label)}</span></button>`).exec(html)?.[0].replace(/>.*$/, ">");
+/** The input a ui/ Field labels `label`. */
+function fieldInput(html, label) {
+  const id = new RegExp(`<label class="ui-field-label" for="([^"]+)">${escape(label)}</label>`).exec(html)?.[1];
+  assert.ok(id !== undefined, `a field labeled ${label}`);
+  return new RegExp(`<input[^>]*id="${id}"[^>]*>`).exec(html)?.[0];
+}
+/** A ui/ Switch's aria-checked, found through its visible label. */
+function switchState(html, label) {
+  const id = new RegExp(`<label for="([^"]+)" class="ui-check-label">${escape(label)}</label>`).exec(html)?.[1];
+  assert.ok(id !== undefined, `a switch labeled ${label}`);
+  return new RegExp(`role="switch" aria-checked="(true|false)"[^>]*id="${id}"`).exec(html)?.[1];
+}
 
 test("readers keep what they recognize and drop the rest", () => {
   const status = parseSyncStatus(STATUS);
@@ -89,11 +116,11 @@ test("Keep all evidence on this Mac: L2's keep_all_evidence, written as a peer.c
 
   const before = await loaded({ "peer.list": PEERS_MEMBER });
   const h1 = screen(before.store);
-  assert.match(h1, new RegExp(String.raw`Keep all evidence on this ${THIS_HOST}: not available yet`));
-  assert.doesNotMatch(h1, new RegExp(String.raw`aria-label="Keep all evidence on this ${THIS_HOST}"`));
+  assert.doesNotMatch(h1, /Keep all evidence/, "a service without the setting shows no placeholder");
+  assert.doesNotMatch(h1, new RegExp(String.raw`class="ui-check-label">Keep all evidence on this ${THIS_HOST}<`));
 
   const { bridge, store } = await loaded({ "peer.list": withKeep });
-  assert.match(screen(store), new RegExp(String.raw`role="switch" aria-label="Keep all evidence on this ${THIS_HOST}"`));
+  assert.equal(switchState(screen(store), `Keep all evidence on this ${THIS_HOST}`), "false", "a ui/ Switch, off");
   bridge.on("peer.configure", async (body) => ({ sync: { ...withKeep.sync, keep_all_evidence: body.keep_all_evidence }, receipt: {} }));
   bridge.on("peer.list", async () => structuredClone({ ...withKeep, sync: { ...withKeep.sync, keep_all_evidence: true } }));
   assert.equal((await store.setKeepAllEvidence(true)).ok, true);
@@ -134,19 +161,23 @@ test("columns: this Mac first, other Macs by name, then phones naming their Mac"
 
 test("each cell is exactly one M21 state, with its wording", () => {
   const now = NOW;
-  const text = (kind, extra = {}) => cellText({ ...emptyCell(kind), ...extra }, now);
-  assert.deepEqual(text("up_to_date", { syncedAt: new Date(now - 12_000).toISOString() }), { label: "Up to date", detail: "Synced 12 s ago", tone: "ok" });
+  const text = (kind, extra = {}) => cellText({ ...emptyCell(kind), ...extra });
+  assert.deepEqual(text("up_to_date", { syncedAt: new Date(now - 12_000).toISOString() }), { label: "Up to date", detail: null, tone: "ok" }, "the norm says no more; each Mac's last sync is in its header");
   assert.deepEqual(text("syncing", { pendingChanges: 3, pendingBytes: 2_400_000 }), { label: "Syncing", detail: "3 changes and 2.4 MB to go", tone: "busy" });
   assert.equal(text("data_only").label, "Data only");
   assert.match(text("data_only").detail, /agents cannot launch here/);
   assert.equal(text("not_here").label, "Not on this device");
-  assert.deepEqual(text("conflict", { conflicts: 2 }), { label: "Conflict", detail: "2 conflict copies", tone: "warn" });
-  assert.equal(text("conflict", { conflicts: 1 }).detail, "1 conflict copy");
+  assert.deepEqual(text("not_here", { via: "MacBook Pro" }), { label: "Not on MacBook Pro", detail: null, tone: "off" }, "a phone names its Mac once");
+  assert.deepEqual(text("conflict", { conflicts: 2 }), { label: "2 conflict copies", detail: null, tone: "warn" });
+  assert.equal(text("conflict", { conflicts: 1 }).label, "1 conflict copy");
   assert.deepEqual(text("needs_update", { updateHost: "Mac Studio" }), { label: "Needs update", detail: "Update Kairos on Mac Studio", tone: "warn" });
-  const offline = text("offline", { lastSeenAt: "2026-12-11T14:02:00.000Z", behindBy: 12 });
-  assert.equal(offline.label, "Offline");
-  assert.match(offline.detail, /^Last seen .*14:02|^Last seen .*\d{2}:\d{2}, 12 changes behind then$/);
-  assert.match(offline.detail, /12 changes behind then$/);
+  // Offline and the last-seen time are in the column header; a cell says where its project stood then.
+  assert.deepEqual(text("offline", { lastSeenAt: "2026-12-11T14:02:00.000Z", behindBy: 12 }), { label: "Behind by 12 changes", detail: null, tone: "warn" });
+  assert.deepEqual(text("offline", { behindBy: 0 }), { label: "Up to date when last seen", detail: null, tone: "off" }, "an offline Mac's state is from when it was last seen");
+  assert.deepEqual(text("offline", { behindBy: null }), { label: "Not known", detail: null, tone: "off" });
+  for (const kind of ["up_to_date", "syncing", "data_only", "not_here", "conflict", "needs_update", "offline"]) {
+    assert.doesNotMatch(text(kind, { behindBy: 3 }).label, /Offline/, `${kind}: never repeats the header's Offline`);
+  }
 });
 
 test("cellFor: kairosd's cell wins; otherwise derive from the catalog and the host", () => {
@@ -172,13 +203,14 @@ test("cellFor: kairosd's cell wins; otherwise derive from the catalog and the ho
   assert.equal(cellFor(kairos, cols[1], cols, bare).kind, "up_to_date");
 });
 
-test("headers: model, Tailscale, version and schema, GitHub, last sync, behind-by, clock skew", () => {
+test("headers say only what is not the norm: offline, another version or account, last sync, behind-by, clock skew", () => {
   const cols = columns(parseSyncStatus(STATUS), parsePhones(DEVICES));
   const facts = (i) => headerFacts(cols[i], cols[0], NOW).map((f) => f.text);
-  assert.deepEqual(facts(0), ["Tailscale online", "Kairos 0.9.4, schema 27", "GitHub octo-user"]);
-  assert.deepEqual(facts(1), ["Tailscale online", "Kairos 0.9.4, schema 27", "GitHub octo-user", "Last sync 4 s ago", "Behind by 3 changes", "Clock 7 min ahead"]);
+  assert.deepEqual(facts(0), [], "this Mac, online, is the reference");
+  assert.deepEqual(facts(1), ["Last sync just now", "Behind by 3 changes", "Clock 7 min ahead"]);
   assert.match(facts(2)[0], /^Offline, last seen /);
-  assert.equal(facts(2)[1], "Kairos 0.9.1, schema 25 (differs)");
+  assert.equal(facts(2)[1], `Runs Kairos 0.9.1; this ${THIS_HOST} runs 0.9.4`);
+  assert.ok(!facts(2).some((f) => /schema|GitHub/.test(f)), "no schema numbers; the account is the same");
   assert.deepEqual(facts(3), ["Paired with MacBook Pro", "Connected now"]);
 });
 
@@ -191,21 +223,23 @@ test("project rows: catalog order by name, or the queue's names when the catalog
 
 // ------------------------------------------------------------------ the pill
 
-test("the pill: hidden while off or missing; join, paused, degraded, syncing, offline, synced", () => {
+test("the pill: hidden while off, missing or healthy; join, paused, degraded, syncing, offline", () => {
   const s = (over) => parseSyncStatus({ ...STATUS, ...over });
   const peers = parsePeers(PEERS_MEMBER);
   const phase = (p) => ({ ...peers, phase: p });
   assert.equal(syncPill(null, "missing", s({})), null);
   assert.equal(syncPill(parsePeers(PEERS_OFF), "ready", s({})), null, "ships dark");
-  assert.deepEqual(syncPill(parsePeers(PEERS_REQUEST), "ready", s({})), { text: "MacBook Air wants to join", tone: "attention" });
+  assert.deepEqual(syncPill(parsePeers(PEERS_REQUEST), "ready", s({})), { text: "MacBook Air wants to join", tone: "attention", short: "Join request" });
+  const two = parsePeers({ ...PEERS_REQUEST, pending_joins: [PEERS_REQUEST.pending_joins[0], { ...PEERS_REQUEST.pending_joins[0], join_id: "j-9", label: "Mac Pro" }] });
+  assert.deepEqual(syncPill(two, "ready", s({})), { text: `2 ${THIS_HOST_PLURAL} want to join`, tone: "attention", short: "2 join requests" });
   // L2's remote_phase "stopping": the user just switched sync off (orchestrator wording, 2026-12-11).
   const stopping = parsePeers({ ...PEERS_MEMBER, sync: { ...PEERS_MEMBER.sync, enabled: false, remote_phase: "stopping" } });
   assert.deepEqual(syncPill(stopping, "ready", s({ pending_changes: 4 })), { text: "Turning off sync…", tone: "busy" });
   assert.equal(syncLiveLine(stopping), "Turning off sync…");
-  assert.deepEqual(syncPill(peers, "ready", s({})), { text: "Sync paused: update needed", tone: "attention" }, "Mac Studio runs schema 25");
+  assert.deepEqual(syncPill(peers, "ready", s({})), { text: "Sync paused: update needed", tone: "attention", short: "Sync paused" }, "Mac Studio runs schema 25");
   const same = STATUS.hosts.map((h) => ({ ...h, schema_version: 27 }));
   assert.equal(syncPill(phase("paused"), "ready", s({ hosts: same })).text, "Sync paused: update needed");
-  assert.deepEqual(syncPill(phase("degraded"), "ready", s({ hosts: same })), { text: "Sync needs attention", tone: "attention" });
+  assert.deepEqual(syncPill(phase("degraded"), "ready", s({ hosts: same })), { text: "Sync needs attention", tone: "attention", short: "Sync blocked" });
   assert.deepEqual(syncPill(peers, "ready", s({ hosts: same })), { text: "Syncing 3 changes…", tone: "busy" });
   assert.deepEqual(syncPill(peers, "ready", s({ hosts: same, pending_changes: 1 })).text, "Syncing 1 change…");
   assert.deepEqual(syncPill(phase("starting"), "ready", null), { text: "Syncing…", tone: "busy" }, "sync.status not landed yet");
@@ -213,28 +247,36 @@ test("the pill: hidden while off or missing; join, paused, degraded, syncing, of
   const twoOff = same.map((h) => (h.self ? h : { ...h, online: false }));
   assert.equal(syncPill(peers, "ready", s({ hosts: twoOff, pending_changes: 0 })).text, `2 ${THIS_HOST_PLURAL} offline`);
   const allOn = same.map((h) => ({ ...h, online: true }));
-  assert.deepEqual(syncPill(peers, "ready", s({ hosts: allOn, pending_changes: 0 })), { text: "Synced", tone: "ok" });
-  // R3 L4-m1: without L1's sync.status there is no basis for "Synced".
-  assert.deepEqual(syncPill(peers, "ready", null), { text: "Sync on", tone: "ok" }, "with peer.list alone");
+  // Healthy sync is the steady state: no pill, with or without L1's sync.status.
+  assert.equal(syncPill(peers, "ready", s({ hosts: allOn, pending_changes: 0 })), null, "synced");
+  assert.equal(syncPill(peers, "ready", null), null, "on, with peer.list alone");
 });
 
 test("the live line under the switch", () => {
   const p = (over) => ({ ...parsePeers(PEERS_MEMBER), ...over });
-  assert.equal(syncLiveLine(p({})), "On");
-  assert.equal(syncLiveLine(p({ peerSetId: null })), `On, no other ${THIS_HOST_PLURAL} yet`);
+  assert.equal(syncLiveLine(p({})), null, "plain on only repeats the switch");
+  assert.equal(syncLiveLine(p({ peerSetId: null })), `No other ${THIS_HOST_PLURAL} yet`);
   assert.equal(syncLiveLine(p({ phase: "starting" })), "Starting…");
   assert.match(syncLiveLine(p({ phase: "paused" })), new RegExp(String.raw`^Paused until every ${THIS_HOST}`));
   assert.match(syncLiveLine(p({ phase: "degraded" })), /cannot reach this one/);
-  assert.equal(syncLiveLine(p({ enabled: false, phase: "off" })), "Off");
+  assert.equal(syncLiveLine(p({ enabled: false, phase: "off" })), null, "plain off only repeats the switch");
   assert.equal(syncLiveLine(p({ enabled: false, phase: "on" })), "Turning off sync…");
 });
 
-test("SyncPill renders the label and opens the screen", async () => {
-  const { store } = await loaded({ "sync.status": { ...STATUS, hosts: STATUS.hosts.map((h) => ({ ...h, schema_version: 27, online: true })), pending_changes: 0 } });
+test("SyncPill shows a spinner while syncing, a gray dot for an offline Mac, and nothing while healthy", async () => {
+  const hosts = STATUS.hosts.map((h) => ({ ...h, schema_version: 27, online: true }));
+  const { store } = await loaded({ "sync.status": { ...STATUS, hosts, pending_changes: 0 } });
   let opened = 0;
-  const html = renderToStaticMarkup(createElement(SyncPill, { store, onOpen: () => { opened += 1; } }));
-  assert.match(html, /class="chrome sync-pill ok"/);
-  assert.match(html, />Synced<\/button>/);
+  assert.equal(renderToStaticMarkup(createElement(SyncPill, { store, onOpen: () => { opened += 1; } })), "", "synced: no pill");
+  const syncing = await loaded({ "sync.status": { ...STATUS, hosts, pending_changes: 3 } });
+  const busy = renderToStaticMarkup(createElement(SyncPill, { store: syncing.store, onOpen() {} }));
+  assert.match(busy, /<button data-slot="button" data-variant="ghost"[^>]*data-tone="busy"[^>]*><span data-slot="spinner"[^>]*><\/span><span class="ui-button-label">Syncing 3 changes…<\/span><\/button>/);
+  const offline = await loaded({ "sync.status": { ...STATUS, hosts: STATUS.hosts.map((h) => ({ ...h, schema_version: 27 })), pending_changes: 0 } });
+  assert.match(renderToStaticMarkup(createElement(SyncPill, { store: offline.store, onOpen() {} })), /data-tone="off"[^>]*><span data-slot="status-dot" data-tone="neutral"[^>]*><\/span><span class="ui-button-label">Mac Studio offline</);
+  // A join request carries its short label for a narrow title bar (shell.css); screen readers read the full one.
+  const request = await loaded({ "peer.list": PEERS_REQUEST });
+  assert.match(renderToStaticMarkup(createElement(SyncPill, { store: request.store, onOpen() {} })),
+    /<span class="ui-button-label"><span class="toolbar-pill-full">MacBook Air wants to join<\/span><span class="toolbar-pill-short" aria-hidden="true">Join request<\/span><\/span>/);
   const off = await loaded({ "peer.list": undefined });
   assert.equal(renderToStaticMarkup(createElement(SyncPill, { store: off.store, onOpen() {} })), "", "no pill without peer.list");
   const dark = await loaded({ "peer.list": PEERS_OFF });
@@ -359,12 +401,25 @@ test("the screen: Your Macs, a matrix showing all seven states, Add only in this
   const { store } = await loaded();
   const html = screen(store, { onOpenPhones() {} });
   assert.match(html, new RegExp(String.raw`<h3>Your ${THIS_HOST_PLURAL}<\/h3>`));
-  assert.match(html, new RegExp(String.raw`role="switch" aria-label="Sync projects with my other ${THIS_HOST_PLURAL}" checked=""`));
-  assert.match(html, /data-phase="on">On</, "live health beside the saved switch");
+  assert.equal(switchState(html, `Sync projects with my other ${THIS_HOST_PLURAL}`), "true");
+  // Healthy sync adds no line: the switch already says it is on.
+  assert.doesNotMatch(html, /class="ds-live"/, "no live line that repeats the switch");
+  assert.doesNotMatch(html, /data-tone="success"/, "no steady state is green");
+  // Up to date is the norm and has no mark; only a syncing cell has one, its spinner.
+  assert.match(html, /data-state="up_to_date" data-tone="ok"><span class="ds-cell-label">Up to date</);
+  assert.match(html, /data-state="syncing" data-tone="busy"><span class="ds-cell-label"><span class="ds-cell-mark"><span data-slot="spinner"[^>]*><\/span><\/span>Syncing</);
+  const matrix = html.slice(html.indexOf('class="ds-matrix"'));
+  assert.doesNotMatch(matrix.slice(0, matrix.indexOf("</table>")), /data-slot="status-dot"/, "no dots in the matrix");
+  // Offline is said once, in Mac Studio's header.
+  assert.equal([...html.matchAll(/Offline/g)].length, 1);
+  // Every action in the matrix is a flush ghost button.
+  for (const label of [`Add to this ${THIS_HOST}`, "Show copies", "Stop syncing"]) {
+    assert.match(buttonTag(html, label), /data-variant="ghost"[^>]*data-flush=""/, label);
+  }
   assert.match(html, /Signed in as octo-user/);
   const seen = new Set(states(html));
   for (const kind of ["up_to_date", "syncing", "data_only", "not_here", "conflict", "needs_update", "offline"]) assert.ok(seen.has(kind), `${kind} cell`);
-  const adds = [...html.matchAll(new RegExp(String.raw`Add to this ${THIS_HOST}<\/button>`, "g"))];
+  const adds = [...html.matchAll(new RegExp(String.raw`Add to this ${THIS_HOST}<\/span><\/button>`, "g"))];
   assert.equal(adds.length, 1, `Recipes is the only project missing from this ${THIS_HOST}`);
   assert.match(html, new RegExp(String.raw`MacBook Pro \(this ${THIS_HOST}\)`));
   assert.match(html, /Paired with MacBook Pro/);
@@ -380,7 +435,7 @@ test("sign-in guidance and join prompts", async () => {
   const out = await loaded({ "peer.list": { ...PEERS_REQUEST, github: GITHUB_OUT } });
   const html = screen(out.store);
   assert.match(html, /Not signed in\. In Terminal, run <code>gh auth login<\/code>/);
-  assert.match(html, />Check again<\/button>/);
+  assert.match(html, />Check again<\/span><\/button>/);
   assert.match(html, /MacBook Air wants to sync your projects/);
   // Check again re-reads gh through peer.github (wrapped answer); peer.list never triggers it.
   assert.equal(out.bridge.calls.some((c) => c.type === "peer.github"), false);
@@ -390,7 +445,7 @@ test("sign-in guidance and join prompts", async () => {
   const h2 = screen(missingGh.store);
   assert.match(h2, /brew install gh/);
   assert.match(h2, new RegExp(String.raw`Your other ${THIS_HOST_PLURAL} are syncing`));
-  assert.match(h2, />Join<\/button>/);
+  assert.match(h2, />Join<\/span><\/button>/);
   const failed = await loaded({ "peer.list": { ...PEERS_MEMBER, github: { state: "failed", login: null, user_id: null, guidance: "gh timed out" } } });
   assert.match(screen(failed.store), /gh timed out/);
   // A kairosd whose sync is not built yet (available false) shows L2's note and no switch.
@@ -422,11 +477,11 @@ test("project detail: repositories per Mac with heads and counts, running agents
   assert.match(html, /from Mac mini/, "copy_origin host ID resolved to its label");
   assert.match(html, /from MacBook Pro/);
   assert.equal(opened.length, 0);
-  assert.equal([...html.matchAll(/Open copy<\/button>/g)].length, 2);
-  assert.match(html, new RegExp(String.raw`>Remove from this ${THIS_HOST}<\/button>`));
+  assert.equal([...html.matchAll(/Open copy<\/span><\/button>/g)].length, 2);
+  assert.match(html, new RegExp(String.raw`>Remove from this ${THIS_HOST}<\/span><\/button>`));
   const missingConflicts = screen(store, { initial: { detail: "p-recipes", conflicts: "missing" } });
   assert.match(missingConflicts, /Conflict copies are not available yet/);
-  assert.match(missingConflicts, new RegExp(String.raw`class="primary">Add to this ${THIS_HOST}<\/button>`), "detail offers Add when the project is not here");
+  assert.match(missingConflicts, new RegExp(String.raw`<button data-slot="button" data-variant="primary"[^>]*><span class="ui-button-label">Add to this ${THIS_HOST}<\/span>`), "detail offers Add when the project is not here");
 });
 
 test("Matrix and MatrixCell render alone", () => {
@@ -446,13 +501,15 @@ test("Matrix and MatrixCell render alone", () => {
 test("Add to this Mac: editable proposed folders, an existing clone kept, missing, and progress", () => {
   const repos = parseProposal(PROPOSAL);
   const choose = renderToStaticMarkup(createElement(AddSheetBody, { project: { name: "Recipes" }, state: { phase: "choose", repos }, onClose() {} }));
-  assert.match(choose, /aria-label="Folder for octo-user\/recipes" value="~\/Documents\/Github\/recipes"/);
-  assert.match(choose, /aria-label="Folder for octo-user\/recipe-data" value="~\/Documents\/Github\/recipe-data"/);
-  assert.match(choose, /disabled="" aria-label="Folder for octo-user\/recipe-data"|aria-label="Folder for octo-user\/recipe-data"[^>]*disabled=""/);
+  assert.match(fieldInput(choose, "Folder for octo-user/recipes"), /value="~\/Documents\/Github\/recipes"/);
+  assert.doesNotMatch(fieldInput(choose, "Folder for octo-user/recipes"), /disabled/);
+  assert.match(fieldInput(choose, "Folder for octo-user/recipe-data"), /value="~\/Documents\/Github\/recipe-data"/);
+  assert.match(fieldInput(choose, "Folder for octo-user/recipe-data"), /disabled=""/);
   assert.match(choose, /Already cloned here/);
-  assert.match(choose, new RegExp(String.raw`class="primary">Add to this ${THIS_HOST}<\/button>`));
+  assert.match(buttonTag(choose, `Add to this ${THIS_HOST}`), /data-variant="primary"/);
+  assert.doesNotMatch(buttonTag(choose, `Add to this ${THIS_HOST}`), /disabled/);
   const empty = renderToStaticMarkup(createElement(AddSheetBody, { project: { name: "Recipes" }, state: { phase: "choose", repos: [{ ...repos[0], path: " " }] }, onClose() {} }));
-  assert.match(empty, new RegExp(String.raw`class="primary" disabled="">Add to this ${THIS_HOST}`), "a blank folder blocks Add");
+  assert.match(buttonTag(empty, `Add to this ${THIS_HOST}`), /data-variant="primary"[^>]*disabled=""/, "a blank folder blocks Add");
   const miss = renderToStaticMarkup(createElement(AddSheetBody, { project: { name: "Recipes" }, state: { phase: "missing" }, onClose() {} }));
   assert.match(miss, new RegExp(String.raw`not available yet on this ${THIS_HOST}`));
   assert.doesNotMatch(miss, /role="alert"/);
@@ -461,13 +518,13 @@ test("Add to this Mac: editable proposed folders, an existing clone kept, missin
   assert.match(going, /<progress max="100" value="50"/);
   const done = renderToStaticMarkup(createElement(AddSheetBody, { project: { name: "Recipes" }, state: { phase: "adding", progress: { projectId: "p", step: "Added", done: 2, total: 2, finished: true, error: null } }, onClose() {} }));
   assert.match(done, new RegExp(String.raw`Recipes is on this ${THIS_HOST}`));
-  assert.match(done, />Done<\/button>/);
+  assert.match(done, />Done<\/span><\/button>/);
 });
 
 test("Remove from this Mac confirms that clones are kept", () => {
   const html = renderToStaticMarkup(createElement(RemoveSheetBody, { project: { name: "Thesis" }, busy: false, result: null, onRemove() {}, onClose() {} }));
   assert.match(html, new RegExp(String.raw`Your repository clones stay where they are, and your other ${THIS_HOST_PLURAL} keep their copies`));
-  assert.match(html, new RegExp(String.raw`class="danger">Remove from this ${THIS_HOST}<\/button>`));
+  assert.match(buttonTag(html, `Remove from this ${THIS_HOST}`), /data-variant="danger"/);
   const miss = renderToStaticMarkup(createElement(RemoveSheetBody, { project: { name: "Thesis" }, busy: false, result: { ok: false, missing: true, message: "x" }, onRemove() {}, onClose() {} }));
   assert.match(miss, /Removing projects is not available yet/);
 });
@@ -487,7 +544,7 @@ test("Remove: L1's only-copy refusal (B3) shows its sentence and turns Remove of
   assert.doesNotMatch(html, /E_CONFLICT/);
   assert.doesNotMatch(html, new RegExp(String.raw`your other ${THIS_HOST_PLURAL} keep their copies`), `no other ${THIS_HOST} has a copy here`);
   assert.match(html, new RegExp(String.raw`Add it on another ${THIS_HOST} and let it finish syncing, then remove it here\.`));
-  assert.match(html, new RegExp(String.raw`<button[^>]*disabled=""[^>]*class="danger">Remove from this ${THIS_HOST}<\/button>|<button[^>]*class="danger"[^>]*disabled="">Remove from this ${THIS_HOST}<\/button>`));
+  assert.match(buttonTag(html, `Remove from this ${THIS_HOST}`), /data-variant="danger"[^>]*disabled=""/);
   // Any other failure keeps its code and lets the user try again.
   const other = { ok: false, missing: false, message: "E_INTERNAL: disk full", code: "E_INTERNAL", detail: "disk full" };
   assert.equal(isOnlyCopyRefusal(other), false);
@@ -500,18 +557,18 @@ test("join on a new Mac: peer sets, the six-digit code, then Add all checked by 
   const base = { busy: false, error: null, addAll: true, notInstalled: 5, onAddAll() {}, onJoin() {}, onClose() {}, onDone() {} };
   const list = renderToStaticMarkup(createElement(JoinSheetBody, { ...base, joinable: parsePeers(PEERS_NEW_MAC).joinable, myJoin: null }));
   assert.match(list, /MacBook Pro, Mac mini/);
-  assert.match(list, /Ask to join<\/button>/);
+  assert.match(list, /Ask to join<\/span><\/button>/);
   const none = renderToStaticMarkup(createElement(JoinSheetBody, { ...base, joinable: [], myJoin: null }));
   assert.match(none, new RegExp(String.raw`No ${THIS_HOST} signed in to your GitHub account is syncing`));
   const waiting = renderToStaticMarkup(createElement(JoinSheetBody, { ...base, joinable: [], myJoin: parsePeers(PEERS_WAITING).myJoin }));
   assert.match(waiting, /<div class="ds-code" aria-label="Code 305771">305 771<\/div>/);
   const approved = renderToStaticMarkup(createElement(JoinSheetBody, { ...base, joinable: [], myJoin: parsePeers(PEERS_APPROVED).myJoin }));
-  assert.match(approved, /type="checkbox" checked=""/);
+  assert.match(approved, /role="checkbox" aria-checked="true"/);
   assert.match(approved, new RegExp(String.raw`Add all projects to this ${THIS_HOST} \(5 not here yet\)`));
-  assert.match(approved, /Kairos clones nothing yet\./);
-  assert.match(approved, />Close<\/button><button type="button" class="primary">Add 5 projects<\/button>/, "adding is an explicit button");
+  assert.match(approved, /This adds only projects whose repositories are already cloned here\./, "Add all clones nothing");
+  assert.match(approved, />Close<\/span><\/button><button data-slot="button" data-variant="primary"[^>]*><span class="ui-button-label">Add 5 projects<\/span><\/button>/, "adding is an explicit button");
   const unchecked = renderToStaticMarkup(createElement(JoinSheetBody, { ...base, addAll: false, joinable: [], myJoin: parsePeers(PEERS_APPROVED).myJoin }));
-  assert.match(unchecked, /class="primary">Done<\/button>/);
+  assert.match(buttonTag(unchecked, "Done"), /data-variant="primary"/);
   const denied = renderToStaticMarkup(createElement(JoinSheetBody, { ...base, joinable: [], myJoin: { joinId: "j", code: "1", state: "denied", memberLabel: null } }));
   assert.match(denied, /The request was denied/);
   assert.equal(codeText("482913"), "482 913");
@@ -522,20 +579,20 @@ test("approve on a member: the same code with Approve and Deny", () => {
   const html = renderToStaticMarkup(createElement(ApproveSheetBody, { join, busy: false, error: null, onApprove() {}, onDeny() {}, onClose() {} }));
   assert.match(html, /<p>MacBook Air wants to sync your projects\. Approve only if its screen shows this same code\.<\/p>/, "a model that repeats the label is left out");
   assert.match(html, />482 913</);
-  assert.match(html, /class="danger">Deny<\/button>/);
-  assert.match(html, /class="primary">Approve<\/button>/);
+  assert.match(buttonTag(html, "Deny"), /data-variant="secondary"/, "Approve is the one colored button");
+  assert.match(buttonTag(html, "Approve"), /data-variant="primary"/);
 });
 
 test("revoke: member Macs offer Stop syncing on other Macs' headers, with a confirming sheet", async () => {
   const { store } = await loaded();
   const html = screen(store);
-  assert.equal([...html.matchAll(/>Stop syncing<\/button>/g)].length, 2, `Mac mini and Mac Studio, never this ${THIS_HOST} or a phone`);
+  assert.equal([...html.matchAll(/>Stop syncing<\/span><\/button>/g)].length, 2, `Mac mini and Mac Studio, never this ${THIS_HOST} or a phone`);
   const newMac = await loaded({ "peer.list": PEERS_NEW_MAC });
   assert.doesNotMatch(screen(newMac.store), />Stop syncing</, "a Mac outside the set cannot revoke");
-  assert.match(screen(store, { initial: { sheet: { kind: "revoke", hostId: "h-mini" } } }), /aria-label="Stop syncing with Mac mini\?"/);
+  assert.equal(openSheet(store, { initial: { sheet: { kind: "revoke", hostId: "h-mini" } } }), "Stop syncing with Mac mini?");
   const body = renderToStaticMarkup(createElement(RevokeSheetBody, { label: "Mac mini", busy: false, result: null, onRevoke() {}, onClose() {} }));
   assert.match(body, /must ask to join and be approved, with a new code/);
-  assert.match(body, /class="danger">Stop syncing with Mac mini<\/button>/);
+  assert.match(buttonTag(body, "Stop syncing with Mac mini"), /data-variant="danger"/);
   const miss = renderToStaticMarkup(createElement(RevokeSheetBody, { label: "Mac mini", busy: false, result: { ok: false, missing: true, message: "x" }, onRevoke() {}, onClose() {} }));
   assert.match(miss, new RegExp(String.raw`Revoking ${THIS_HOST_PLURAL} is not available yet`));
 });
@@ -556,7 +613,7 @@ test("a peer_join attention item deep-links to its approval sheet by attention_i
   assert.equal(opened, 1, "a match opens Settings › Devices through the app's opener");
   assert.equal(store.current.approval, "j-1");
   assert.equal(bridge.calls.filter((c) => c.type === "peer.list").length, reads);
-  assert.match(screen(store), /aria-label="Let MacBook Air join\?"/, "a screen mounted after the click opens the sheet");
+  assert.equal(openSheet(store), "Let MacBook Air join?", "a screen mounted after the click opens the sheet");
   store.clearApproval();
   assert.equal(store.current.approval, null);
 
@@ -594,10 +651,11 @@ test("App routes a task-less notification click through the sync store first", (
 
 test("screen seeds open each sheet", async () => {
   const { store } = await loaded({ "peer.list": PEERS_REQUEST });
-  assert.match(screen(store, { initial: { sheet: { kind: "approve", joinId: "j-1" } } }), /aria-label="Let MacBook Air join\?"/);
-  assert.match(screen(store, { initial: { sheet: { kind: "remove", projectId: "p-thesis" } } }), new RegExp(String.raw`aria-label="Remove Thesis from this ${THIS_HOST}\?"`));
-  assert.match(screen(store, { initial: { sheet: { kind: "add", projectId: "p-recipes" } } }), new RegExp(String.raw`aria-label="Add Recipes to this ${THIS_HOST}"`));
-  assert.match(screen(store, { initial: { sheet: { kind: "join" } } }), new RegExp(String.raw`aria-label="Join your other ${THIS_HOST_PLURAL}"`));
+  assert.equal(openSheet(store), null);
+  assert.equal(openSheet(store, { initial: { sheet: { kind: "approve", joinId: "j-1" } } }), "Let MacBook Air join?");
+  assert.equal(openSheet(store, { initial: { sheet: { kind: "remove", projectId: "p-thesis" } } }), `Remove Thesis from this ${THIS_HOST}?`);
+  assert.equal(openSheet(store, { initial: { sheet: { kind: "add", projectId: "p-recipes" } } }), `Add Recipes to this ${THIS_HOST}`);
+  assert.equal(openSheet(store, { initial: { sheet: { kind: "join" } } }), `Join your other ${THIS_HOST_PLURAL}`);
 });
 
 // ------------------------------------------------------------------ mounts and allowlists
@@ -610,14 +668,15 @@ test("Settings › Devices mounts the screen with the context's store", async ()
   assert.match(html, /Open Remote access/);
 });
 
-const reloadButton = (html) => /<button[^>]*aria-label="Reload queue"[^>]*>/.exec(html)?.[0];
+const reloadButton = (html) => buttonTag(html, "Reload task queue");
+/** The element whose accessible name is `label`: its aria-label, or its text when that is all it holds. */
 const findByLabel = (node, label) => {
   if (Array.isArray(node)) return node.map((n) => findByLabel(n, label)).find((n) => n !== undefined);
   if (node === null || typeof node !== "object") return undefined;
-  return node.props["aria-label"] === label ? node : findByLabel(node.props.children, label);
+  return node.props["aria-label"] === label || node.props.children === label ? node : findByLabel(node.props.children, label);
 };
 
-test("KAI-231: Your Macs offers Reload queue in every peer state, disabled while reloading", async () => {
+test("KAI-231: the matrix offers Reload task queue in every sync state, disabled while reloading", async () => {
   const onReloadQueue = () => {};
   const { store } = await loaded();
   const missing = await loaded({ "peer.list": undefined });
@@ -625,14 +684,13 @@ test("KAI-231: Your Macs offers Reload queue in every peer state, disabled while
   for (const [name, s] of [["loaded", store], ["missing", missing.store], ["loading", unread]]) {
     const html = screen(s, { onReloadQueue });
     assert.ok(reloadButton(html), `${name}: the button renders`);
-    assert.match(reloadButton(html), /title="Reload the queue from the coordinator"/);
     assert.doesNotMatch(reloadButton(html), /disabled/, name);
     assert.match(reloadButton(screen(s, { onReloadQueue, reloading: true })), /disabled=""/, name);
   }
   assert.equal(reloadButton(screen(store)), undefined, "no button without a reload callback");
 });
 
-test("KAI-231: clicking Reload queue loads the queue model; its loading phase disables the button", async () => {
+test("KAI-231: clicking Reload task queue loads the queue model; its loading phase disables the button", async () => {
   const { store } = await loaded();
   let loads = 0;
   const model = { current: { projects: [], selectedProjectId: null, phase: "ready" }, subscribe: () => () => {}, load: async () => { loads += 1; } };
@@ -640,8 +698,8 @@ test("KAI-231: clicking Reload queue loads the queue model; its loading phase di
   let tab = null;
   const Probe = () => { tab = DevicesTab({ ctx }); return tab; };
   assert.doesNotMatch(reloadButton(renderToStaticMarkup(createElement(Probe))), /disabled/);
-  const card = YourMacs({ view: store.current, store, onJoin() {}, onReview() {}, onReloadQueue: tab.props.onReloadQueue });
-  findByLabel(card, "Reload queue").props.onClick();
+  const title = MatrixTitle({ onReloadQueue: tab.props.onReloadQueue });
+  findByLabel(title, "Reload task queue").props.onClick();
   assert.equal(loads, 1);
   model.current = { ...model.current, phase: "loading" };
   assert.match(reloadButton(renderToStaticMarkup(createElement(Probe))), /disabled=""/);
@@ -704,8 +762,8 @@ test("R3 L4-M3: Escape, a backdrop click or Close on the approved-join sheet nev
   let closed = 0;
   let sheet = null;
   const Probe = () => { sheet = JoinSheet({ store, view: store.current, notHere: [{ projectId: "p-recipes" }, { projectId: "p-design" }], onClose: () => { closed += 1; } }); return sheet; };
-  const html = renderToStaticMarkup(createElement(Probe));
-  assert.match(html, /type="checkbox" checked=""/, "Add all is checked by default");
+  renderToStaticMarkup(createElement(Probe));
+  assert.match(renderToStaticMarkup(sheet.props.children), /role="checkbox" aria-checked="true"/, "Add all is checked by default");
   // SyncSheet calls its onClose for Escape and for a backdrop click.
   sheet.props.onClose();
   assert.deepEqual(added, [], "Escape or the backdrop adds nothing");

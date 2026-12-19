@@ -27,8 +27,11 @@ const HOUR = 3_600_000;
 
 export const laneHeight = (rows: number): number => Math.max(1, rows) * METRICS.rowHeight + 2 * METRICS.lanePadding;
 
-export const TITLE_FONT = "600 10px -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
-export const LINE_FONT = "400 9px -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
+/** As schedule.css draws them: the title medium and the lines regular, both at --text-xs (12 px). */
+export const TITLE_FONT = "500 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
+export const LINE_FONT = "400 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
+/** The 12 px icon and the 4 px gap before a line's text. */
+const ICON_ALLOWANCE = 16;
 
 let context: CanvasRenderingContext2D | null | undefined;
 const widths = new Map<string, number>();
@@ -47,17 +50,29 @@ export function textWidth(text: string, font: string): number {
   } else {
     // System font averages: about 0.58 em per character semibold, 0.55 em regular.
     const size = Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 10);
-    width = text.length * size * (font.startsWith("600") ? 0.58 : 0.55);
+    width = text.length * size * (font.startsWith("400") ? 0.55 : 0.58);
   }
   if (widths.size > 4_000) widths.clear();
   widths.set(key, width);
   return width;
 }
 
+/** A clip's side padding (schedule.css: --space-2 left, --space-1 right) and 2 px to spare. */
+const CLIP_PADDING = 14;
+
 /** The width a clip needs to show its three lines untruncated (FQ naturalWidth). */
 export function naturalWidth(title: string, lines: readonly string[]): number {
   const lineWidth = Math.max(0, ...lines.map((l) => textWidth(l, LINE_FONT)));
-  return Math.ceil(Math.max(textWidth(title, TITLE_FONT), lineWidth + 12)) + 14;
+  return Math.ceil(Math.max(textWidth(title, TITLE_FONT), lineWidth + ICON_ALLOWANCE)) + CLIP_PADDING;
+}
+
+/** The clip width each of its lines needs to show whole: the title, the line after its icon, the run line. */
+export function lineWidths(title: string, line: string, run: string): [number, number, number] {
+  return [
+    Math.ceil(textWidth(title, TITLE_FONT)) + CLIP_PADDING,
+    Math.ceil(textWidth(line, LINE_FONT) + ICON_ALLOWANCE) + CLIP_PADDING,
+    Math.ceil(textWidth(run, LINE_FONT)) + CLIP_PADDING,
+  ];
 }
 
 export type LaidOutTrack = { track: TimelineTrack; clips: TimelineClip[]; height: number };

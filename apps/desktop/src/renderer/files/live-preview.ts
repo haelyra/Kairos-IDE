@@ -263,7 +263,10 @@ function buildDecorations(ctx: Ctx): DecorationSet {
         if (!touches(ctx, node.from, node.to)) out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(node.from, node.to));
         if (checked) {
           const line = doc.lineAt(node.from);
-          if (node.to < line.to) out.push(Decoration.mark({ class: "cm-lp-task-done" }).range(node.to, line.to));
+          // The strike starts at the item's first word, not on the space after the checkbox.
+          const rest = doc.sliceString(node.to, line.to);
+          const text = node.to + rest.length - rest.trimStart().length;
+          if (text < line.to) out.push(Decoration.mark({ class: "cm-lp-task-done" }).range(text, line.to));
         }
         return;
       }

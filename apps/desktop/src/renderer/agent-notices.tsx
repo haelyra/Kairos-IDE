@@ -2,34 +2,44 @@
 // them back (`messages_waiting`), or the agent runs without Kairos's hooks (`hooks_off`). One component
 // for the agent pane, Supervise's panes and the phone. Only agent.get carries the two fields, so a view
 // built from task rows reads them with useAgentNotices.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { AgentView } from "@kairos/ksp/ksp";
 import { eventMeaning, type ListModel } from "./load.js";
+import { Banner, Button } from "./ui/index.js";
 
 export type Notices = Pick<AgentView, "messages_waiting" | "hooks_off">;
 
 /** kairosd's sentence with its `command` shown as code, which can be selected and copied. */
-const withCommand = (text: string) => text.split("`").map((part, i) => (i % 2 === 1 ? <code key={i} style={{ userSelect: "text" }}>{part}</code> : part));
+const withCommand = (text: string) => text.split("`").map((part, i) => (i % 2 === 1 ? <code key={i} className="agent-notice-command">{part}</code> : part));
+
+/**
+ * Each notice once: its tone (both ask the user to act; an agent that gets no messages at all is a
+ * failure), its text, and the attribute that names it.
+ */
+function noticeList(agent: Notices): { key: string; tone: "warning" | "danger"; text: ReactNode; data: Record<string, string | number> }[] {
+  const { messages_waiting: waiting, hooks_off: off } = agent;
+  return [
+    ...(waiting === undefined ? [] : [{ key: "waiting", tone: "warning" as const, text: waiting.text, data: { "data-messages-waiting": waiting.count } }]),
+    ...(off === undefined ? [] : [{ key: "hooks", tone: off.messages === "none" ? "danger" as const : "warning" as const, text: withCommand(off.text), data: { "data-hooks-off": off.messages } }]),
+  ];
+}
 
 /** The notices in full, as banners. */
 export function AgentNotices({ agent }: { agent: Notices }) {
-  const { messages_waiting: waiting, hooks_off: off } = agent;
-  return (
-    <>
-      {waiting !== undefined ? <div className="banner" role="status" data-messages-waiting={waiting.count}>{waiting.text}</div> : null}
-      {off !== undefined ? <div className={`banner${off.messages === "none" ? " bad" : ""}`} role="status" data-hooks-off={off.messages}>{withCommand(off.text)}</div> : null}
-    </>
-  );
+  return <>{noticeList(agent).map((n) => <Banner key={n.key} tone={n.tone} role="status" {...n.data}>{n.text}</Banner>)}</>;
 }
 
-/** The same banners as one line each, laid over a terminal's top edge (TerminalView `over`); More shows all of it. */
+/** The same notices as one line each, laid over a terminal's top edge (TerminalView `over`); More shows all of it. */
 export function AgentNoticeLines({ agent }: { agent: Notices }) {
   const [open, setOpen] = useState(false);
-  if (agent.messages_waiting === undefined && agent.hooks_off === undefined) return null;
+  const list = noticeList(agent);
+  if (list.length === 0) return null;
   return (
     <div className={`agent-notice-lines${open ? " open" : ""}`}>
-      <div className="agent-notice-texts"><AgentNotices agent={agent} /></div>
-      <button type="button" aria-expanded={open} aria-label={open ? "Show less of this notice" : "Show all of this notice"} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? "Less" : "More"}</button>
+      <div className="agent-notice-texts">
+        {list.map((n) => <p key={n.key} className={`agent-notice-line tone-${n.tone}`} role="status" {...n.data}>{n.text}</p>)}
+      </div>
+      <Button variant="link" size="sm" aria-expanded={open} aria-label={open ? "Show less of this notice" : "Show all of this notice"} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? "Less" : "More"}</Button>
     </div>
   );
 }

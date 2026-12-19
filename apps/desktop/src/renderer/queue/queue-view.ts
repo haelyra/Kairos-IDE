@@ -2,6 +2,8 @@
 // React and no I/O beyond the remembered sort (guarded localStorage), so node
 // tests cover it directly.
 import { agentRecords, isArchivedAgent, leadAgent } from "../supervise/model.js";
+import { readStored, writeStored } from "../storage.js";
+import { isMissingService } from "../service-version.js";
 import type { AgentView } from "@kairos/ksp/ksp";
 import { phaseOrdered, type DevelopmentProcess } from "@kairos/domain/development";
 import { statusTone, type StatusTone } from "@kairos/domain/format-status";
@@ -9,6 +11,9 @@ import { isAppProject } from "@kairos/domain/project-rules";
 import type { QueueTask, TaskPriority } from "../api/tasks.js";
 
 export const PRIORITIES: readonly TaskPriority[] = ["critical", "high", "medium", "low"];
+
+/** "Critical", "High", …: a priority as menus and the card show it. */
+export const priorityLabel = (priority: TaskPriority): string => priority[0]!.toUpperCase() + priority.slice(1);
 const PRIORITY_RANK: Record<TaskPriority, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 export const OPEN_STATUSES = ["backlog", "in-progress", "qa"] as const;
 export const CLOSED_STATUSES = ["resolved", "cancelled"] as const;
@@ -17,14 +22,6 @@ export const CLOSED_STATUSES = ["resolved", "cancelled"] as const;
 // KAI-185: "state" ranks tasks by their agents' live state (agentStateRank), not by task priority.
 export type SortMode = "queue" | "priority" | "state" | "updated" | "phase";
 export const SORT_LABELS: Record<SortMode, string> = { queue: "Queue order", priority: "Priority", state: "Agent state", updated: "Recently updated", phase: "Phase order" };
-export const SORT_CAPTIONS: Record<SortMode, string> = {
-  queue: "Pinned first · then queue order",
-  priority: "Highest priority first · then queue order",
-  state: "Needs input · review · idle · running",
-  updated: "Most recently updated first",
-  phase: "By development phase · then waits-on order",
-};
-
 /** The sort modes the menu offers: Phase order only where phases exist (Focus Queue availableQueueSortModes). */
 export function availableSortModes(hasPhases: boolean): SortMode[] {
   return (Object.keys(SORT_LABELS) as SortMode[]).filter((mode) => mode !== "phase" || hasPhases);
@@ -38,13 +35,11 @@ const SORT_DEFAULTS: Record<SortScope, SortMode> = { project: "queue", all: "pri
 const isSortMode = (value: unknown): value is SortMode => typeof value === "string" && value in SORT_LABELS;
 /** The sort this device last chose for projects, or for All; the desktop rail and the phone's Tasks screen share it. */
 export function rememberedSort(scope: SortScope = "project"): SortMode {
-  try {
-    const value = globalThis.localStorage?.getItem(scope === "all" ? ALL_SORT_KEY : SORT_KEY);
-    return isSortMode(value) ? value : SORT_DEFAULTS[scope];
-  } catch { return SORT_DEFAULTS[scope]; }
+  const value = readStored(scope === "all" ? ALL_SORT_KEY : SORT_KEY);
+  return isSortMode(value) ? value : SORT_DEFAULTS[scope];
 }
 export function rememberSort(mode: SortMode, scope: SortScope = "project"): void {
-  try { globalThis.localStorage?.setItem(scope === "all" ? ALL_SORT_KEY : SORT_KEY, mode); } catch { /* a per-device convenience */ }
+  writeStored(scope === "all" ? ALL_SORT_KEY : SORT_KEY, mode);
 }
 
 /**
@@ -77,6 +72,11 @@ export const STATUS_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
 };
 export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? status;
+
+/** A task status as a dot tone, the queue's status colors: in progress, QA and resolved; backlog and cancelled gray. */
+export function taskStatusTone(status: string): "neutral" | "info" | "review" | "success" {
+  return status === "in-progress" ? "info" : status === "qa" ? "review" : status === "resolved" ? "success" : "neutral";
+}
 
 /** A missing priority is "medium" (the Lane 1 default for existing rows). */
 export function taskPriority(task: QueueTask): TaskPriority {
@@ -205,18 +205,6 @@ export function taskHandle(task: QueueTask): string {
   return typeof task.key === "string" && task.key !== "" ? task.key : task.task_id.slice(0, 8);
 }
 
-/** "Synced 3m ago"-style age from the local clock (no request, M15 section 6.2). */
-export function syncAge(at: number | null, now: number): string {
-  if (at === null) return "never";
-  const s = Math.max(0, Math.floor((now - at) / 1000));
-  if (s < 5) return "just now";
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
-}
-
 /** Placeholder text for the summary field (FQ's What/Why/How task description). */
 export const SUMMARY_PLACEHOLDER = "What: the task in a sentence. Why: why it matters. How: how it gets done.";
 
@@ -224,7 +212,7 @@ export const SUMMARY_PLACEHOLDER = "What: the task in a sentence. Why: why it ma
 export function updateFailureMessage(message: string): { text: string; conflict: boolean } {
   if (message.includes("E_REVISION_CONFLICT")) return { text: "This task changed elsewhere. The card now shows the latest version; check it and try again.", conflict: true };
   if (message.includes("E_TASK_CLOSED")) return { text: "This task is closed. Reopen it from Completed first.", conflict: false };
-  if (message.includes("E_UNKNOWN_TYPE") || message.includes("E_IPC_DENIED") || message.includes("E_CONTROL")) return { text: `The coordinator does not accept this change yet (${message}).`, conflict: false };
+  if (isMissingService(message)) return { text: "This change needs the updated Kairos service.", conflict: false };
   return { text: message, conflict: false };
 }
 

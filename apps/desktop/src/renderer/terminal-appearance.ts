@@ -1,11 +1,12 @@
 // KAI-128: how desktop terminals look. A per-device preference, kept in
 // localStorage like the force-DOM switch (terminal-renderer.ts): the color
 // theme, the font, the line height, and the cursor. The default theme,
-// "Match Kairos", takes its colors from the app's --fq-* tokens
+// "Match Kairos", takes its colors from the app's --color-* tokens
 // (theme/tokens.css), with a background a little darker than the app's own,
 // and follows light and dark mode. Every open terminal switches at once
 // through onAppearanceChange. The DOM is touched only by readAppTokens and
 // watchAppTheme; the rest is pure, so node tests drive it.
+import { readStoredJson, writeStored } from "./storage.js";
 
 export type CursorStyle = "block" | "bar" | "underline";
 export type ThemeId = "kairos" | "midnight" | "paper" | "contrast"
@@ -182,17 +183,13 @@ const ANSI_LIGHT: Ansi = {
   brightBlack: "#67716c", brightRed: "#ff3b30", brightGreen: "#2fa84f", brightYellow: "#c77c02", brightBlue: "#007aff", brightMagenta: "#a550c9", brightCyan: "#1597a3", brightWhite: "#38403c",
 };
 
-/**
- * The app tokens the "Match Kairos" theme reads. `glass` is Liquid Glass's opacity (KAI-223,
- * --fq-glass-terminal); absent or 1 keeps terminals solid.
- */
-export type AppTokens = { bg: string; text: string; accent: string; glass?: number };
-
-/** The app's dark tokens, for when the document is unavailable (tests, a detached view). */
-export const FALLBACK_TOKENS: AppTokens = { bg: "#141816", text: "#f2f5f3", accent: "#0a84ff" };
+/** The app tokens the "Match Kairos" theme reads: --color-bg, --color-text and --color-accent. */
+export type AppTokens = { bg: string; text: string; accent: string };
+/** The dark theme's tokens (theme/tokens.css), for when no document can be read. */
+export const FALLBACK_TOKENS: AppTokens = { bg: "#1b1b1f", text: "#e6e6ea", accent: "#6872e0" };
 
 /**
- * How much darker than --fq-bg the terminal is. Dark mode needs a larger step
+ * How much darker than --color-bg the terminal is. Dark mode needs a larger step
  * to be visible; light mode stays close to the page so the grid reads as part of it.
  */
 export const DARKEN_DARK = 0.3;
@@ -290,19 +287,9 @@ export function resolveTheme(appearance: TerminalAppearance, tokens: AppTokens):
 /** The xterm options an appearance sets. `fontSize` is left out when the host controls it (the phone's follow mode). */
 export function terminalOptions(appearance: TerminalAppearance, tokens: AppTokens, opts: { fontSize?: boolean } = {}) {
   const theme = resolveTheme(appearance, tokens);
-  const alpha = tokens.glass;
-  const glass = alpha !== undefined && alpha < 1;
-  // KAI-223: a terminal paints no background, so the window's one tint shows and the slider
-  // never restyles it. A light theme in a dark window (or the reverse) keeps its own at that
-  // opacity, because its text would not read on the window's gray.
-  if (glass) {
-    const fits = (luminance(theme.background) < 0.4) === (luminance(tokens.bg) < 0.4);
-    theme.background = withAlpha(theme.background, fits ? 0 : alpha);
-  }
   return {
     theme,
-    // KAI-223: xterm paints a translucent background only with this on; text stays opaque.
-    allowTransparency: glass,
+    allowTransparency: false,
     fontFamily: appearance.fontFamily,
     ...(opts.fontSize === false ? {} : { fontSize: appearance.fontSize }),
     lineHeight: appearance.lineHeight,
@@ -342,29 +329,22 @@ export function normalizeAppearance(raw: unknown): TerminalAppearance {
 export const APPEARANCE_KEY = "kairos.terminal.appearance";
 const listeners = new Set<(appearance: TerminalAppearance) => void>();
 
-function storage(): Storage | null {
-  try { return globalThis.localStorage ?? null; } catch { return null; }
-}
-
 export function readAppearance(): TerminalAppearance {
-  try {
-    const text = storage()?.getItem(APPEARANCE_KEY);
-    return normalizeAppearance(text ? JSON.parse(text) : null);
-  } catch { return normalizeAppearance(null); }
+  try { return normalizeAppearance(readStoredJson(APPEARANCE_KEY)); } catch { return normalizeAppearance(null); }
 }
 
 /** Merges a change into the saved appearance, saves it, and restyles every open terminal. Returns the result. */
 export function writeAppearance(change: Partial<Omit<TerminalAppearance, "colors">> & { colors?: Partial<TerminalAppearance["colors"]> }): TerminalAppearance {
   const current = readAppearance();
   const next = normalizeAppearance({ ...current, ...change, colors: { ...current.colors, ...change.colors } });
-  try { storage()?.setItem(APPEARANCE_KEY, JSON.stringify(next)); } catch { /* a per-device convenience; live terminals still switch */ }
+  writeStored(APPEARANCE_KEY, JSON.stringify(next));
   for (const listener of [...listeners]) listener(next);
   return next;
 }
 
 /** Back to the defaults. */
 export function resetAppearance(): TerminalAppearance {
-  try { storage()?.removeItem(APPEARANCE_KEY); } catch { /* as above */ }
+  writeStored(APPEARANCE_KEY, null);
   const next = normalizeAppearance(null);
   for (const listener of [...listeners]) listener(next);
   return next;
@@ -382,13 +362,19 @@ export function readAppTokens(): AppTokens {
   try {
     const style = globalThis.getComputedStyle?.(document.documentElement);
     if (style === undefined) return FALLBACK_TOKENS;
+    // Tokens are written as light-dark(light, dark), which only the browser can resolve:
+    // paint each one as a probe's color and read back the rgb() it computes to.
+    const probe = document.createElement("span");
+    probe.style.display = "none";
+    document.documentElement.append(probe);
     const read = (name: string, fallback: string) => {
-      const value = style.getPropertyValue(name).trim();
+      probe.style.color = "";
+      probe.style.color = `var(${name})`;
+      const value = globalThis.getComputedStyle(probe).color.trim();
       return value !== "" && parseColor(value) !== null ? value : fallback;
     };
-    const tokens: AppTokens = { bg: read("--fq-bg", FALLBACK_TOKENS.bg), text: read("--fq-text", FALLBACK_TOKENS.text), accent: read("--fq-accent", FALLBACK_TOKENS.accent) };
-    const glass = Number.parseFloat(style.getPropertyValue("--fq-glass-terminal"));
-    if (Number.isFinite(glass) && glass >= 0 && glass < 1) tokens.glass = glass;
+    const tokens: AppTokens = { bg: read("--color-bg", FALLBACK_TOKENS.bg), text: read("--color-text", FALLBACK_TOKENS.text), accent: read("--color-accent", FALLBACK_TOKENS.accent) };
+    probe.remove();
     return tokens;
   } catch { return FALLBACK_TOKENS; }
 }
@@ -417,7 +403,7 @@ export function watchAppTheme(listener: () => void): { dispose(): void } {
     }
     if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
       const observer = new MutationObserver(listener);
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-background", "data-glass-opacity", "data-opaque", "data-highlight", "class", "style"] });
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
       disposers.push(() => observer.disconnect());
     }
   } catch { /* no document: nothing to watch */ }

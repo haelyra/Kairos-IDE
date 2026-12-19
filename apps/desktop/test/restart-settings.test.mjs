@@ -8,6 +8,7 @@ import { RESUME_AFTER_RESTART_DEFAULT, resumeAfterRestart } from "../dist/render
 import { GeneralTab, RestartCard } from "../dist/renderer/settings/sections/GeneralTab.js";
 import { ListModel } from "../dist/renderer/load.js";
 import { RestartSection, SettingsScreen, restartNote } from "../dist/renderer/mobile/SettingsScreen.js";
+import { checkControl } from "./ui-markup.mjs";
 import { capital, THIS_HOST } from "@kairos/domain/host";
 
 function fakeCtx(overrides = {}) {
@@ -29,21 +30,24 @@ test("Resume after restart defaults to on (D1), including on a kairosd that does
   assert.equal(resumeAfterRestart({ "sessions.resume_after_restart": "no" }), true, "a malformed value reads as the default");
 });
 
-test("General shows the Mac restarts card after Supervise, switched on by default", () => {
+test("General shows the Mac restarts card before Keyboard shortcuts, switched on by default", () => {
   const html = renderToStaticMarkup(createElement(GeneralTab, { ctx: fakeCtx() }));
-  const supervise = html.indexOf('aria-label="Supervise"');
+  const shortcuts = html.indexOf('aria-label="Keyboard shortcuts"');
   const restarts = html.indexOf(`aria-label="${capital(THIS_HOST)} restarts"`);
-  assert.ok(supervise >= 0 && restarts > supervise, `${capital(THIS_HOST)} restarts follows Supervise`);
-  assert.ok(restarts < html.indexOf('aria-label="Notifications"'));
-  assert.match(html, /<input type="checkbox" role="switch" aria-label="Resume agents after a restart" checked=""\/>/);
+  assert.ok(restarts >= 0 && shortcuts > restarts, `Keyboard shortcuts follows ${capital(THIS_HOST)} restarts`);
+  assert.ok(!html.includes('aria-label="Supervise"'), "panes per page is set in the View menu only");
+  assert.ok(restarts > html.indexOf('aria-label="Notifications"'), "after Notifications");
+  assert.equal(checkControl(html, "Resume agents after a restart")?.checked, true);
   assert.match(html, /interrupts each agent, ends its CLI, and closes its terminal/);
 });
 
 test("the desktop switch reflects kairosd and writes only its own key", () => {
   const off = renderToStaticMarkup(createElement(RestartCard, { ctx: fakeCtx({ settings: { "sessions.resume_after_restart": false } }) }));
-  assert.match(off, /aria-label="Resume agents after a restart"\/>/, "unchecked when kairosd says off");
+  assert.equal(checkControl(off, "Resume agents after a restart")?.checked, false, "unchecked when kairosd says off");
   const loading = renderToStaticMarkup(createElement(RestartCard, { ctx: fakeCtx({ disabled: true }) }));
-  assert.match(loading, /aria-label="Resume agents after a restart" disabled="" checked=""/);
+  const loadingSwitch = checkControl(loading, "Resume agents after a restart");
+  assert.equal(loadingSwitch?.checked, true);
+  assert.equal(loadingSwitch.disabled, true);
   // The card's onChange sends one patch through ctx.change (settings.update).
   const changes = [];
   const element = RestartCard({ ctx: fakeCtx({ change: (patch) => changes.push(patch) }) });
@@ -55,10 +59,11 @@ test("the desktop switch reflects kairosd and writes only its own key", () => {
 test("the phone shows the switch with the Mac's value, and says why when it cannot change it", () => {
   const on = renderToStaticMarkup(createElement(RestartSection, { bridge: null, initial: { state: "ready", on: true, saving: false, error: null } }));
   assert.match(on, new RegExp(String.raw`>${capital(THIS_HOST)} restarts<`));
-  assert.match(on, /aria-selected="true" class="on">On</);
+  assert.match(on, /role="switch" aria-checked="true"/);
+  assert.match(on, />Resume agents after a restart</);
   const off = renderToStaticMarkup(createElement(RestartSection, { bridge: null, initial: { state: "ready", on: false, saving: false, error: null } }));
-  assert.match(off, /aria-selected="true" class="on">Off</);
-  assert.match(off, /m-set-readonly/, "no bridge: read-only");
+  assert.match(off, /role="switch" aria-checked="false"/);
+  assert.match(off, /role="switch" aria-checked="false"[^>]* disabled=""/, "no bridge: read-only");
   const unavailable = renderToStaticMarkup(createElement(RestartSection, { bridge: null, initial: { state: "unavailable", message: "E_ACCESS_LEVEL" } }));
   assert.match(unavailable, new RegExp(String.raw`did not share this setting \(E_ACCESS_LEVEL\)\. Change it there, under Settings › General › ${capital(THIS_HOST)} restarts\.`));
   assert.equal(restartNote({ state: "ready", on: true, saving: false, error: "E_SETTINGS_MALFORMED" }, null), "Not saved: E_SETTINGS_MALFORMED");
@@ -85,6 +90,6 @@ test("the phone loads and saves the setting through settings.get and settings.up
   assert.equal(resumeAfterRestart(view.settings), false);
   assert.deepEqual(calls.map(([type]) => type), ["settings.get", "settings.update"]);
   assert.deepEqual(calls[1][1].changes, { "sessions.resume_after_restart": false });
-  const html = renderToStaticMarkup(createElement(SettingsScreen, { connection: null, bridge }));
+  const html = renderToStaticMarkup(createElement(SettingsScreen, { connection: null, bridge, initialTab: "general" }));
   assert.match(html, new RegExp(String.raw`${capital(THIS_HOST)} restarts[\s\S]*Loading…`));
 });

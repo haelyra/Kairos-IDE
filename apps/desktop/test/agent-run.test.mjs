@@ -8,7 +8,7 @@ import { mayRun, runAction, runAgent, runControl, runFailure, runStateOf } from 
 import { endCauseText, pausedCause, pausedText } from "../dist/renderer/session-end-cause.js";
 import { AgentRow } from "../dist/renderer/queue/AgentRow.js";
 import { AUTO_ARCHIVE_AFTER_MS, isAutoArchived, leadAgent, shownInSupervise } from "../dist/renderer/supervise/model.js";
-import { ResolveButton } from "../dist/renderer/supervise/SupervisePanel.js";
+import { resolveItems } from "../dist/renderer/supervise/resolve.js";
 import { FakeBridge, agentView, statusView } from "./fake-bridge.mjs";
 
 const SESSION = { session_id: "s1", runtime_epoch: 1 };
@@ -63,18 +63,21 @@ test("the full and compact rows carry a named button, and the title keeps its pl
   }
 });
 
-test("KAI-231: the provider glyph is the Pause or Play button, at the start of both rows, and nothing else is", () => {
+test("KAI-231: the provider glyph is the Pause or Play button: first in the full row, last in the compact row after the state mark", () => {
   const bridge = new FakeBridge();
+  const run = (action) => `<span class="fq-agent-run-slot"><button type="button" class="fq-agent-run"[^>]*aria-label="${action} agent Pipeline filter"[^>]*><span class="fq-run-glyph"><svg[^>]*aria-label="Claude".*?</svg></span><span class="fq-run-action"><svg.*?</svg></span></button></span>`;
   for (const compact of [false, true]) {
     for (const [agent, action] of [[live(), "Pause"], [asleep(), "Play"]]) {
       const html = row(bridge, agent, { compact });
-      assert.match(html, new RegExp(`^<div data-agent-id="a1"[^>]*><span class="fq-agent-run-slot"><button type="button" class="fq-agent-run"[^>]*aria-label="${action} agent Pipeline filter"[^>]*><span class="fq-run-glyph"><svg[^>]*aria-label="Claude".*?</svg></span><span class="fq-run-action"><svg.*?</svg></span></button></span><div class="fq-agent-body">`));
-      assert.equal(html.match(/class="fq-agent-run[ "]/g).length, 1, "one button, none at the end of the row");
+      assert.match(html, compact
+        ? new RegExp(`^<div data-agent-id="a1"[^>]*><span class="fq-state-mark tone-[a-z-]+" aria-hidden="true">.*?</span><div class="fq-agent-body">.*${run(action)}`, "s")
+        : new RegExp(`^<div data-agent-id="a1"[^>]*>${run(action)}<div class="fq-agent-body">`));
+      assert.equal(html.match(/class="fq-agent-run[ "]/g).length, 1, "one button");
       assert.equal(html.match(/aria-label="Claude"/g).length, 1, "one provider glyph");
       assert.doesNotMatch(html, /fq-agent-glyph|fq-agent-side/);
     }
     const plain = row(bridge, live({ resolution: "completed" }), { compact });
-    assert.match(plain, /^<div data-agent-id="a1"[^>]*><span class="fq-agent-glyph"><svg[^>]*aria-label="Claude"/, "no control: the plain glyph");
+    assert.match(plain, /<span class="fq-agent-glyph"><svg[^>]*aria-label="Claude"/, "no control: the plain glyph");
     assert.doesNotMatch(plain, /fq-run-/);
   }
 });
@@ -94,7 +97,7 @@ test("Pause sends one session.pause, stays busy while the status changes under i
   for (const agent of [live(), asleep()]) for (const compact of [false, true]) {
     const html = row(bridge, agent, { compact });
     assert.match(button(html), /disabled=""[^>]*aria-busy="true"[^>]*aria-label="Pausing… Pipeline filter"/);
-    assert.match(html, /class="status fq-status-pill tone-idle"[^>]*>pausing…<\/span>/);
+    assert.match(html, /class="status fq-status-pill tone-idle"[^>]*>pausing…<\/button>/);
   }
   gate.resolve({ outcome: "suspended", runtime_epoch: 1 });
   await first;
@@ -104,7 +107,7 @@ test("Pause sends one session.pause, stays busy while the status changes under i
     assert.match(button(row(bridge, agent)), /aria-label="Play agent Pipeline filter"/);
     assert.doesNotMatch(button(row(bridge, agent)), /disabled/);
   }
-  assert.match(row(bridge, live()), />paused<\/span>/);
+  assert.match(row(bridge, live()), />paused<\/button>/);
   // A newer generation is past that pause.
   assert.equal(runControl(live({ runtime: { session_id: "s1", runtime_epoch: 2 }, status_runtime: null }), bridge, runStateOf(bridge, "a1")).action, "pause");
 });
@@ -140,9 +143,8 @@ test("without a recorded conversation the control stays, disabled, and says why"
 
 test("a Supervise pane's menu opens with Pause or Play and follows the agent", () => {
   const bridge = new FakeBridge();
-  const pane = (agent) => ResolveButton({ plans: [{ action: "done", scope: "agent", label: "Agent done", detail: "" }], roleItems: [{ label: "Make orchestrator", onSelect() {} }], name: "Pipeline filter", othersLive: 0, busy: null, control: runControl(agent, bridge, null), onRun() { ran += 1; }, onRequest() {} });
   let ran = 0;
-  const items = (agent) => pane(agent).props.children[1].props.items();
+  const items = (agent) => resolveItems({ plans: [{ action: "done", scope: "agent", label: "Agent done", detail: "" }], roleItems: [{ label: "Make orchestrator", onSelect() {} }], othersLive: 0, control: runControl(agent, bridge, null), onRun() { ran += 1; }, onRequest() {} });
   assert.equal(items(live())[0].label, "Pause agent");
   assert.equal(items(asleep({ end_cause: cause("user") }))[0].label, "Play agent");
   items(asleep())[0].onSelect();
@@ -168,7 +170,7 @@ test("a failure shows on the row, also a compact one, and goes once the agent mo
   assert.equal(runFailure(live({ runtime: { session_id: "s1", runtime_epoch: 2 }, status_runtime: null }), bridge, runStateOf(bridge, "a1")), null);
   bridge.on("session.pause", () => Object.assign(new Error("unknown"), { code: "E_UNKNOWN_TYPE" }));
   await runAgent(bridge, live(), "pause");
-  assert.match(row(bridge, live()), /older than this app and cannot pause agents yet/);
+  assert.match(row(bridge, live()), /Pausing agents needs the updated Kairos service\./);
 });
 
 test("a paused agent says so, by the user or by Kairos", () => {
@@ -180,7 +182,7 @@ test("a paused agent says so, by the user or by Kairos", () => {
   assert.equal(pausedCause(live({ end_cause: cause("user") })), null, "a live session is not paused");
   assert.equal(pausedCause(asleep({ end_cause: { reason: "idle_exit", idle_minutes: 5, idle_since: PAUSED_AT } })), null);
   const html = row(new FakeBridge(), asleep({ end_cause: cause("user") }));
-  assert.match(html, /tone-idle"[^>]*>paused · [^<]+<\/span>/);
+  assert.match(html, /tone-idle"[^>]*>paused · [^<]+<\/button>/);
   assert.doesNotMatch(html, />sleeping/);
 });
 

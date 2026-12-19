@@ -30,6 +30,7 @@ import { onAppearanceChange, readAppTokens, readAppearance, resolveTheme, termin
 import { cellAt, clickCursorKeys } from "./terminal-click-cursor.js";
 import { useFileDropZone } from "./file-drop/useFileDrop.js"; // KAI-174
 import { terminalDropText } from "./file-drop/text.js";
+import { Button } from "./ui/index.js";
 import { ChatSource, type ChatSnapshot } from "./terminal-chat.js"; // KAI-299
 
 /** M15 section 8: resize debounce and reconnect backoff. */
@@ -711,7 +712,7 @@ export function TerminalView(props: {
           }
           if (msg["reason"] === "limit") {
             setRetryOffered(true);
-            raiseNotice({ kind: "error", message: "kairosd is at its connection limit; close another client and retry." });
+            raiseNotice({ kind: "error", message: "The Kairos service is at its connection limit; close another client and retry." });
             return;
           }
           // daemon_lost / daemon_epoch: main opens a fresh connection next;
@@ -801,7 +802,6 @@ export function TerminalView(props: {
       fitWithLease();
     };
     paintWrap();
-    let glassAlpha = follow ? undefined : readAppTokens().glass;
     const applyFollowAppearance = () => {
       if (disposed) return;
       const nextTheme = resolveTheme(appearance, readAppTokens());
@@ -828,11 +828,8 @@ export function TerminalView(props: {
       ? watchAppTheme(() => {
         if (appearance.theme === "kairos") applyFollowAppearance();
       })
-      // KAI-223: Liquid Glass's opacity applies to every terminal theme, so a change to it restyles them all.
-      : watchAppTheme(() => {
-        const glass = readAppTokens().glass;
-        if (appearance.theme === "kairos" || glass !== glassAlpha) { glassAlpha = glass; applyAppearance(); }
-      });
+      // The "Match Kairos" terminal theme follows the app's light or dark theme.
+      : watchAppTheme(() => { if (appearance.theme === "kairos") applyAppearance(); });
 
     // KAI-128: a plain click on the cursor's line moves the cursor there with
     // arrow keys (terminal-click-cursor.ts). Not while the app reads the mouse
@@ -1086,22 +1083,20 @@ export function TerminalView(props: {
   return (
     <div ref={wrapRef} className="terminal-wrap" data-themed={props.follow === true ? undefined : ""}>
       {notice !== null ? (
-        <div className={`notice${notice.kind === "error" || notice.kind === "ended" ? " bad" : ""}`}>
+        <div className={`notice${notice.kind === "error" || notice.kind === "ended" ? " bad" : ""}`} role="status">
           {notice.kind === "gap" ? notice.reason : null}
           {notice.kind === "lease" ? (notice.state === "held" ? "Input held by another client" : "Input taken by another client") : null}
           {notice.kind === "input-dropped" ? "Keystrokes dropped: this view does not hold input." : null}
           {notice.kind === "ended" ? notice.message : null}
           {notice.kind === "error" ? notice.message : null}
-          {retryOffered ? <button onClick={() => retryRef.current?.()}>Retry</button> : null}
+          {retryOffered ? <Button variant="link" onClick={() => retryRef.current?.()}>Retry</Button> : null}
           {takeoverOffered ? (
-            <button
-              onClick={() => {
-                setTakeoverOffered(false);
-                portRef.current?.post({ kind: "lease", takeover: true });
-              }}
-            >
+            <Button variant="link" onClick={() => {
+              setTakeoverOffered(false);
+              portRef.current?.post({ kind: "lease", takeover: true });
+            }}>
               Take over
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : null}

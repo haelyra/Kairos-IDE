@@ -1,146 +1,69 @@
-/* KAI-091 Lane 5 (M17): file tree and editor panels. Colors come from the
-   --fq-* tokens in theme/tokens.css; the --files-syn-* syntax colors are local
-   to these panels (dark default, light under prefers-color-scheme or data-theme). */
+/* KAI-091 Lane 5 (M17): file tree and editor panels. Layout only; controls are ui/ components.
+   The --files-syn-* syntax colors are content colors (the code theme), shared with Review's diff;
+   light-dark() picks the light or dark value with the theme (theme/tokens.css sets color-scheme). */
+.files-editor,
+.review-diff {
+  --files-syn-keyword: light-dark(#9b2393, #ff7ab2);
+  --files-syn-atom: light-dark(#1c00cf, #d9c97c);
+  --files-syn-number: light-dark(#1c00cf, #d9c97c);
+  --files-syn-string: light-dark(#c41a16, #ff8170);
+  --files-syn-regexp: light-dark(#b34700, #ffa14f);
+  --files-syn-definition: light-dark(#0f68a0, #6bdfff);
+  --files-syn-local: light-dark(#326d74, #acf2e4);
+  --files-syn-type: light-dark(#0b4f79, #5dd8ff);
+  --files-syn-class: light-dark(#3900a0, #9ef1dd);
+  --files-syn-property: light-dark(#326d74, #67b7a4);
+  --files-syn-variable: light-dark(#0f68a0, #4eb0cc);
+  --files-syn-comment: light-dark(#5d6c79, #7f8c98);
+  --files-syn-meta: light-dark(#643820, #fd8f3f);
+}
 .files-editor,
 .files-tree-panel {
-  --files-syn-keyword: #ff7ab2;
-  --files-syn-atom: #d9c97c;
-  --files-syn-number: #d9c97c;
-  --files-syn-string: #ff8170;
-  --files-syn-regexp: #ffa14f;
-  --files-syn-definition: #6bdfff;
-  --files-syn-local: #acf2e4;
-  --files-syn-type: #5dd8ff;
-  --files-syn-class: #9ef1dd;
-  --files-syn-property: #67b7a4;
-  --files-syn-variable: #4eb0cc;
-  --files-syn-comment: #7f8c98;
-  --files-syn-meta: #fd8f3f;
-  --files-diff-insert: rgba(48, 209, 88, 0.16);
-  --files-diff-delete: rgba(255, 69, 58, 0.16);
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--fq-bg);
-  color: var(--fq-text);
-  font: 13px/1.45 var(--fq-font);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
   position: relative;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .files-editor,
-  :root:not([data-theme="dark"]) .files-tree-panel {
-    --files-syn-keyword: #9b2393;
-    --files-syn-atom: #1c00cf;
-    --files-syn-number: #1c00cf;
-    --files-syn-string: #c41a16;
-    --files-syn-regexp: #b34700;
-    --files-syn-definition: #0f68a0;
-    --files-syn-local: #326d74;
-    --files-syn-type: #0b4f79;
-    --files-syn-class: #3900a0;
-    --files-syn-property: #326d74;
-    --files-syn-variable: #0f68a0;
-    --files-syn-comment: #5d6c79;
-    --files-syn-meta: #643820;
-    --files-diff-insert: rgba(48, 209, 88, 0.18);
-    --files-diff-delete: rgba(255, 69, 58, 0.14);
-  }
-}
-/* KAI-127: a forced Light (Settings › Appearance) gets the light syntax colors on a dark Mac. */
-:root[data-theme="light"] .files-editor,
-:root[data-theme="light"] .files-tree-panel {
-  --files-syn-keyword: #9b2393;
-  --files-syn-atom: #1c00cf;
-  --files-syn-number: #1c00cf;
-  --files-syn-string: #c41a16;
-  --files-syn-regexp: #b34700;
-  --files-syn-definition: #0f68a0;
-  --files-syn-local: #326d74;
-  --files-syn-type: #0b4f79;
-  --files-syn-class: #3900a0;
-  --files-syn-property: #326d74;
-  --files-syn-variable: #0f68a0;
-  --files-syn-comment: #5d6c79;
-  --files-syn-meta: #643820;
-  --files-diff-insert: rgba(48, 209, 88, 0.18);
-  --files-diff-delete: rgba(255, 69, 58, 0.14);
 }
 
 .files-spacer { flex: 1; }
-.files-muted { color: var(--fq-text-muted); }
-.files-danger-text { color: var(--fq-danger); }
-
-/* Controls */
-.files-button {
-  font: inherit;
-  font-size: 12px;
-  color: var(--fq-text);
-  background: var(--fq-surface-2);
-  border: 1px solid var(--fq-border);
-  border-radius: var(--fq-radius-sm);
-  padding: 2px 10px;
-  height: 24px;
-  cursor: default;
-  white-space: nowrap;
-}
-.files-button:hover:not(:disabled) { background: var(--fq-surface-hover); }
-.files-button:disabled { opacity: 0.5; }
-.files-button:focus-visible,
-.files-icon-button:focus-visible { outline: 2px solid var(--fq-accent); outline-offset: -2px; }
-.files-button-primary { background: var(--fq-accent); border-color: transparent; color: #fff; }
-.files-button-primary:hover:not(:disabled) { background: var(--fq-accent); filter: brightness(1.1); }
-.files-button[aria-pressed="true"] { border-color: var(--fq-accent); color: var(--fq-accent-text); }
-.files-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  color: var(--fq-text-muted);
-  background: transparent;
-  border: none;
-  border-radius: var(--fq-radius-sm);
-}
-.files-icon-button:hover { background: var(--fq-surface-hover); color: var(--fq-text); }
-.files-link-button { font: inherit; font-size: 12px; background: none; border: none; color: var(--fq-accent-text); padding: 0 4px; }
-.files-input {
-  font: inherit;
-  font-size: 12px;
-  color: var(--fq-text);
-  background: var(--fq-surface);
-  border: 1px solid var(--fq-border);
-  border-radius: var(--fq-radius-sm);
-  padding: 2px 8px;
-  height: 24px;
-  min-width: 0;
-}
-.files-input:focus { outline: none; border-color: var(--fq-accent); }
-.files-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--fq-text-muted);
-  background: var(--fq-surface-2);
-  border-radius: 999px;
-  padding: 1px 8px;
-  white-space: nowrap;
-}
+.files-muted { color: var(--color-text-muted); }
+.files-danger-text { color: var(--color-danger); }
 
 /* Editor */
+/* In a narrow panel the header wraps: the folders keep the first line, the view switch and Save go
+   to the next, and the switch shrinks only when it is wider than the panel by itself. */
 .files-editor-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--fq-border);
-  background: var(--fq-surface);
+  gap: var(--space-1) var(--space-2);
+  /* 12 px in, where the panel's tab label starts. */
+  padding: var(--space-1-5) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
   min-height: 36px;
 }
+.files-editor-header.floating {
+  position: absolute;
+  top: var(--space-1-5);
+  right: var(--space-4);
+  z-index: var(--z-sticky);
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.files-editor-header.floating .files-muted { padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-sm); background: var(--color-surface); }
+
 .files-editor-path {
-  font-family: var(--fq-mono);
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -148,148 +71,117 @@
   text-align: left;
   min-width: 0;
 }
-.files-dirty-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fq-text); flex: none; }
+/* 12 px in, the same edge as the editor header above them and the panel's tab label. */
 .files-banner,
 .files-notice,
 .files-viewer-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--fq-border);
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3);
+  font-size: var(--text-sm);
+  border-bottom: 1px solid var(--color-border);
   flex-wrap: wrap;
 }
 .files-banner-text { flex: 1 1 200px; min-width: 0; }
-.files-banner-info { background: color-mix(in srgb, var(--fq-accent) 12%, var(--fq-surface)); }
-.files-banner-warning { background: color-mix(in srgb, var(--fq-warning) 14%, var(--fq-surface)); }
-.files-banner-warning > svg { color: var(--fq-warning); }
-.files-banner-danger { background: color-mix(in srgb, var(--fq-danger) 14%, var(--fq-surface)); }
-.files-banner-danger > svg { color: var(--fq-danger); }
-.files-notice { background: var(--fq-surface); }
-.files-notice-success { color: var(--fq-success); }
-.files-notice-warning { color: var(--fq-warning); }
-.files-notice-danger { color: var(--fq-danger); }
-.files-viewer-bar { background: var(--fq-surface); color: var(--fq-text-muted); }
+/* A conflict banner: the icon on the text's first line; the actions beside the text, or under it as one group. */
+.files-banner { align-items: flex-start; }
+.files-banner > svg { flex: none; margin-top: calc((var(--control-sm) - 1em) / 2); }
+.files-banner-body { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5) var(--space-3); }
+.files-banner-body > .files-banner-text { flex: 1 1 16rem; }
+.files-banner-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.files-banner-info { background: var(--color-surface); }
+.files-banner-warning { background: var(--color-warning-soft); }
+.files-banner-warning > svg { color: var(--color-warning); }
+.files-banner-danger { background: var(--color-danger-soft); }
+.files-banner-danger > svg { color: var(--color-danger); }
+.files-notice { background: var(--color-surface); }
+.files-notice-success { color: var(--color-success); }
+.files-notice-warning { color: var(--color-warning); }
+.files-notice-danger { color: var(--color-danger); }
+.files-viewer-bar { background: var(--color-surface); color: var(--color-text-muted); }
 .files-editor-empty {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--fq-text-muted);
-  padding: 24px;
+  color: var(--color-text-muted);
+  padding: var(--space-6);
   text-align: center;
 }
 .files-editor-status {
   display: flex;
-  gap: 14px;
-  padding: 3px 10px;
-  font-size: 11px;
-  color: var(--fq-text-muted);
-  border-top: 1px solid var(--fq-border);
-  background: var(--fq-surface);
+  gap: var(--space-4);
+  padding: var(--space-1) var(--space-2-5);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
   white-space: nowrap;
   overflow: hidden;
 }
 
 /* CodeMirror inside the panel */
 .files-editor-cm { flex: 1; min-height: 0; overflow: hidden; }
-.files-editor-cm .cm-editor { height: 100%; background: var(--fq-bg); color: var(--fq-text); }
+.files-editor-cm .cm-editor { height: 100%; background: var(--color-bg); color: var(--color-text); }
 .files-editor-cm .cm-editor.cm-focused { outline: none; }
-.files-editor-cm .cm-scroller { font-family: var(--fq-mono); font-size: 12.5px; line-height: 1.55; }
-.files-editor-cm .cm-content { caret-color: var(--fq-accent); }
-.files-editor-cm .cm-cursor { border-left-color: var(--fq-accent); }
-.files-editor-cm .cm-gutters { background: var(--fq-bg); color: var(--fq-text-muted); border-right: 1px solid var(--fq-border); }
-.files-editor-cm .cm-activeLine { background: color-mix(in srgb, var(--fq-text) 4%, transparent); }
-.files-editor-cm .cm-activeLineGutter { background: color-mix(in srgb, var(--fq-text) 6%, transparent); color: var(--fq-text); }
+.files-editor-cm .cm-scroller { font-family: var(--font-mono); font-size: var(--text-base); line-height: 1.55; }
+.files-editor-cm .cm-content { caret-color: var(--color-accent); }
+.files-editor-cm .cm-cursor { border-left-color: var(--color-accent); }
+.files-editor-cm .cm-gutters { background: var(--color-bg); color: var(--color-text-muted); border-right: 1px solid var(--color-border); }
+.files-editor-cm .cm-activeLine { background: color-mix(in srgb, var(--color-text) 4%, transparent); }
+.files-editor-cm .cm-activeLineGutter { background: color-mix(in srgb, var(--color-text) 6%, transparent); color: var(--color-text); }
 .files-editor-cm .cm-selectionBackground,
-.files-editor-cm .cm-content ::selection { background: color-mix(in srgb, var(--fq-accent) 30%, transparent) !important; }
-.files-editor-cm .cm-matchingBracket { background: color-mix(in srgb, var(--fq-accent) 22%, transparent); outline: none; }
+.files-editor-cm .cm-content ::selection { background: color-mix(in srgb, var(--color-accent) 30%, transparent) !important; }
+.files-editor-cm .cm-matchingBracket { background: color-mix(in srgb, var(--color-accent) 22%, transparent); outline: none; }
 .files-editor-cm .cm-changedLine,
-.files-editor-cm .cm-insertedLine { background: var(--files-diff-insert); }
-.files-editor-cm .cm-deletedChunk { background: var(--files-diff-delete); }
-.files-editor-cm .cm-deletedChunk .cm-chunkButtons button { font: inherit; font-size: 11px; border-radius: var(--fq-radius-sm); border: 1px solid var(--fq-border); background: var(--fq-surface-2); color: var(--fq-text); }
+.files-editor-cm .cm-insertedLine { background: color-mix(in srgb, var(--color-success) 16%, transparent); }
+.files-editor-cm .cm-deletedChunk { background: color-mix(in srgb, var(--color-danger) 16%, transparent); }
 .files-editor-cm[data-mode="readonly"] .cm-content,
 .files-editor-cm[data-mode="viewer"] .cm-content { caret-color: transparent; }
 
-/* Close dialog */
-.files-dialog-scrim {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.35);
-  z-index: 10;
-}
-.files-dialog {
-  width: min(360px, calc(100% - 32px));
-  background: var(--fq-surface);
-  border: 1px solid var(--fq-border);
-  border-radius: var(--fq-radius);
-  padding: 16px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
-}
-.files-dialog-title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
-.files-dialog-text { margin: 0 0 14px; color: var(--fq-text-muted); font-size: 12px; }
-.files-dialog-actions { display: flex; gap: 8px; align-items: center; }
-
 /* File tree */
-.files-tree-header { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px 12px; }
-.files-tree-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fq-text-muted); }
+.files-tree-bar { display: flex; align-items: center; gap: var(--space-1-5); margin: var(--space-2) var(--space-2) var(--space-1-5); }
 .files-tree-filter {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 4px 8px 6px;
-  color: var(--fq-text-muted);
+  gap: var(--space-1-5);
+  color: var(--color-text-muted);
 }
-.files-tree-filter .files-input { flex: 1; }
-.files-tree { flex: 1; overflow: auto; padding-bottom: 8px; outline: none; }
+/* A tree that fills a wide window keeps a field sized to file names, not to the window. */
+.files-tree-filter [data-slot="input"] { flex: 1; max-width: 360px; height: var(--control-sm); }
+.files-tree { flex: 1; overflow: auto; padding-bottom: var(--space-2); outline: none; }
 .files-tree-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 22px;
-  padding-right: 8px;
-  margin: 0 4px;
-  border-radius: var(--fq-radius-sm);
+  padding-right: var(--space-2);
+  margin: 0 var(--space-1);
+  border-radius: var(--radius-sm);
   white-space: nowrap;
   cursor: default;
 }
-.files-tree-row:hover { background: var(--fq-surface-hover); }
-.files-tree-row.files-selected { background: color-mix(in srgb, var(--fq-accent) 22%, transparent); }
-.files-tree:focus-within .files-tree-row.files-selected { background: var(--fq-accent); color: #fff; }
-.files-tree:focus-within .files-tree-row.files-selected .files-tree-icon { color: #fff; }
-.files-tree-twisty { width: 14px; display: inline-flex; justify-content: center; color: var(--fq-text-muted); flex: none; }
-.files-tree-icon { color: var(--fq-text-muted); flex: none; }
-/* KAI-221: change marks left of the chevron, VS Code colors (modified yellow, added green). */
-.files-tree-panel,
-.files-editor {
-  --files-change-modified: #e2c08d;
-  --files-change-added: var(--fq-success);
-  --files-change-deleted: var(--fq-danger);
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .files-tree-panel,
-  :root:not([data-theme="dark"]) .files-editor { --files-change-modified: #b8860b; }
-}
-:root[data-theme="light"] .files-tree-panel,
-:root[data-theme="light"] .files-editor { --files-change-modified: #b8860b; }
+.files-tree-row:hover { background: var(--color-active); }
+.files-tree-row.files-selected { background: color-mix(in srgb, var(--color-accent) 22%, transparent); }
+.files-tree:focus-within .files-tree-row.files-selected { background: var(--color-accent); color: var(--color-on-accent); }
+.files-tree:focus-within .files-tree-row.files-selected .files-tree-icon { color: var(--color-on-accent); }
+.files-tree-twisty { width: 14px; display: inline-flex; justify-content: center; color: var(--color-text-muted); flex: none; }
+.files-tree-icon { color: var(--color-text-muted); }
+/* KAI-221: a change dot (ui StatusDot) left of the chevron. */
 .files-tree-mark { width: 8px; display: inline-flex; justify-content: center; flex: none; }
-.files-change-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--files-change-modified); }
-.files-change-dot.change-added { background: var(--files-change-added); }
-.files-change-dot.change-deleted { background: var(--files-change-deleted); }
-.files-tree:focus-within .files-tree-row.files-selected .files-change-dot { box-shadow: 0 0 0 1px #fff; }
-.files-tree-folder { color: var(--fq-accent-text); }
+.files-tree:focus-within .files-tree-row.files-selected [data-slot="status-dot"] { box-shadow: 0 0 0 1px var(--color-on-accent); }
+.files-tree-folder { color: var(--color-accent-text); }
 .files-tree-name { overflow: hidden; text-overflow: ellipsis; }
-.files-tree-notice { font-size: 11px; padding: 3px 8px; margin: 0 4px; }
-.files-tone-muted { color: var(--fq-text-muted); }
-.files-tone-warning { color: var(--fq-warning); }
-.files-tone-danger { color: var(--fq-danger); }
+.files-tree-notice { font-size: var(--text-xs); padding: var(--space-1) var(--space-2); margin: 0 var(--space-1); }
+.files-tone-muted { color: var(--color-text-muted); }
+.files-tone-warning { color: var(--color-warning); }
+.files-tone-danger { color: var(--color-danger); }
 /* KAI-112: the central plan heads a task or project context tree. */
-.files-tree-row.files-tree-pinned { font-weight: 600; margin-bottom: 4px; box-shadow: 0 1px 0 var(--fq-border); border-radius: var(--fq-radius-sm) var(--fq-radius-sm) 0 0; }
-.files-tree-row.files-tree-pinned .files-tree-icon { color: var(--fq-accent-text); }
+.files-tree-row.files-tree-pinned { font-weight: var(--weight-semibold); margin-bottom: var(--space-1); }
+.files-tree-row.files-tree-pinned .files-tree-icon { color: var(--color-accent-text); }
 
 /* KAI-181: the editor's Source | Preview switch. The source wrapper leaves the flex layout to its
    children; Preview hides it (CodeMirror stays mounted as the session's buffer). */
@@ -299,38 +191,39 @@
 
 /* KAI-181: Live Preview (files/live-preview.ts). Typography follows the Reading view (.viewer-md-body
    in app.css) so switching views does not jump. Marks the cursor reveals are muted. */
-.files-editor-cm[data-view="live"] .cm-scroller { font-family: var(--fq-font); font-size: 14px; line-height: 1.6; }
-.files-editor-cm[data-view="live"] .cm-content { max-width: 860px; padding: 14px 22px 40px; box-sizing: border-box; }
+.files-editor-cm[data-view="live"] .cm-scroller { font-family: var(--font-sans); font-size: var(--text-md); line-height: 1.6; }
+.files-editor-cm[data-view="live"] .cm-content { max-width: 860px; padding: var(--space-4) var(--space-6) var(--space-10); box-sizing: border-box; }
 .files-editor-cm[data-view="live"] .cm-line { padding: 0; }
-.files-editor-cm .cm-lp-h { font-weight: 650; line-height: 1.3; }
+.files-editor-cm .cm-lp-h { font-weight: var(--weight-semibold); line-height: 1.3; }
 .files-editor-cm .cm-lp-h * { text-decoration: none !important; }
-.files-editor-cm .cm-lp-h1 { font-size: 1.7em; padding-top: 0.5em; border-bottom: 1px solid var(--fq-border); }
-.files-editor-cm .cm-lp-h2 { font-size: 1.35em; padding-top: 0.45em; border-bottom: 1px solid var(--fq-border); }
+.files-editor-cm .cm-lp-h1 { font-size: 1.7em; padding-top: 0.5em; border-bottom: 1px solid var(--color-border); }
+.files-editor-cm .cm-lp-h2 { font-size: 1.35em; padding-top: 0.45em; border-bottom: 1px solid var(--color-border); }
 .files-editor-cm .cm-lp-h3 { font-size: 1.15em; padding-top: 0.35em; }
 .files-editor-cm .cm-lp-h4, .files-editor-cm .cm-lp-h5, .files-editor-cm .cm-lp-h6 { padding-top: 0.25em; }
-.files-editor-cm .cm-lp-setext { color: var(--fq-text-muted); font-size: 0.8em; }
-.files-editor-cm .cm-lp-strong { font-weight: 650; }
+.files-editor-cm .cm-lp-setext { color: var(--color-text-muted); font-size: 0.8em; }
+.files-editor-cm .cm-lp-strong { font-weight: var(--weight-semibold); }
 .files-editor-cm .cm-lp-em { font-style: italic; }
 .files-editor-cm .cm-lp-del { text-decoration: line-through; }
-.files-editor-cm .cm-lp-code { font-family: var(--fq-mono); font-size: 0.88em; padding: 0.1em 0.2em; border-radius: 4px; background: var(--fq-surface-2); }
-.files-editor-cm .cm-lp-link, .files-editor-cm .cm-lp-link * { color: var(--fq-accent-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.files-editor-cm .cm-lp-code { font-family: var(--font-mono); font-size: 0.88em; padding: 0.1em 0.2em; border-radius: var(--radius-sm); background: var(--color-surface-2); }
+.files-editor-cm .cm-lp-link, .files-editor-cm .cm-lp-link * { color: var(--color-accent-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .files-editor-cm .cm-lp-link-inert, .files-editor-cm .cm-lp-link-inert * { cursor: text; text-decoration-style: dotted; }
-.files-editor-cm .cm-lp-mark, .files-editor-cm .cm-lp-mark * { color: var(--fq-text-muted) !important; text-decoration: none !important; font-weight: 400; font-style: normal; }
-.files-editor-cm .cm-lp-quote { border-left: 3px solid var(--fq-border); padding-left: 1em !important; color: var(--fq-text-muted); }
-.files-editor-cm .cm-lp-bullet { display: inline-block; min-width: 0.85em; text-indent: 0; color: var(--fq-text-muted); }
-.files-editor-cm .cm-lp-listnum { color: var(--fq-text-muted); }
+.files-editor-cm .cm-lp-mark, .files-editor-cm .cm-lp-mark * { color: var(--color-text-muted) !important; text-decoration: none !important; font-weight: var(--weight-regular); font-style: normal; }
+.files-editor-cm .cm-lp-quote { border-left: 3px solid var(--color-border); padding-left: 1em !important; color: var(--color-text-muted); }
+.files-editor-cm .cm-lp-bullet { display: inline-block; min-width: 0.85em; text-indent: 0; color: var(--color-text-muted); }
+/* The highlighter colors a span inside the number, so the muted color has to reach it (as for .cm-lp-mark). */
+.files-editor-cm .cm-lp-listnum, .files-editor-cm .cm-lp-listnum * { color: var(--color-text-muted) !important; }
 .files-editor-cm .cm-lp-task { margin: 0 0.15em 0 0; vertical-align: -0.1em; cursor: pointer; }
-.files-editor-cm .cm-lp-task-done { color: var(--fq-text-muted); text-decoration: line-through; }
-.files-editor-cm .cm-lp-hr { display: inline-block; width: 100%; vertical-align: middle; border-top: 1px solid var(--fq-border); }
-.files-editor-cm .cm-lp-codeblock { font-family: var(--fq-mono); font-size: 12.5px; line-height: 1.5; background: var(--fq-surface); padding-left: 12px !important; padding-right: 12px !important; }
-.files-editor-cm .cm-lp-codeblock-first { border-radius: var(--fq-radius-sm) var(--fq-radius-sm) 0 0; padding-top: 4px !important; }
-.files-editor-cm .cm-lp-codeblock-last { border-radius: 0 0 var(--fq-radius-sm) var(--fq-radius-sm); padding-bottom: 4px !important; }
-.files-editor-cm .cm-lp-fence-label { font-family: var(--fq-font); font-size: 11px; color: var(--fq-text-muted); }
-.files-editor-cm .cm-lp-table { padding: 0; max-width: none; font-size: 14px; cursor: text; }
+.files-editor-cm .cm-lp-task-done { color: var(--color-text-muted); text-decoration: line-through; }
+.files-editor-cm .cm-lp-hr { display: inline-block; width: 100%; vertical-align: middle; border-top: 1px solid var(--color-border); }
+.files-editor-cm .cm-lp-codeblock { font-family: var(--font-mono); font-size: var(--text-base); line-height: 1.5; background: var(--color-surface); padding-left: var(--space-3) !important; padding-right: var(--space-3) !important; }
+.files-editor-cm .cm-lp-codeblock-first { border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding-top: var(--space-1) !important; }
+.files-editor-cm .cm-lp-codeblock-last { border-radius: 0 0 var(--radius-sm) var(--radius-sm); padding-bottom: var(--space-1) !important; }
+.files-editor-cm .cm-lp-fence-label { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--color-text-muted); }
+.files-editor-cm .cm-lp-table { padding: 0; max-width: none; font-size: var(--text-md); cursor: text; }
 .files-editor-cm .cm-lp-table .viewer-md-table-wrap { margin: 0.4em 0; }
-.files-editor-cm .cm-lp-table-source { font-family: var(--fq-mono); font-size: 12.5px; }
-.files-editor-cm .cm-lp-html { font-family: var(--fq-mono); font-size: 12.5px; color: var(--fq-text-muted); }
-.files-editor-cm .cm-lp-image { color: var(--fq-text-muted); }
+.files-editor-cm .cm-lp-table-source { font-family: var(--font-mono); font-size: var(--text-base); }
+.files-editor-cm .cm-lp-html { font-family: var(--font-mono); font-size: var(--text-base); color: var(--color-text-muted); }
+.files-editor-cm .cm-lp-image { color: var(--color-text-muted); }
 /* List items hang: wrapped lines align with the item text; each level indents 1.5em. */
 .files-editor-cm .cm-line.cm-lp-li { text-indent: -1.1em; }
 .files-editor-cm .cm-line.cm-lp-li.cm-lp-li-ol { text-indent: -1.4em; }
@@ -344,8 +237,17 @@
 /* KAI-221: the editor's change dots, right of the line numbers. */
 .files-editor .cm-gutter.files-change-gutter { width: 10px; }
 .files-editor .files-change-gutter .cm-gutterElement { display: flex; align-items: center; justify-content: center; }
+.files-change-dot { width: 6px; height: 6px; border-radius: var(--radius-full); flex: none; }
+.files-change-dot.change-added { background: var(--color-success); }
+.files-change-dot.change-deleted { background: var(--color-danger); }
 
 /* KAI-241: Review's Docs tab: the project files above the repository's documentation. */
 .files-docs { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .files-docs > .files-tree-panel { flex: 1 1 0; min-height: 0; height: auto; }
-.files-docs > .files-tree-panel + .files-tree-panel { border-top: 1px solid var(--fq-border); padding-top: 4px; }
+.files-tree-heading { margin: var(--space-2) var(--space-2) 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-muted); }
+.files-docs > .files-tree-panel + .files-tree-panel { border-top: 1px solid var(--color-border); padding-top: var(--space-1); }
+
+/* Text fields in a toolbar or banner row sit at the small control height, beside small buttons. */
+.files-save-as { flex: 1 1 200px; width: auto; min-width: 0; height: var(--control-sm); }
+/* The tree shows focus on its selected row; with nothing selected, the tree itself shows it. */
+.files-tree:focus-visible:not(:has([aria-selected="true"])) { outline: 2px solid var(--color-accent); outline-offset: -2px; }

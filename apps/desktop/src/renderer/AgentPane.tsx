@@ -1,19 +1,20 @@
 // M15 section 6: the agent header over the terminal view. Mobile counterpart:
 // mobile/AgentScreen.tsx (mobile/parity.ts) wraps this pane; keep both working. Identity, stage,
 // the shared formatStatus line with source and age ticking once a second,
-// open attention records with Acknowledge, the latest completion, daemon
+// open attention records with Answer (the terminal) and Dismiss, the latest completion, daemon
 // state, and the actions of section 6.3 under the command rule (section 6.5).
 // The header re-reads agent.get and task.get after every load restart
 // (section 6.4). Status changes never move keyboard focus (section 6.6).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AttentionRecord, StatusView } from "@kairos/ksp/ksp";
-import { attentionRecordWord, attentionTone, formatStateAge, formatStatus, statusTone } from "@kairos/domain/format-status";
+import { attentionRecordWord, attentionTone, formatStateAge, formatStatus, joinDisplayParts, statusTone } from "@kairos/domain/format-status";
 import { agentSummary } from "@kairos/domain/notifications";
 import type { KairosBridge } from "./bridge.js";
 import { runCommand, type CommandPhase } from "./commands.js";
 import { useNow } from "./hooks.js";
 import { StatusMarkerPopover } from "./StatusMarker.js";
 import { AgentNotices } from "./agent-notices.js";
+import { EllipsisIcon } from "lucide-react";
 import type { TerminalViewHandle } from "./TerminalView.js";
 import { AgentModel } from "./agent-state.js";
 import { completionLabel } from "./completion.js";
@@ -23,7 +24,9 @@ import { useMarkViewed } from "./viewed.js";
 import { endCauseText, loadEndCause, pausedCause, pausedText, type SessionEndCause } from "./session-end-cause.js";
 import { RUN_WORD, resumableRuntime, runAgent, runControl, runFailure, useRunState } from "./agent-run.js"; // KAI-220
 import { HostBadge, hostStateText, hostTagOf, ownerBlocked } from "./peer-host.js"; // KAI-193 L5
-import { AgentTerminal, AgentViewSwitch, chatSupported } from "./chat/AgentTerminal.js"; // KAI-299
+import { agentLabel, agentOwnTitle } from "./queue/agent-labels.js";
+import { Badge, Banner, Button, ConfirmStrip, MenuButton, Spinner, TextInput } from "./ui/index.js";
+import { AgentTerminal, chatSupported } from "./chat/AgentTerminal.js"; // KAI-299
 import { useChatPrefs, type AgentView } from "./chat/chat-prefs.js";
 import { remoteHost } from "@kairos/domain/host";
 
@@ -34,10 +37,13 @@ const LIST_SETTLE_MS = 1_000;
 
 function ActionButton(props: {
   label: string;
+  /** A tooltip for what the short label leaves out. */
+  title?: string;
   progressLabel: string;
   danger?: boolean;
   confirm?: string;
   disabled?: boolean;
+  variant?: "secondary" | "ghost";
   onRun: (onPhase: (p: CommandPhase) => void) => Promise<CommandPhase>;
 }) {
   const [phase, setPhase] = useState<CommandPhase | null>(null);
@@ -45,6 +51,7 @@ function ActionButton(props: {
   // inventory risk 13), so a destructive action asks inline instead.
   const [asking, setAsking] = useState(false);
   const locked = useRef(false);
+  const wrap = useRef<HTMLSpanElement>(null);
   const busy = phase?.phase === "running" || phase?.phase === "review";
   const run = () => {
     if (locked.current) return;
@@ -58,41 +65,42 @@ function ActionButton(props: {
   };
   if (asking && props.confirm !== undefined) {
     return (
-      <span className="confirm" role="group" aria-label={props.confirm}
-        onKeyDown={(event) => { if (event.key === "Escape") setAsking(false); }}>
-        <span>{props.confirm} </span>
-        <button className={props.danger === true ? "danger" : ""} disabled={busy || props.disabled === true}
-          onClick={() => { setAsking(false); run(); }}>{props.label}</button>
-        {" "}
-        <button autoFocus onClick={() => setAsking(false)}>Cancel</button>
+      <span ref={wrap} className="action">
+        <ConfirmStrip message={props.confirm} action={props.label} danger={props.danger === true} busy={busy || props.disabled === true}
+          returnTo={() => wrap.current?.querySelector<HTMLElement>("button")}
+          onKeep={() => setAsking(false)} onConfirm={() => { setAsking(false); run(); }} />
       </span>
     );
   }
   return (
-    <span>
-      <button
-        className={props.danger === true ? "danger" : ""}
-        disabled={busy || props.disabled === true}
+    <span ref={wrap} className="action">
+      <Button size="sm" variant={props.variant ?? "secondary"} tooltip={props.title} disabled={busy || props.disabled === true} icon={phase?.phase === "running" ? <Spinner /> : undefined}
         onClick={() => {
           if (locked.current) return;
           if (props.confirm !== undefined) setAsking(true);
           else run();
-        }}
-      >
+        }}>
         {phase?.phase === "running" ? phase.label : phase?.phase === "review" ? "Needs a human" : props.label}
-      </button>
-      {phase?.phase === "failed" ? <span className="mark-error"> {phase.message}</span> : null}
+      </Button>
+      {phase?.phase === "failed" ? <span className="mark-error" role="alert">{phase.message}</span> : null}
     </span>
   );
 }
 
-export function AgentPane(props: { bridge: KairosBridge; agentId: string; loads: ListModel; stateModel?: AgentModel; onTerminalHandle?: (handle: TerminalViewHandle | null) => void; onClose?: () => void; visible?: boolean; active?: boolean }) {
+export function AgentPane(props: { bridge: KairosBridge; agentId: string; loads: ListModel; stateModel?: AgentModel; onTerminalHandle?: (handle: TerminalViewHandle | null) => void; visible?: boolean; active?: boolean }) {
   const { bridge, agentId } = props;
   const model = useMemo(() => props.stateModel ?? new AgentModel(props.loads, agentId), [props.stateModel, props.loads, agentId]);
   const state = useSyncExternalStore((notify) => model.subscribe(notify), () => model.current, () => model.current);
   const { vm, error } = state;
   const [markerStatus, setMarkerStatus] = useState<StatusView | null>(null);
   const pane = useRef<HTMLDivElement>(null);
+  // Answer goes where the agent's prompt is: in Chat view its first answer, else the chat box; in Terminal view the terminal.
+  const answer = () => {
+    const chat = pane.current?.querySelector<HTMLElement>(".agent-surface.chat-on");
+    const target = chat?.querySelector<HTMLElement>(".chat-ask-option:not(:disabled)") ?? chat?.querySelector<HTMLElement>(".chat-composer textarea");
+    if (target != null) target.focus();
+    else terminalHandle.current?.focus();
+  };
   const [resumeUnavailable, setResumeUnavailable] = useState<string | null>(null);
   // Relaunch's provider field, per provider; starts from what this device last launched with.
   const [relaunchFields, setRelaunchFields] = useState<Record<string, string>>({});
@@ -148,7 +156,7 @@ export function AgentPane(props: { bridge: KairosBridge; agentId: string; loads:
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (error !== null && vm === null) return <div className="pane"><div className="banner bad">agent.get failed: {error}</div></div>;
+  if (error !== null && vm === null) return <div className="pane">{state.gone === true ? <div className="pane-empty">{error}</div> : <Banner tone="danger">The agent could not load: {error}</Banner>}</div>;
   if (vm === null) return <div className="pane"><div className="pane-empty">Loading…</div></div>;
 
   const { agent, task } = vm;
@@ -165,7 +173,7 @@ export function AgentPane(props: { bridge: KairosBridge; agentId: string; loads:
   const acknowledge = (record: AttentionRecord, onPhase: (p: CommandPhase) => void) =>
     runCommand({
       type: "attention.set",
-      progressLabel: "Acknowledging…",
+      progressLabel: "Dismissing…",
       call: (type, body) => bridge.ksp.call(type, body),
       body: (commandId) => ({ command_id: commandId, op: "acknowledge", attention_id: record["attention_id"] }),
       onPhase: (p) => {
@@ -246,93 +254,104 @@ export function AgentPane(props: { bridge: KairosBridge; agentId: string; loads:
   const showResume = canRestart && !cannotResume && control === null;
   const showRelaunch = canRestart && (cannotResume || control?.blocked != null) && (control === null || control.blocked !== null || runError !== null);
 
+  const ownTitle = agentOwnTitle(agent); // for the screen-reader heading; the tab shows it
+  const endText = endCause !== null && endCause.key === endedKey ? endCauseText(endCause.cause) : null;
+  const statusLine = status === null ? null : (
+    // Looks like text: the status itself is what opens the marker.
+    <button type="button" data-marker-trigger className={`status-line tone-${statusTone(status, records)}`} title={formatStatus(status, now, undefined, records)} onClick={() => { if (markerStatus !== null) setMarkerStatus(null); else openMarker(); }} onContextMenu={(event) => { event.preventDefault(); openMarker(); }}>
+      {control?.note != null ? control.note : paused !== null ? pausedText(paused, now) : formatStateAge(status, now, records)}
+    </button>
+  );
+
   return (
     <div className="pane" ref={pane}>
       <AgentNotices agent={ended === null ? agent : agent.messages_waiting === undefined ? {} : { messages_waiting: agent.messages_waiting }} />
-      {error !== null ? <div className="banner bad">Header refresh failed: {error}</div> : null}
+      {error !== null ? <Banner role="alert" tone="danger">Header refresh failed: {error}</Banner> : null}
       <div className="header">
-        <h2>
-          {task?.title ?? agent.task_id.slice(0, 8)} {task !== null ? <span className="badge">{task.status}</span> : null}
-        </h2>
-        <div className="row">
-          {props.onClose !== undefined ? <button data-command="close-view" onClick={props.onClose}>Close view</button> : null}
-          <span>
-            {String((agent as Record<string, unknown>)["title"] ?? agentId.slice(0, 8))} · {agent.provider}
-          </span>
-          {stage !== undefined ? <span className="badge">{stage}</span> : null}
+        <div className="header-top">
+          {/* The task is in the window's top bar and the agent on this pane's tab (or the picker above it),
+              so the header shows neither again: it starts with the agent's CLI and model, then its state.
+              Screen readers still get a heading that names both. */}
+          <div className="header-title">
+            <h2 className="ui-visually-hidden">{joinDisplayParts([ownTitle ?? agentLabel(agent), task.title])}</h2>
+            <span className="header-cli">{agentLabel(agent)}</span>
+            {statusLine === null ? (host !== null
+              ? <span className="muted">{hostStateText(host, now) === null ? `no state from ${host.label} yet` : `last reported: ${hostStateText(host, now)}`}</span>
+              : <span className="muted">status unknown</span>) : null}
+            {statusLine !== null || markerStatus !== null ? (
+              // The marker opens below the status line it corrects.
+              <span className="status-line-wrap">
+                {statusLine}
+                {markerStatus !== null ? (
+                  <StatusMarkerPopover
+                    bridge={bridge}
+                    agentId={agentId}
+                    surface="header"
+                    shown={markerStatus}
+                    onClose={() => {
+                      setMarkerStatus(null);
+                      // Keyboard focus returns to the terminal (M15 section 6.2).
+                      terminalHandle.current?.focus();
+                    }}
+                  />
+                ) : null}
+              </span>
+            ) : null}
+            {stage !== undefined ? <Badge>{stage}</Badge> : null}
+            {host !== null ? <HostBadge tag={host} now={now} /> : null}
+            {endText !== null ? <span className="muted" data-end-cause={endCause?.cause?.reason}>{endText}</span> : null}
+            {completion !== null ? <span className="muted">{completion.text}</span> : null}
+          </div>
+          <div className="header-actions">
+            {control !== null ? (
+              <span className="action">
+                <Button size="sm" disabled={control.busy || control.blocked !== null} aria-busy={control.busy} tooltip={control.title} icon={control.busy ? <Spinner /> : undefined} onClick={toggleRun}>
+                  {control.busy ? control.label : RUN_WORD[control.action]}
+                </Button>
+                {control.blocked !== null ? <span className="muted">{control.blocked}</span> : null}
+                {runError !== null ? <span className="mark-error" role="alert">{runError}</span> : null}
+              </span>
+            ) : null}
+            {showResume ? <ActionButton label="Resume" progressLabel="Resuming…" onRun={resume} /> : null}
+            {showRelaunch ? (
+              <span className="action">
+                <ActionButton label="Relaunch" title="Start it again in a fresh conversation" progressLabel="Relaunching…" onRun={relaunch} />
+                {/* KAI-099: Codex and Kimi relaunch the installed CLI; only a generic command needs typing. */}
+                {relaunchViaResume || agent.provider === "codex" || agent.provider === "kimi" || agent.provider === "claude" || agent.provider === "copilot" || agent.provider === "gemini" || agent.provider === "antigravity" ? null : (
+                  <TextInput className="launch-field" aria-label={fieldLabel(agent.provider)} title={fieldLabel(agent.provider)} placeholder={fieldLabel(agent.provider)}
+                    value={relaunchField} spellCheck={false}
+                    onChange={(e) => { const value = e.target.value; setRelaunchFields((fields) => ({ ...fields, [agent.provider]: value })); }} />
+                )}
+                {agent.provider === "generic" ? <span className="muted">no conversation continuity</span> : null}
+              </span>
+            ) : null}
+            {runtime !== null && ended === null ? (
+              <ActionButton label="Terminate" progressLabel="Terminating…" danger confirm="Terminate this session?" onRun={terminate} />
+            ) : null}
+          </div>
+          {/* KAI-299: this pane's Chat or Terminal view (Settings › Appearance › Agent view sets the default).
+              A rarely changed choice, so it sits in the menu; in a narrow pane the menu moves up to the title's row (app.css). */}
           {runtime !== null && chatSupported(agent.provider) ? (
-            <AgentViewSwitch view={paneView ?? chatDefaults.view} onChange={setPaneView} />
+            <MenuButton variant="ghost" size="sm" iconOnly align="end" ariaLabel="Agent view: chat or terminal" label={<EllipsisIcon />}
+              items={() => [
+                { kind: "section", label: "View" },
+                { kind: "radio", group: "view", label: "Chat", checked: (paneView ?? chatDefaults.view) === "chat", onSelect: () => setPaneView("chat") },
+                { kind: "radio", group: "view", label: "Terminal", checked: (paneView ?? chatDefaults.view) === "terminal", onSelect: () => setPaneView("terminal") },
+              ]} />
           ) : null}
-          {host !== null ? <HostBadge tag={host} now={now} /> : null}
-          {status === null && host !== null ? (
-            <span className="muted">{hostStateText(host, now) === null ? `no state from ${host.label} yet` : `last reported: ${hostStateText(host, now)}`}</span>
-          ) : status !== null ? (
-            <button className={`status-line tone-${statusTone(status, records)}`} title={formatStatus(status, now, undefined, records)} onClick={openMarker} onContextMenu={(event) => { event.preventDefault(); openMarker(); }}>
-              {control?.note != null ? control.note : paused !== null ? pausedText(paused, now) : formatStateAge(status, now, records)}
-            </button>
-          ) : (
-            <span className="muted">status unknown</span>
-          )}
         </div>
-        {endCause !== null && endCause.key === endedKey && endCauseText(endCause.cause) !== null ? (
-          <div className="row">
-            <span className="badge" data-end-cause={endCause.cause?.reason}>{endCauseText(endCause.cause)}</span>
-          </div>
-        ) : null}
-        {completion !== null ? (
-          <div className="row">
-            <span className="badge">{completion.text}</span>
-          </div>
-        ) : null}
         {openAttention.map((record) => (
           <div className={`attention-item tone-${attentionTone(record)}`} key={String(record["attention_id"])}>
-            {/* KAI-127: the status line's word and color; Kairos's own summary would only repeat it. */}
-            <span className="attention-word">{attentionRecordWord(record)}</span>
-            {agentSummary(record) !== null ? <span>{agentSummary(record)}</span> : null}
-            <ActionButton label={record["acknowledged_at"] == null ? "Acknowledge" : "Acknowledged"} disabled={record["acknowledged_at"] != null || blocked !== null} progressLabel="Acknowledging…" onRun={(onPhase) => acknowledge(record, onPhase)} />
-            {blocked !== null ? <span className="muted"> {blocked}</span> : null}
+            {/* The status line above already says the state, so the row gives the agent's own words; the word only when it has none. */}
+            {agentSummary(record) !== null ? <span className="attention-summary">{agentSummary(record)}</span> : <span className="attention-word">{attentionRecordWord(record)}</span>}
+            {/* The agent waits in its terminal, so answering is typing there; Dismiss only clears the notice. */}
+            <span className="attention-actions">
+              {runtime !== null ? <Button size="sm" variant="primary" tooltip="Go to the agent's prompt" onClick={answer}>Answer</Button> : null}
+              <ActionButton variant="ghost" label={record["acknowledged_at"] == null ? "Dismiss" : "Dismissed"} title="Clear this notice. The agent keeps waiting for an answer." disabled={record["acknowledged_at"] != null || blocked !== null} progressLabel="Dismissing…" onRun={(onPhase) => acknowledge(record, onPhase)} />
+            </span>
+            {blocked !== null ? <span className="muted">{blocked}</span> : null}
           </div>
         ))}
-        <div className="row">
-          {control !== null ? (
-            <span>
-              <button disabled={control.busy || control.blocked !== null} aria-busy={control.busy} title={control.title} onClick={toggleRun}>
-                {control.busy ? control.label : RUN_WORD[control.action]}
-              </button>
-              {control.blocked !== null ? <span className="muted"> {control.blocked}</span> : null}
-              {runError !== null ? <span className="mark-error" role="alert"> {runError}</span> : null}
-            </span>
-          ) : null}
-          {runtime !== null && ended === null ? (
-            <ActionButton label="Terminate" progressLabel="Terminating…" danger confirm="Terminate this session?" onRun={terminate} />
-          ) : null}
-          {showResume ? <ActionButton label="Resume" progressLabel="Resuming…" onRun={resume} /> : null}
-          {showRelaunch ? (
-            <span>
-              <ActionButton label="Relaunch (fresh conversation)" progressLabel="Relaunching…" onRun={relaunch} />
-              {/* KAI-099: Codex and Kimi relaunch the installed CLI; only a generic command needs typing. */}
-              {relaunchViaResume || agent.provider === "codex" || agent.provider === "kimi" || agent.provider === "claude" || agent.provider === "copilot" || agent.provider === "gemini" || agent.provider === "antigravity" ? null : (
-                <input className="launch-field" aria-label={fieldLabel(agent.provider)} title={fieldLabel(agent.provider)} placeholder={fieldLabel(agent.provider)}
-                  value={relaunchField} spellCheck={false}
-                  onChange={(e) => { const value = e.target.value; setRelaunchFields((fields) => ({ ...fields, [agent.provider]: value })); }} />
-              )}
-              {agent.provider === "generic" ? <span className="muted"> no conversation continuity</span> : null}
-            </span>
-          ) : null}
-        </div>
-        {markerStatus !== null ? (
-          <StatusMarkerPopover
-            bridge={bridge}
-            agentId={agentId}
-            surface="header"
-            shown={markerStatus}
-            onClose={() => {
-              setMarkerStatus(null);
-              // Keyboard focus returns to the terminal (M15 section 6.2).
-              terminalHandle.current?.focus();
-            }}
-          />
-        ) : null}
       </div>
       {runtime !== null ? (
         <AgentTerminal

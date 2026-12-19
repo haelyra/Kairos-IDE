@@ -12,6 +12,7 @@ import type { AgentContractRole } from "@kairos/domain/development";
 import type { KairosBridge, LoadMessage } from "../bridge.js";
 import { runCommand, type CommandPhase } from "../commands.js";
 import { eventMeaning, type ListModel } from "../load.js";
+import { isMissingService } from "../service-version.js";
 import { isAppProject } from "@kairos/domain/project-rules";
 import {
   contractRoleBody, contractSignBody, developmentMutateBody, getContracts, getDevelopmentView, importFqBody, listFqProjects, stewardState, syncBody,
@@ -23,7 +24,8 @@ export const processProjectOf = (selectedProjectId: string | null): string | nul
 
 export type DevelopmentSnapshot = {
   projectId: string | null;
-  phase: "idle" | "loading" | "ready" | "failed";
+  /** unavailable: the coordinator has no development process to offer (an older coordinator). */
+  phase: "idle" | "loading" | "ready" | "failed" | "unavailable";
   data: DevelopmentGet | null;
   /** Why the last development.get failed. */
   error: string | null;
@@ -43,13 +45,6 @@ const IDLE: DevelopmentSnapshot = {
   projectId: null, phase: "idle", data: null, error: null, message: null, busy: null,
   contracts: null, stewardRunning: false, generating: false, fqProjects: [],
 };
-
-/** A method another lane has not landed yet: the UI hides its part instead of erroring. */
-export function isUnavailable(error: unknown): boolean {
-  const code = (error as { code?: unknown })?.code;
-  const message = String((error as { message?: unknown })?.message ?? "");
-  return code === "E_UNKNOWN_TYPE" || code === "E_IPC_DENIED" || /E_UNKNOWN_TYPE|E_IPC_DENIED|not on the desktop allowlist/.test(message);
-}
 
 /** The user-facing text of a failed command: the message alone for a refusal or bad input, else code and message. */
 export function failureText(message: string): string {
@@ -161,7 +156,7 @@ export class DevelopmentModel {
       this.patch({ phase: "ready", data, error: null });
     } catch (error) {
       if (!current()) return;
-      this.patch({ phase: "failed", error: isUnavailable(error) ? "The coordinator does not offer the development process yet." : String((error as Error)?.message ?? error) });
+      this.patch(isMissingService(error) ? { phase: "unavailable", error: null } : { phase: "failed", error: String((error as Error)?.message ?? error) });
       return;
     }
     const [contracts, steward, fq] = await Promise.all([

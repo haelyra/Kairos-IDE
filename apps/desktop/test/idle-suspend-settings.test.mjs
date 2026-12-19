@@ -35,14 +35,16 @@ test("the tradeoff is one sentence naming what is freed, what is kept, and what 
   for (const words of [/session slot and memory/, /same conversation/, /still running in their terminal stops/, /can't receive messages until resumed/]) assert.match(IDLE_SUSPEND_TRADEOFF, words);
 });
 
-test("General shows Idle agents after Mac restarts, off by default, with the tradeoff under the control", () => {
+test("General shows Idle agents after Notifications and before Mac restarts, off by default, with the tradeoff under the control", () => {
   const html = renderToStaticMarkup(createElement(GeneralTab, { ctx: fakeCtx() }));
   const restarts = html.indexOf(`aria-label="${capital(THIS_HOST)} restarts"`);
   const idle = html.indexOf('aria-label="Idle agents"');
-  assert.ok(restarts >= 0 && idle > restarts, `Idle agents follows ${capital(THIS_HOST)} restarts`);
-  assert.ok(idle < html.indexOf('aria-label="Notifications"'));
+  assert.ok(idle >= 0 && restarts > idle, `${capital(THIS_HOST)} restarts follows Idle agents`);
+  assert.ok(idle > html.indexOf('aria-label="Notifications"'));
   const card = renderToStaticMarkup(createElement(IdleAgentsCard, { ctx: fakeCtx() }));
-  assert.match(card, /<select aria-label="Suspend idle agents after">/);
+  const label = /<label class="ui-field-label" for="([^"]+)">Suspend idle agents after<\/label>/.exec(card);
+  assert.ok(label !== null, "a visible label names the control");
+  assert.match(card, new RegExp(`<select class="ui-select-control" id="${label[1]}"`));
   assert.match(card, /<option value="off" selected="">Off<\/option>/);
   assert.ok(card.includes(IDLE_SUSPEND_TRADEOFF.replace(/'/g, "&#x27;")), "the tradeoff sentence is shown");
 });
@@ -53,10 +55,10 @@ test("the control shows kairosd's value, keeps an unlisted one, and writes only 
   const odd = renderToStaticMarkup(createElement(IdleAgentsCard, { ctx: fakeCtx({ settings: { "sessions.idle_suspend_minutes": 45 } }) }));
   assert.match(odd, /<option value="45" selected="">45 min<\/option>/, "a value set from the CLI or settings.json still shows");
   const disabled = renderToStaticMarkup(createElement(IdleAgentsCard, { ctx: fakeCtx({ disabled: true }) }));
-  assert.match(disabled, /<select aria-label="Suspend idle agents after" disabled="">/);
+  assert.match(disabled, /<select class="ui-select-control"[^>]*disabled=""/);
   const changes = [];
   const card = IdleAgentsCard({ ctx: fakeCtx({ change: (patch) => changes.push(patch) }) });
-  const select = card.props.children.props.children;
+  const select = card.props.children.props.children("id", undefined);
   select.props.onChange({ target: { value: "60" } });
   select.props.onChange({ target: { value: "off" } });
   assert.deepEqual(changes, [{ "sessions.idle_suspend_minutes": 60 }, { "sessions.idle_suspend_minutes": null }]);

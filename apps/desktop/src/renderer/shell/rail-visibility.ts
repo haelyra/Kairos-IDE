@@ -38,6 +38,21 @@ export function railOpened(state: RailState, mode: WorkMode): RailState {
   return current.visible ? current : { mode, visible: true };
 }
 
+/** Closing the rail outright (a pick in a floating rail): hidden in this mode until the mode changes. */
+export function railClosed(state: RailState, mode: WorkMode): RailState {
+  const current = railInMode(state, mode);
+  return current.visible ? { mode, visible: false } : current;
+}
+
+/**
+ * On a narrow window, a mode that starts with the rail closed opens it over the work instead of
+ * beside it: there the rail is a picker, and the Changes list or file tree keeps its width. A pick
+ * closes it again. Supervise keeps the rail beside the terminals, as the queue is its work.
+ */
+export function railFloatsIn(mode: WorkMode, narrowWindow: boolean): boolean {
+  return narrowWindow && !railShownIn(mode);
+}
+
 /** KAI-122 lane D: the modes that close the rail show the task badge in the toolbar instead. */
 export function taskBadgeShownIn(mode: WorkMode): boolean {
   return !railShownIn(mode);

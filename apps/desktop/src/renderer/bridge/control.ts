@@ -106,7 +106,7 @@ export class ControlConnection {
       client?.close();
       if (!this.stopped && generation === this.connectionGeneration) this.scheduleReconnect();
       if (error instanceof BridgeError) throw error;
-      throw new BridgeError("E_DAEMON_UNAVAILABLE", `cannot connect to kairosd: ${(error as Error).message}`);
+      throw new BridgeError("E_DAEMON_UNAVAILABLE", `cannot connect to the Kairos service: ${(error as Error).message}`);
     }
   }
   private scheduleReconnect(): void {

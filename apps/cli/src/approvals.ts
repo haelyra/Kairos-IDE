@@ -132,7 +132,7 @@ export async function agentApprove(argv: string[], io: Io, deps: ApprovalsDeps):
   if (!scoped && !args.has("all")) throw new UsageError("agent approve needs agent ids, --task, --project, or --all");
   if (scoped && args.has("all")) throw new UsageError("use --all alone, or name agents, a task or a project");
   if (args.has("risky") && !named) throw new UsageError("--risky approves destructive commands, so name each agent_id");
-  if (deps.env["KAIROS_REPORT_TOKEN"]) throw new UsageError("an agent cannot approve permission prompts; the user or the QChat Orchestrator does. Ask with kairos notify");
+  if (deps.env["KAIROS_REPORT_TOKEN"]) throw new UsageError("an agent cannot approve permission prompts; the user or Queue chat's Orchestrator does. Ask with kairos notify");
   // KAI-227: a project's Orchestrator covers its own project only.
   const chat = deps.env["KAIROS_QCHAT_CONVERSATION"] ?? "";
   if (args.has("all") && chat.startsWith("project:")) throw new UsageError(`this Orchestrator covers one project; use --project ${chat.slice("project:".length)}`);

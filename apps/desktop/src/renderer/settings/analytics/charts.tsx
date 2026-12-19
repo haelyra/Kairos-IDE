@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type 
 import { axisTicks, compact, componentLabel, shortDay, stackStarts } from "./format.js";
 import { dayTotal, type BarChart, type ComponentRow, type DayStack, type Series, type Slot } from "./model.js";
 
-export const slotColor = (slot: Slot): string => (slot === "muted" ? "var(--fq-text-muted)" : `var(--an-slot-${slot % 8})`);
+export const slotColor = (slot: Slot): string => (slot === "muted" ? "var(--color-text-muted)" : `var(--an-slot-${slot % 8})`);
 
 /** The chart's drawing width: its box's, measured, or 640 before the first layout. */
 function useWidth(): [RefObject<HTMLDivElement | null>, number] {

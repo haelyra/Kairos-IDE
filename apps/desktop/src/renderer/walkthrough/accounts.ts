@@ -7,6 +7,7 @@
 
 import { LINUX_CLI_INSTALL } from "@kairos/domain/cli-install";
 import { ACCOUNT_CLI as CLI, type AccountProvider, type AccountState, type CopilotCredential, type GeminiCredential } from "@kairos/domain/provider-accounts";
+import type { Tone } from "../ui/index.js";
 export { ACCOUNT_LABEL, GITHUB_EXPIRED, accountState, type AccountProvider, type AccountState, type CopilotCredential, type GeminiCredential, type StatusResult } from "@kairos/domain/provider-accounts";
 
 /**
@@ -111,8 +112,9 @@ function baseRow(provider: AccountProvider, state: AccountState, waiting: boolea
   }
 }
 
-export const MARK_GLYPH: Record<AccountRow["mark"], string> = { ok: "✓", bad: "✗", none: "○", absent: "–", pending: "…", unverified: "?" };
 export const MARK_LABEL: Record<AccountRow["mark"], string> = { ok: "Signed in", bad: "Check failed", none: "Not signed in", absent: "Not installed", pending: "Checking", unverified: "Sign-in unverified" };
+/** Only a check that failed is loud; signed in is quiet success, the rest neutral. */
+export const MARK_TONE: Readonly<Record<AccountRow["mark"], Tone>> = { ok: "success", bad: "danger", none: "neutral", absent: "neutral", pending: "neutral", unverified: "neutral" };
 
 /**
  * Focus Queue re-checks every 4 s while a sign-in window is open or nothing is signed in yet.

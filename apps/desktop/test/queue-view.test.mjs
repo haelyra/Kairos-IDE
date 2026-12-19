@@ -1,7 +1,7 @@
 // KAI-091 lane 3: queue rail search, sort, and counts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentStateRank, agentsDone, canReorder, closedSortFor, matchesSearch, NO_AGENT_RANK, rememberedSort, rememberSort, sortTasks, syncAge, taskHandle, taskOfAgent, taskPriority, visibleTasks, revealForAgent, agentToHighlight } from "../dist/renderer/queue/queue-view.js";
+import { agentStateRank, agentsDone, canReorder, closedSortFor, matchesSearch, NO_AGENT_RANK, rememberedSort, rememberSort, sortTasks, taskHandle, taskOfAgent, taskPriority, visibleTasks, revealForAgent, agentToHighlight } from "../dist/renderer/queue/queue-view.js";
 import { agentView, statusView, taskView } from "./fake-bridge.mjs";
 
 const t = (id, extra = {}) => taskView({ task_id: id, title: `Task ${id}`, order_key: id, ...extra });
@@ -120,24 +120,6 @@ test("an agent's task comes from the open list first, then the closed list", () 
   assert.equal(taskOfAgent([openTask], null, "a2"), undefined, "a closed task that is not loaded yet finds nothing");
   assert.equal(taskOfAgent([openTask], [closedTask], "a9"), undefined);
   assert.equal(taskOfAgent([t("none", { agents: undefined })], null, "a9"), undefined);
-});
-
-test("sync age reads from the local clock", () => {
-  assert.equal(syncAge(null, 0), "never");
-  assert.equal(syncAge(1_000, 3_000), "just now");
-  assert.equal(syncAge(0, 42_000), "42s ago");
-  assert.equal(syncAge(0, 3 * 60_000), "3m ago");
-  assert.equal(syncAge(0, 2 * 3_600_000), "2h ago");
-});
-
-test("menus open below the trigger, flip above near the bottom, and stay inside the window", async () => {
-  const { menuPosition } = await import("../dist/renderer/queue/Menu.js");
-  const view = { width: 1000, height: 800 };
-  assert.deepEqual(menuPosition({ left: 100, right: 130, top: 100, bottom: 120 }, 300, view, "start"), { left: 100, top: 124 });
-  assert.deepEqual(menuPosition({ left: 300, right: 330, top: 100, bottom: 120 }, 300, view, "end"), { left: 110, top: 124 });
-  assert.deepEqual(menuPosition({ left: 100, right: 130, top: 700, bottom: 720 }, 300, view, "start"), { left: 100, top: 396 });
-  assert.deepEqual(menuPosition({ left: 100, right: 130, top: 200, bottom: 220 }, 700, view, "start"), { left: 100, top: 92 });
-  assert.deepEqual(menuPosition({ left: 950, right: 990, top: 10, bottom: 30 }, 100, view, "start").left, 772);
 });
 
 test("KAI-121: a selected agent's task shows on the tab that holds it", () => {

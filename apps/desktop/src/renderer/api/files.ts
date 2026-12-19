@@ -143,6 +143,19 @@ export function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : undefined;
 }
 
+/** kairosd answers a read under a deleted agent or task with E_NOT_FOUND, that root's kind and no reason (a missing file names its path instead). */
+export function goneRoot(error: unknown): "agent" | "task" | null {
+  if (errorCode(error) !== "E_NOT_FOUND") return null;
+  const details = errorDetails(error);
+  if (details["reason"] !== undefined) return null;
+  return details["root_kind"] === "workspace" ? "agent" : details["root_kind"] === "task" ? "task" : null;
+}
+
+/** What a pane shows for a file whose agent or task is gone. */
+export function goneRootText(gone: "agent" | "task"): string {
+  return gone === "agent" ? "This agent no longer exists. Pick an agent in the queue." : "This task no longer exists. Pick a task in the queue.";
+}
+
 export function errorDetails(error: unknown): Record<string, unknown> {
   const details = typeof error === "object" && error !== null ? (error as { details?: unknown }).details : undefined;
   return typeof details === "object" && details !== null ? (details as Record<string, unknown>) : {};

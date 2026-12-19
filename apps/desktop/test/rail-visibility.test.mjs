@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { railForMode, railInMode, railShownIn, railToggled } from "../dist/renderer/shell/rail-visibility.js";
+import { railClosed, railFloatsIn, railForMode, railInMode, railShownIn, railToggled } from "../dist/renderer/shell/rail-visibility.js";
+import { AppShell } from "../dist/renderer/shell/AppShell.js";
 import { ShellToolbar } from "../dist/renderer/shell/ShellToolbar.js";
 
 test("only Supervise opens with the queue rail", () => {
@@ -54,10 +55,25 @@ test("a toggle applies to the mode on screen even when the stored state still na
   assert.deepEqual(railToggled(stale, "supervise"), { mode: "supervise", visible: false });
 });
 
-test("the toolbar toggle's pressed state and label follow the rail", () => {
-  const render = (visible) => renderToStaticMarkup(createElement(ShellToolbar, { title: "Review", sidebarVisible: visible, onToggleSidebar: () => {} }));
+test("on a narrow window, Review and Prototype float the rail over the work; Supervise keeps it beside", () => {
+  assert.equal(railFloatsIn("review", true), true);
+  assert.equal(railFloatsIn("prototype", true), true);
+  assert.equal(railFloatsIn("supervise", true), false);
+  assert.equal(railFloatsIn("review", false), false, "a wide window has room beside the work");
+  const opened = railToggled(railForMode("review"), "review");
+  assert.deepEqual(railClosed(opened, "review"), { mode: "review", visible: false }, "a pick closes it");
+  const closed = railForMode("review");
+  assert.equal(railClosed(closed, "review"), closed, "closing a closed rail changes nothing");
+  const render = (sidebarFloating) => renderToStaticMarkup(createElement(AppShell, { sidebar: "s", content: "c", sidebarFloating }));
+  assert.match(render(true), /<aside class="shell-sidebar floating" data-floating-layer="">/);
+  assert.match(render(false), /<aside class="shell-sidebar">/);
+});
+
+test("the toolbar toggle's pressed state follows the rail; its name stays", () => {
+  const render = (visible) => renderToStaticMarkup(createElement(ShellToolbar, { sidebarVisible: visible, onToggleSidebar: () => {} }));
   const shown = render(railInMode(railToggled(railForMode("review"), "review"), "review").visible);
-  assert.match(shown, /aria-pressed="true" aria-label="Hide queue"/);
+  assert.match(shown, /aria-label="Task queue" aria-pressed="true"/);
+  assert.match(shown, /data-rail-toggle=""/, "a click on it is not a click outside the floating rail");
   const hidden = render(railForMode("review").visible);
-  assert.match(hidden, /aria-pressed="false" aria-label="Show queue"/);
+  assert.match(hidden, /aria-label="Task queue" aria-pressed="false"/);
 });

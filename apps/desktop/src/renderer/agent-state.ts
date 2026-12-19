@@ -1,7 +1,9 @@
 import type { AgentView, TaskView } from "@kairos/ksp/ksp";
 import { eventMeaning, type ListModel } from "./load.js";
+import { AGENT_GONE_MESSAGE } from "./review/changes-model.js";
 
-export type AgentState = { vm: { agent: AgentView; task: TaskView } | null; stale: boolean; error: string | null };
+/** gone: kairosd no longer has the agent (or its task), as when a restored layout names a deleted agent; error is then AGENT_GONE_MESSAGE. */
+export type AgentState = { vm: { agent: AgentView; task: TaskView } | null; stale: boolean; error: string | null; gone?: boolean };
 
 /** Header reads consume the same subscription boundary and budget as the list. */
 export class AgentModel {
@@ -67,10 +69,11 @@ export class AgentModel {
         const oldRuntime = observed != null && (current === null || observed.session_id !== current.session_id || observed.runtime_epoch !== current.runtime_epoch);
         const view = oldRuntime && agent.status != null ? { ...agent, status: { ...agent.status, stale: true } } : agent;
         this.readGeneration = generation;
-        this.patch({ vm: { agent: view, task }, stale: this.loads.current.stale, error: null });
+        this.patch({ vm: { agent: view, task }, stale: this.loads.current.stale, error: null, gone: false });
       }
     } catch (error) {
-      if (!this.disposed && version === this.version && this.loads.isCurrent(generation)) this.patch({ stale: true, error: (error as Error).message });
+      const gone = (error as { code?: unknown } | null)?.code === "E_NOT_FOUND";
+      if (!this.disposed && version === this.version && this.loads.isCurrent(generation)) this.patch({ stale: true, gone, error: gone ? AGENT_GONE_MESSAGE : (error as Error).message });
     } finally {
       this.pending = false;
       if (this.dirty && !this.disposed) void this.refresh();

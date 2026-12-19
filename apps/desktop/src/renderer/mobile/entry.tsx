@@ -4,15 +4,17 @@
 // It renders the same App as the desktop, forced to the mobile layout, over
 // the gateway bridge once this phone is paired with a Mac and over the
 // read-only demo bridge until then (KAI-094 lane D, native-session.ts).
+import { LucideProvider } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { defaultLabel, IndexedDbDeviceStore, type DeviceStore } from "@kairos/remote-web/client";
 import "../styles.js";
 import { migrateLegacyMobileTheme } from "../theme/appearance-sync.js";
 import { appearancePrefs } from "../theme/appearance-prefs.js";
-import "../theme/appearance-boot.js"; // KAI-161: full Appearance (theme, background, highlight, accent, opaque) before first paint
+import "../theme/appearance-boot.js"; // KAI-161: the shared Appearance before first paint
 import { NativeSession, type DeepLinkSource } from "./native-session.js";
 import { NativeRoot } from "./NativeRoot.js";
+import { TooltipProvider } from "../ui/index.js";
 import { trackVisualViewport } from "./viewport.js";
 
 migrateLegacyMobileTheme();
@@ -46,4 +48,4 @@ const session = new NativeSession({
 void session.start();
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<NativeRoot session={session} defaultLabel={defaultLabel(navigator.userAgent)} />);
+if (root) createRoot(root).render(<LucideProvider size={14}><TooltipProvider><NativeRoot session={session} defaultLabel={defaultLabel(navigator.userAgent)} /></TooltipProvider></LucideProvider>);

@@ -5,13 +5,15 @@
 // lists artifacts with size, short hash, retention class, provenance, and verification; a hash
 // mismatch or missing blob renders flagged and is never previewed. Links follow in recorded
 // order. Export writes the bundle of what is shown and shows its validation.
+import { RotateCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.js";
 import { type Artifact, type DesignDoc, exportLibrary, type ExportResult, type LibraryLink, type LibraryListing, type LibraryTarget, listLibrary, readArtifact, type Verification } from "../api/library.js";
 import { useWorkbenchIntents } from "../workbench/intents.js";
-import { formatBytes } from "./evidence.js";
+import { formatBytes } from "../format.js";
 import { flagOf, previewMode, provenance, RETENTION_HINTS, scopeLabel, scopeSections, shortHash } from "./library.js";
 import { MarkdownView } from "./MarkdownView.js";
+import { Badge, Banner, Button, IconButton, SegmentedControl, Spinner } from "../ui/index.js";
 
 type ListState = { phase: "loading" } | { phase: "error"; message: string } | { phase: "ready"; listing: LibraryListing };
 type Preview = { phase: "loading" } | { phase: "error"; message: string } | { phase: "ready"; artifact: Artifact; verification: Verification; bytes: Uint8Array | null };
@@ -35,7 +37,7 @@ export function LibraryList(props: { listing: LibraryListing; selected: string |
       {designs.map((d) => (
         <li key={`d:${d.module_id}`}>
           <button type="button" className="lib-row" disabled={props.onOpenDesign === undefined} onClick={() => props.onOpenDesign?.(d)} title={d.path}>
-            <span className="lib-name">{d.name}<span className="lib-chip">{d.module_id}</span></span>
+            <span className="lib-name">{d.name}<Badge>{d.module_id}</Badge></span>
             <span className="lib-meta muted">{d.relative_path}</span>
           </button>
         </li>
@@ -47,7 +49,7 @@ export function LibraryList(props: { listing: LibraryListing; selected: string |
           return (
             <li key={a.id}>
               <button type="button" className={`lib-row${props.selected === a.id ? " selected" : ""}${flag ? " flagged" : ""}`} onClick={() => props.onSelect(a)} title={`${a.relative_path}\nsha256 ${a.hash}`}>
-                <span className="lib-name">{a.label ?? a.relative_path}{a.doc_role ? <span className="lib-chip">{a.doc_role}</span> : null}{own !== null && a.origin_task_id === own ? <span className="lib-chip">this task</span> : null}{a.redaction === "redacted" ? <span className="lib-chip warn">redacted</span> : null}</span>
+                <span className="lib-name">{a.label ?? a.relative_path}{a.doc_role ? <Badge>{a.doc_role}</Badge> : null}{own !== null && a.origin_task_id === own ? <Badge>this task</Badge> : null}{a.redaction === "redacted" ? <Badge tone="warning">redacted</Badge> : null}</span>
                 <span className="lib-meta muted">{KIND_NAMES[a.kind]} · {formatBytes(a.size)} · {shortHash(a.hash)} · {a.retention_class}</span>
                 {flag ? <span className="lib-flag" role="alert">{flag}</span> : null}
               </button>
@@ -58,7 +60,7 @@ export function LibraryList(props: { listing: LibraryListing; selected: string |
       {links.length > 0 ? <li key="h:links" className="viewer-ev-heading">Links <span className="muted">{links.length}</span></li> : null}
       {links.map((l: LibraryLink) => (
         <li key={l.id} className="lib-link">
-          <span className="lib-name">{l.label}<span className="lib-chip">{scopeLabel(l)}</span></span>
+          <span className="lib-name">{l.label}<Badge>{scopeLabel(l)}</Badge></span>
           <span className="lib-meta muted" title={l.target}>{l.link_type} · {l.target}</span>
         </li>
       ))}
@@ -82,12 +84,12 @@ export function ArtifactPreview(props: { artifact: Artifact; verification: Verif
   const flag = flagOf({ verification });
   const mode = previewMode(a.media_type);
   let body = null;
-  if (flag !== null) body = <div className="viewer-doc-notice bad" role="alert">{flag}. The library will not show or export these bytes.</div>;
-  else if (bytes === null) body = <div className="viewer-doc-notice">{formatBytes(a.size)} is too large to preview here; use <code>kairos library show {a.id} --content</code>.</div>;
+  if (flag !== null) body = <Banner className="viewer-doc-notice" tone="danger" role="alert">{flag}. The library will not show or export these bytes.</Banner>;
+  else if (bytes === null) body = <Banner className="viewer-doc-notice">{formatBytes(a.size)} is too large to preview here; use <code>kairos library show {a.id} --content</code>.</Banner>;
   else if (mode === "markdown") body = <MarkdownView source={textOf(bytes)} documentPath={a.relative_path} />;
   else if (mode === "image") body = <img className="lib-image" alt={a.label ?? a.relative_path} src={`data:${a.media_type};base64,${base64(bytes)}`} />;
   else if (mode === "text" || mode === "html") body = <pre className="lib-text">{textOf(bytes)}</pre>;
-  else body = <div className="viewer-doc-notice">Binary ({a.media_type}); no preview.</div>;
+  else body = <Banner className="viewer-doc-notice">Binary ({a.media_type}); no preview.</Banner>;
   return (
     <div className="lib-preview">
       <dl className="lib-facts">
@@ -100,7 +102,7 @@ export function ArtifactPreview(props: { artifact: Artifact; verification: Verif
         <dt>Retention</dt><dd>{RETENTION_HINTS[a.retention_class]}</dd>
         <dt>From</dt><dd>{provenance(a)}</dd>
       </dl>
-      {mode === "html" && flag === null && bytes !== null ? <div className="viewer-doc-notice">HTML shows as source here; the canvas renders prototypes.</div> : null}
+      {mode === "html" && flag === null && bytes !== null ? <Banner className="viewer-doc-notice">HTML shows as source here; the canvas renders prototypes.</Banner> : null}
       {body}
     </div>
   );
@@ -110,11 +112,11 @@ export function ArtifactPreview(props: { artifact: Artifact; verification: Verif
 export function ExportSummary(props: { result: ExportResult }) {
   const { bundle, validation } = props.result;
   return (
-    <div className={`viewer-doc-notice${validation.ok ? " lib-ok" : " bad"}`} role="status">
+    <Banner className="viewer-doc-notice" tone={validation.ok ? "success" : "danger"} role="status">
       <div>{validation.ok ? "Exported; the bundle validates clean." : `Exported, but validation found ${validation.errors.length} problem${validation.errors.length === 1 ? "" : "s"}.`}</div>
       <div className="lib-hash">{bundle.path}</div>
       <div>{bundle.files} files, {formatBytes(bundle.bytes)}{bundle.excluded.length ? `; ${bundle.excluded.length} left out (secrets, bad blobs, or links)` : ""}</div>
-    </div>
+    </Banner>
   );
 }
 
@@ -180,26 +182,26 @@ export function LibraryPanel(props: { taskId: string; visible: boolean }) {
     <div className="viewer-doc-panel">
       <div className="viewer-doc-toolbar">
         <span className="viewer-doc-path">{title}</span>
-        <span className="lib-views" role="group" aria-label="Library view">
-          <button type="button" aria-pressed={view === "task"} onClick={() => switchView("task")} title="What this task draws on: its module's design doc and resources, the project-wide ones, and what it committed">Task</button>
-          <button type="button" aria-pressed={view === "project"} disabled={projectId === null} onClick={() => switchView("project")} title="Everything in the project's library">Project</button>
-        </span>
+        <SegmentedControl size="sm" ariaLabel="Library view" value={view} onValueChange={switchView} options={[
+          { value: "task", label: "Task", title: "What this task draws on: its module's design doc and resources, the project-wide ones, and what it committed" },
+          { value: "project", label: "Project", title: "Everything in the project's library", disabled: projectId === null },
+        ]} />
         <span className="spacer" />
-        <button type="button" onClick={runExport} disabled={exported.phase === "running"}>{exported.phase === "running" ? "Exporting…" : "Export"}</button>
-        <button type="button" onClick={load}>Refresh</button>
+        <Button variant="ghost" size="sm" icon={exported.phase === "running" ? <Spinner /> : undefined} onClick={runExport} disabled={exported.phase === "running"}>Export</Button>
+        <IconButton size="sm" label="Refresh library" icon={<RotateCwIcon />} onClick={load} />
       </div>
       {exported.phase === "done" ? <ExportSummary result={exported.result} /> : null}
-      {exported.phase === "error" ? <div className="viewer-doc-notice bad">Export failed: {exported.message}</div> : null}
+      {exported.phase === "error" ? <Banner className="viewer-doc-notice" tone="danger">Export failed: {exported.message}</Banner> : null}
       <div className="lib-split">
         <div className="viewer-doc-scroll lib-left">
           {state.phase === "loading" ? <div className="pane-empty">Loading library…</div> : null}
-          {state.phase === "error" ? <div className="pane-empty"><div><p>Could not read the library</p><p className="muted">{state.message}</p><button type="button" onClick={load}>Retry</button></div></div> : null}
+          {state.phase === "error" ? <div className="pane-empty"><div><p>Could not read the library</p><p className="muted">{state.message}</p><Button size="sm" onClick={load}>Retry</Button></div></div> : null}
           {state.phase === "ready" ? <LibraryList listing={state.listing} selected={selected} onSelect={select} onOpenDesign={openDesign} /> : null}
         </div>
         <div className="viewer-doc-scroll lib-right">
           {preview === null ? <div className="pane-empty">Pick an artifact to see its hash, provenance, and content.</div> : null}
           {preview?.phase === "loading" ? <div className="pane-empty">Reading…</div> : null}
-          {preview?.phase === "error" ? <div className="viewer-doc-notice bad">{preview.message}</div> : null}
+          {preview?.phase === "error" ? <Banner className="viewer-doc-notice" tone="danger">{preview.message}</Banner> : null}
           {preview?.phase === "ready" ? <ArtifactPreview artifact={preview.artifact} verification={preview.verification} bytes={preview.bytes} /> : null}
         </div>
       </div>

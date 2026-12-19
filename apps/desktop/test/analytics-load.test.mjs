@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { errorCode, isRefused, isUnavailable, parseUsageQuery, parseUsageSessions } from "../dist/renderer/api/analytics.js";
+import { errorCode, isRefused, parseUsageQuery, parseUsageSessions } from "../dist/renderer/api/analytics.js";
+import { isMissingService } from "../dist/renderer/service-version.js";
 import { FULL_GROUP_BY, LEGACY_GROUP_BY, SESSIONS_MAX_RANGE_MS, loadAnalyticsInput, sessionToAgent, sessionsWindow } from "../dist/renderer/settings/analytics/load.js";
 import { buildAnalytics } from "../dist/renderer/settings/analytics/model.js";
 import { AnalyticsView, SESSIONS_NOTE, STEPS_NOTE, USAGE_NOTE, emptyInput } from "../dist/renderer/settings/analytics/AnalyticsPage.js";
@@ -65,9 +66,9 @@ const render = (model, range = 7) => renderToStaticMarkup(createElement(Analytic
 test("error codes: unknown methods and relay refusals are unavailable; E_INVALID_ARGUMENT is refused", () => {
   assert.equal(errorCode(Object.assign(new Error("x"), { code: "E_UNKNOWN_TYPE" })), "E_UNKNOWN_TYPE");
   assert.equal(errorCode(new Error("E_IPC_DENIED: usage.sessions is not on the desktop allowlist")), "E_IPC_DENIED");
-  assert.equal(isUnavailable(Object.assign(new Error("x"), { code: "E_UNKNOWN_TYPE" })), true);
-  assert.equal(isUnavailable(Object.assign(new Error("x"), { code: "E_IPC_DENIED" })), true);
-  assert.equal(isUnavailable(Object.assign(new Error("x"), { code: "E_NOT_READY" })), false);
+  assert.equal(isMissingService(Object.assign(new Error("x"), { code: "E_UNKNOWN_TYPE" })), true);
+  assert.equal(isMissingService(Object.assign(new Error("x"), { code: "E_IPC_DENIED" })), true);
+  assert.equal(isMissingService(Object.assign(new Error("x"), { code: "E_NOT_READY" })), false);
   assert.equal(isRefused(refused()), true);
 });
 

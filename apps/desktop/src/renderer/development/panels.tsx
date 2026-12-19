@@ -12,15 +12,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { DEVELOPMENT_PHASES, OUTSIDE_PROCESS_TITLE, PHASE_TITLES, UNPHASED_TITLE } from "@kairos/domain/development";
 import { useBridge } from "../bridge.js";
+import { Button } from "../ui/index.js";
 import { getGuideline, type MapEdge, type MapGhost, type MapTask, type ProjectMapResponse } from "../api/development.js";
-import { statusLabel } from "../queue/queue-view.js";
+import { statusLabel, taskStatusTone } from "../queue/queue-view.js";
 import { MarkdownView } from "../viewers/MarkdownView.js";
 import { useWorkbenchIntents } from "../workbench/intents.js";
 import type { HostPanelProps } from "../workbench/panel-props.js";
 import type { PanelParams } from "../workbench/panels.js";
 import { useWorkbenchServices } from "../workbench/services.js";
 import { requestReveal } from "./context.js";
-import { developmentFor, useDevelopment, isUnavailable } from "./model.js";
+import { developmentFor, useDevelopment } from "./model.js";
+import { isMissingService } from "../service-version.js";
 
 export function GuidelinePanel(props: HostPanelProps<Extract<PanelParams, { kind: "guideline" }>>) {
   const bridge = useBridge();
@@ -31,7 +33,7 @@ export function GuidelinePanel(props: HostPanelProps<Extract<PanelParams, { kind
     let live = true;
     getGuideline(bridge, name).then(
       (g) => { if (live) setRead({ name, value: { text: g.text, path: g.path } }); },
-      (e: unknown) => { if (live) setRead({ name, value: { error: isUnavailable(e) ? "The coordinator does not offer planning guidelines yet." : String((e as Error)?.message ?? e) } }); },
+      (e: unknown) => { if (live) setRead({ name, value: { error: isMissingService(e) ? "Planning guidelines need the updated Kairos service." : String((e as Error)?.message ?? e) } }); },
     );
     return () => { live = false; };
   }, [bridge, name]);
@@ -41,7 +43,7 @@ export function GuidelinePanel(props: HostPanelProps<Extract<PanelParams, { kind
       <div className="viewer-doc-toolbar">
         <span className="viewer-doc-path" title={state !== null && "path" in state ? state.path : name}><span className="muted">Guideline /</span> {name}</span>
         <span className="spacer" />
-        <span className="dev-readonly" title="This build owns this document. Project-specific contracts can be edited in the Process view.">Bundled · read-only</span>
+        <span className="dev-caption" title="This build owns this document. Project-specific contracts can be edited in the Process view.">Bundled · read-only</span>
       </div>
       <div className="viewer-doc-scroll">
         {state === null ? <div className="pane-empty">Loading {name}…</div>
@@ -125,15 +127,15 @@ export function ProjectMapView(props: { map: ProjectMapResponse; onTask: (id: st
   return (
     <svg className="dev-map" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} role="img" aria-label="Project map">
       <defs><marker id="dev-map-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" className="dev-map-arrowhead" /></marker></defs>
-      {layout.columns.map((title, i) => <text key={title} className="dev-map-column" x={i * (W + MAP_NODE.columnGap)} y={16}>{title.toUpperCase()}</text>)}
+      {layout.columns.map((title, i) => <text key={title} className="dev-map-column" x={i * (W + MAP_NODE.columnGap)} y={16}>{title}</text>)}
       {layout.edges.map((e, i) => <path key={i} className="dev-map-edge" d={path(e.from, e.to)} markerEnd="url(#dev-map-arrow)" />)}
       {layout.nodes.map((n) => (
         <g key={n.id} className={`dev-map-node${n.ghost ? " ghost" : ""}`} transform={`translate(${n.x} ${n.y})`} role={n.ghost ? undefined : "button"} tabIndex={n.ghost ? undefined : 0}
           onClick={() => { if (!n.ghost) props.onTask(n.id); }} onKeyDown={(e) => { if (!n.ghost && (e.key === "Enter" || e.key === " ")) props.onTask(n.id); }}>
           <title>{n.ghost ? `Planned work no task covers yet: ${n.title}` : `${n.id}: ${n.title}${n.status !== null ? ` · ${statusLabel(n.status)}` : ""}`}</title>
           <rect width={W} height={H} rx={9} />
-          {n.ghost ? null : <circle className={`dev-map-status status-${n.status ?? "backlog"}`} cx={14} cy={H / 2} r={4} />}
-          <text className="dev-map-key" x={n.ghost ? 12 : 26} y={17}>{n.ghost ? "planned" : n.id}{n.agents > 0 ? ` · ◉ ${n.agents}` : ""}</text>
+          {n.ghost ? null : <circle className="dev-map-status" data-tone={taskStatusTone(n.status ?? "backlog")} cx={14} cy={H / 2} r={4} />}
+          <text className="dev-map-key" x={n.ghost ? 12 : 26} y={17}>{n.ghost ? "planned" : n.id}{n.agents > 0 ? ` · ${n.agents} ${n.agents === 1 ? "agent" : "agents"}` : ""}</text>
           <text className="dev-map-title" x={n.ghost ? 12 : 26} y={33}>{n.title.length > 30 ? `${n.title.slice(0, 29)}…` : n.title}</text>
         </g>
       ))}
@@ -173,9 +175,9 @@ export function ProjectMapPanel(_props: HostPanelProps<Extract<PanelParams, { ki
         <span className="dev-caption">Tasks, dependencies, and planned work</span>
         <span className="spacer" />
         {map !== null && snap.projectId !== null ? (
-          <button type="button" onClick={() => (intents.openEditor ?? intents.openDocument)({ kind: "project", project_id: snap.projectId! }, "project-map.html")}>Open source</button>
+          <Button variant="ghost" size="sm" onClick={() => (intents.openEditor ?? intents.openDocument)({ kind: "project", project_id: snap.projectId! }, "project-map.html")}>Open source</Button>
         ) : null}
-        <button type="button" disabled={building || snap.projectId === null} onClick={build}>{building ? "Building…" : "Rebuild"}</button>
+        <Button size="sm" disabled={building || snap.projectId === null} onClick={build}>{building ? "Building…" : "Rebuild"}</Button>
       </div>
       <div className="viewer-doc-scroll dev-map-scroll">
         {snap.projectId === null ? <div className="pane-empty">Choose a project in the queue.</div>

@@ -169,10 +169,10 @@ test("list rows read kind and phase, then period, start time, and trigger", () =
 
 test("errors become sentences", () => {
   const coded = (code, message) => Object.assign(new Error(message), { code });
-  assert.match(reportErrorText(coded("E_UNKNOWN_TYPE", "report.list")), /no reports/);
+  assert.equal(reportErrorText(coded("E_UNKNOWN_TYPE", "report.list")), "Reports need the updated Kairos service.");
   assert.match(reportErrorText(coded("E_ROLE_FORBIDDEN", "no")), /cannot change reports/);
-  assert.match(reportErrorText(coded("E_IPC_DENIED", "report.list is not on the desktop allowlist")), /does not pass report requests/);
-  assert.equal(reportErrorText(coded("E_INVALID_ARGUMENT", "period may cover at most 366 days")), "kairosd refused the request: period may cover at most 366 days");
+  assert.equal(reportErrorText(coded("E_IPC_DENIED", "report.list is not on the desktop allowlist")), "Reports need the updated Kairos service.");
+  assert.equal(reportErrorText(coded("E_INVALID_ARGUMENT", "period may cover at most 366 days")), "The Kairos service refused the request: period may cover at most 366 days");
   assert.equal(reportErrorText(new Error("boom")), "boom");
   assert.equal(reportErrorText("plain"), "plain");
 });

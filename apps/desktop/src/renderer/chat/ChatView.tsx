@@ -1,20 +1,25 @@
 // KAI-299: the Chat view of an agent (Settings › Appearance › Agent view › Chat). It shows the turns
 // terminal-chat.ts reads from the agent's terminal: the person's messages as bubbles, the agent's
 // replies as reading text in the chosen font, size, and line spacing (chat-prefs.ts), never the
-// commands it ran. Below them, the agent's working line, an open permission prompt as a card whose
-// options answer it, and the composer: a rounded box without the CLI's ">" and an up-arrow send
-// button that becomes Stop (Esc) while the agent works. Return sends, Shift+Return adds a line.
-// Sending goes through TerminalViewHandle.sendMessage (agent-message.ts), as the phone's prompt line.
-// Prototype: apps/desktop/prototypes/agent-chat-view.html (class names match chat.css).
-import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+// commands it ran. Below them, the agent's working line, an open permission prompt as a warning
+// Banner whose buttons answer it, and the composer: a TextArea with the Send button inside its
+// corner, which becomes Stop while the agent works and nothing is typed. Return sends, Shift+Return
+// adds a line. Sending goes through TerminalViewHandle.sendMessage (agent-message.ts), as the
+// phone's prompt line. Built from the design system (ui/); chat.css only arranges it.
+import { Fragment, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ApprovalDialog } from "@kairos/domain/approval-dialog";
-import { IconArrowUp, IconCopy, IconStopSquare } from "../queue/icons.js";
+import { ArrowUpIcon, SquareIcon } from "lucide-react";
+import { CopyButton } from "../CopyButton.js";
 import type { EarlierState } from "../TerminalView.js";
+
 import { chatText, type ChatEntry, type ChatLine, type ChatRun, type ChatTranscript } from "../terminal-chat.js";
+import { composing } from "../commands/keyboard.js";
+import { Banner, Button, IconButton, Spinner, TextArea, VisuallyHidden, cx } from "../ui/index.js";
 
 const LIST_ITEM = /^([-*•◦▪‣]|\d{1,3}[.)])\s+/u;
-/** The composer grows with its text up to this height, then scrolls. */
+/** The composer grows with its text up to this height, or this share of the view when that is less, then scrolls. */
 const COMPOSER_MAX_PX = 200;
+const COMPOSER_MAX_SHARE = 0.4;
 /** Within this many pixels of the end, the log follows new text. */
 const PIN_SLACK = 24;
 
@@ -53,7 +58,9 @@ export function ReplyBody(props: { lines: readonly ChatLine[] }): ReactNode {
       const block: string[] = [];
       while (i < lines.length && lines[i]!.mono) { block.push(lines[i]!.text); i += 1; }
       i -= 1;
-      out.push(<pre key={i}>{block.join("\n")}</pre>);
+      // The block's shared indent is the terminal's layout, not part of the code.
+      const lead = Math.min(...block.filter((t) => t.trim() !== "").map((t) => t.length - t.trimStart().length));
+      out.push(<pre key={i}>{block.map((t) => t.slice(lead)).join("\n")}</pre>);
       continue;
     }
     const item = LIST_ITEM.exec(line.text);
@@ -72,31 +79,47 @@ export function ReplyBody(props: { lines: readonly ChatLine[] }): ReactNode {
   return out;
 }
 
-function CopyButton(props: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button type="button" className="chat-copy" title={done ? "Copied" : "Copy"} aria-label="Copy message"
-      onClick={() => { void navigator.clipboard?.writeText(props.text).then(() => { setDone(true); setTimeout(() => setDone(false), 1200); }, () => undefined); }}>
-      <IconCopy /> {done ? "Copied" : null}
-    </button>
-  );
-}
+/** An option label longer than this may be cut at a narrow width, so its button gets a tooltip. */
+const LONG_OPTION = 28;
 
 function Entry(props: { entry: ChatEntry; agentName: string; showName: boolean }) {
   const { entry } = props;
   if (entry.role === "user") return <div className="chat-user">{chatText(entry)}</div>;
   return (
     <div className="chat-agent">
-      {props.showName ? <div className="chat-who"><span className="chat-who-dot" aria-hidden="true" />{props.agentName}</div> : null}
+      {/* The pane already names the agent; screen readers hear who speaks when the speaker changes. */}
+      {props.showName ? <VisuallyHidden>{props.agentName}:</VisuallyHidden> : null}
       <ReplyBody lines={entry.lines} />
-      <div className="chat-agent-tools"><CopyButton text={chatText(entry)} /></div>
+      <div className="chat-agent-tools"><CopyButton variant="ghost" size="sm" flush iconOnly text={chatText(entry)} /></div>
     </div>
+  );
+}
+
+/** An open permission prompt: what the agent asks, in its own words, and the provider's answers under it. */
+function Permission(props: { dialog: ApprovalDialog; agentName: string; canAnswer: boolean; onOption: (n: number) => void }) {
+  const { dialog } = props;
+  const detail = dialog.detail.filter((line) => line.trim() !== "");
+  return (
+    <Banner tone="warning" className="chat-ask" role="group" aria-label="Permission request">
+      <div className="chat-ask-title">{props.agentName} is asking for permission</div>
+      {detail.length > 0 ? <div className="chat-ask-detail">{detail.join("\n")}</div> : null}
+      {/* Under the text rather than in the Banner's actions: the answers can be long sentences. */}
+      <div className="chat-ask-options">
+        {dialog.options.map((option, i) => (
+          // The one-time yes is the default answer; the numbers are the keys the terminal prompt takes.
+          <Button key={i} size="sm" variant={i === dialog.once ? "primary" : "secondary"} className="chat-ask-option" disabled={!props.canAnswer} onClick={() => props.onOption(i + 1)}
+            {...(option.length > LONG_OPTION ? { tooltip: option } : {})}>
+            {i + 1}. {option}
+          </Button>
+        ))}
+      </div>
+    </Banner>
   );
 }
 
 export type ChatViewProps = {
   transcript: ChatTranscript;
-  /** The agent's name over its replies ("Claude", "Codex", …). */
+  /** The agent's name ("Claude", "Codex", …): the composer's placeholder, the permission prompt, and screen readers. */
   agentName: string;
   /** An open permission prompt, from the screen (@kairos/domain/approval-dialog). */
   dialog: ApprovalDialog | null;
@@ -110,7 +133,7 @@ export type ChatViewProps = {
   onOption: (n: number) => void;
   /** Interrupts the agent (Esc). */
   onStop: () => void;
-  /** A first-time hint when nothing has been said yet. */
+  /** Shown when nothing has been said yet. */
   empty?: string;
   /** Mounted text in the composer (kept by the host across mode switches). */
   draft: string;
@@ -132,8 +155,11 @@ export type ChatViewProps = {
 export function ChatView(props: ChatViewProps) {
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Whether the last Stop came from the keyboard (a click's detail counts its presses; a key press sends 0).
+  const stopByKey = useRef(false);
   const pinned = useRef(true);
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
   const { transcript, dialog, working } = props;
   const readOnly = props.composer === false;
   const earlier = props.earlier ?? null;
@@ -156,19 +182,31 @@ export function ChatView(props: ChatViewProps) {
     if (log !== null) pinned.current = log.scrollTop + log.clientHeight >= log.scrollHeight - PIN_SLACK;
   };
 
-  // The composer grows with its text.
+  // The composer grows with its text. Its height counts the border (box-sizing: border-box), so one
+  // line never scrolls. Empty, it is one row: a placeholder that wraps in a narrow pane does not grow it.
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (el === null) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(COMPOSER_MAX_PX, el.scrollHeight)}px`;
+    if (props.draft === "") return;
+    const view = el.closest<HTMLElement>(".chat")?.clientHeight ?? 0;
+    const max = view > 0 ? Math.min(COMPOSER_MAX_PX, Math.max(el.offsetHeight, view * COMPOSER_MAX_SHARE)) : COMPOSER_MAX_PX;
+    el.style.height = `${Math.min(max, el.scrollHeight + el.offsetHeight - el.clientHeight)}px`;
   }, [props.draft]);
 
   const text = props.draft.trim();
   const stop = working !== null && text === "" && dialog === null;
   const send = () => {
     if (!props.canSend) return;
-    if (stop) { props.onStop(); return; }
+    if (stop) {
+      // Stop becomes a Send that is off while the field is empty, which would drop a keyboard user's
+      // focus: the field takes it. A tap or click leaves focus alone (no keyboard pops up on a phone).
+      const keyboard = stopByKey.current;
+      stopByKey.current = false;
+      props.onStop();
+      if (keyboard) inputRef.current?.focus();
+      return;
+    }
     if (text === "") return;
     const refused = props.onSend(text);
     if (refused !== null) { setError(refused); return; }
@@ -177,56 +215,64 @@ export function ChatView(props: ChatViewProps) {
     props.onDraft("");
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    // WebKit reports the Return that commits an input method's text with keyCode 229 and isComposing false.
+    if (composing(event.nativeEvent)) return;
+    // Escape stops the agent's turn, as the Stop button's tooltip says; the draft stays.
+    if (event.key === "Escape" && working !== null && dialog === null && props.canSend) {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onStop();
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     if (text !== "") send();
   };
 
   const entries = transcript.entries;
   return (
-    <div className={`chat${props.compact === true ? " compact" : ""}`} style={props.style}>
+    <div className={cx("chat", props.compact === true && "compact")} style={props.style}>
       <div ref={logRef} className="chat-log" onScroll={onScroll} onTouchMove={props.onUserScroll} onWheel={props.onUserScroll} role="log" aria-label="Conversation" aria-live="polite">
         <div className="chat-column">
+          {/* KAI-158: an agent on the alternate screen keeps its earlier messages in the terminal's scrollback. */}
           {earlier !== null ? (
-            <button type="button" className="chat-earlier" disabled={earlier === "loading"}
+            <Button size="sm" className="chat-earlier" disabled={earlier === "loading"}
               onClick={() => { asked.current = logRef.current?.scrollHeight ?? null; props.onEarlier?.(); }}>
               {earlier === "loading" ? "Loading earlier messages…" : "Show earlier messages"}
-            </button>
+            </Button>
           ) : null}
-          {entries.length === 0 && working === null && dialog === null ? <p className="chat-empty">{props.empty ?? "Nothing said yet. Messages you send and the agent's replies show here; its commands stay in Terminal."}</p> : null}
+          {entries.length === 0 && working === null && dialog === null ? <p className="chat-empty">{props.empty ?? "No messages yet. The agent's commands and their output are in Terminal."}</p> : null}
           {entries.map((entry, i) => (
             <Entry key={entry.key} entry={entry} agentName={props.agentName} showName={entry.role === "agent" && entries[i - 1]?.role !== "agent"} />
           ))}
-          {dialog !== null ? (
-            <div className="chat-ask" role="group" aria-label="Permission request">
-              <div className="chat-ask-title">The agent is asking for permission</div>
-              {dialog.detail.length > 0 ? <div className="chat-ask-detail">{dialog.detail.join("\n")}</div> : null}
-              <div className="chat-ask-options">
-                {dialog.options.map((option, i) => (
-                  <button key={i} type="button" className={i === dialog.once ? "primary" : undefined} disabled={!props.canSend || readOnly} onClick={() => props.onOption(i + 1)}>
-                    {i + 1}. {option}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
+          {dialog !== null ? <Permission dialog={dialog} agentName={props.agentName} canAnswer={props.canSend && !readOnly} onOption={props.onOption} /> : null}
+          {/* The CLI's own line ("Cogitating… · 12s") changes every second, so it is hidden from the log's
+              announcements; the status below says once that the agent is working. */}
+
           {working !== null && dialog === null ? (
-            <div className="chat-working" aria-label="Agent working"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{working}</div>
+            <div className="chat-working" aria-hidden="true"><Spinner />{working}</div>
           ) : null}
         </div>
       </div>
+      <VisuallyHidden role="status">{working !== null && dialog === null ? `${props.agentName} is working` : ""}</VisuallyHidden>
+      {/* KAI-158: below Operate the phone reads the chat and has no composer. */}
       {readOnly ? null : <div className="chat-dock">
         <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-          <textarea ref={inputRef} rows={1} value={props.draft} disabled={!props.canSend} spellCheck enterKeyHint="send"
-            placeholder={props.canSend ? props.placeholder ?? "Message the agent" : "The session ended"} aria-label="Message the agent"
+          <TextArea ref={inputRef} rows={1} value={props.draft} disabled={!props.canSend} spellCheck enterKeyHint="send"
+            placeholder={props.canSend ? props.placeholder ?? `Message ${props.agentName}` : "The session ended"} aria-label={`Message ${props.agentName}`}
+            {...(error !== null ? { "aria-invalid": true, "aria-describedby": errorId } : {})}
+
             onChange={(e) => { setError(null); props.onDraft(e.target.value); }} onKeyDown={onKeyDown} />
-          <button type="submit" className={`chat-send${stop ? " stop" : ""}`} disabled={!props.canSend || (!stop && text === "")}
-            aria-label={stop ? "Stop the agent" : "Send"} title={stop ? "Stop (Esc)" : "Send (Return)"}>
-            {stop ? <IconStopSquare size={12} /> : <IconArrowUp size={16} />}
-          </button>
+          {stop ? (
+            <IconButton type="submit" variant="secondary" size="sm" className="chat-send" label="Stop this turn" tooltip="Stop this turn (Esc)" icon={<SquareIcon fill="currentColor" />} disabled={!props.canSend}
+              onClick={(e) => { stopByKey.current = e.detail === 0; }} />
+          ) : (
+            <IconButton type="submit" variant="primary" size="sm" className="chat-send" label="Send" tooltip="Send (Return)" icon={<ArrowUpIcon />} disabled={!props.canSend || text === ""} />
+          )}
         </form>
-        {error !== null ? <div className="chat-error" role="alert">{error}</div> : null}
+        {error !== null ? <div className="chat-error" id={errorId} role="alert">{error}</div> : null}
       </div>}
+
     </div>
   );
 }

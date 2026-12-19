@@ -1,75 +1,66 @@
 // The Remote access panel (KAI-094 strategy section 4.1): the saved-intent
-// switch and its live line, the setup checklist with one fix per failed row,
+// switch and its live line, the setup checklist (one line when every check
+// passes, else a row per failed or running check, each failed row with its fix),
 // the once-only Certificate Transparency notice, paired devices, and the
 // collapsed advanced settings. It polls `remote.status` every 5 s only while
 // it is mounted (RemoteStore.watch).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNow } from "../hooks.js";
+import { Banner, Button, ConfirmStrip, Disclosure, Field, PageHeader, Select, Spinner, StatusDot, Switch, TextInput, useFocusReturn, usePageEscape } from "../ui/index.js";
+import { copyText } from "../clipboard.js";
+import { CopyButton } from "../CopyButton.js";
 import { PairModal } from "./PairModal.js";
-import { ACCESS_LABEL, ago, deviceMeta, displayChecks, liveLine } from "./format.js";
+import { ACCESS_LABEL, checkedLine, deviceMeta, displayChecks, liveLine } from "./format.js";
 import { activeDevices, type RemoteStore, type RemoteView } from "./store.js";
 import type { Access, Check, Fix } from "./types.js";
 import { remoteHost } from "@kairos/domain/host";
 
 export type ProjectRef = { project_id: string; name: string };
 
-const CHECK_ICON: Record<Check["state"], string> = { ok: "✓", fail: "✕", pending: "…", skipped: "–" };
-const CHECK_WORD: Record<Check["state"], string> = { ok: "passed", fail: "failed", pending: "checking", skipped: "skipped" };
 
 export const CT_NOTICE =
   `Turning on HTTPS certificates publishes this ${remoteHost()}'s tailnet name (for example mac.tailnet.ts.net) in public Certificate Transparency logs. Your files and traffic stay private.`;
+
+/** The tailnet sharing switch's description, shown while it is on. */
+export const SHARING_WARNING = `Anyone you share this ${remoteHost()} with on Tailscale can pair a device if they see a code.`;
+
+/** The live line's mark: a spinner while it starts or stops, warning when degraded (the user has to act), none otherwise. */
+function LiveMark(props: { tone: ReturnType<typeof liveLine>["tone"] }) {
+  return props.tone === "busy" ? <Spinner /> : props.tone === "degraded" ? <StatusDot tone="warning" /> : null;
+}
 
 export function useRemoteView(store: RemoteStore): RemoteView {
   return useSyncExternalStore((notify) => store.subscribe(notify), () => store.current, () => store.current);
 }
 
-/** Copies text with the async clipboard, falling back to a hidden textarea for older webviews. */
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    if (globalThis.navigator?.clipboard !== undefined) {
-      await globalThis.navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall through to the legacy path.
-  }
-  if (typeof document === "undefined") return false;
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.className = "offscreen";
-  document.body.appendChild(area);
-  area.select();
-  const ok = document.execCommand("copy");
-  area.remove();
-  return ok;
-}
-
 function FixControl(props: { fix: Fix; onOpen: (target: string) => void; onAction: (action: string) => void }) {
   const { fix } = props;
-  const [copied, setCopied] = useState(false);
   if (fix.kind === "copy_command") {
     return (
       <span className="fix">
         <code>{fix.value}</code>
-        <button onClick={() => void copyText(fix.value).then(setCopied)}>{copied ? "Copied" : fix.label}</button>
+        <CopyButton size="sm" text={fix.value} label={fix.label} />
       </span>
     );
   }
-  if (fix.kind === "action") {
-    return <span className="fix"><button className="primary" onClick={() => props.onAction(fix.value)}>{fix.label}</button></span>;
-  }
-  return <span className="fix"><button className="primary" onClick={() => props.onOpen(fix.value)}>{fix.label}</button></span>;
+  return <span className="fix"><Button size="sm" onClick={() => (fix.kind === "action" ? props.onAction(fix.value) : props.onOpen(fix.value))}>{fix.label}</Button></span>;
 }
 
+/**
+ * The checks that need a look: a row per failed or running check, the failed one with its fix.
+ * Passed checks are counted in the line under it (checkedLine); checks skipped after a failure
+ * run again once it is fixed.
+ */
 export function Checklist(props: { checks: Check[]; onOpen: (target: string) => void; onAction: (action: string) => void }) {
   const rows = displayChecks(props.checks);
   if (rows.length === 0) return <div className="remote-empty">Not checked yet.</div>;
+  const open = rows.filter((check) => check.state === "fail" || check.state === "pending");
+  if (open.length === 0) return null;
   return (
     <ul className="remote-checklist">
-      {rows.map((check) => (
-        <li key={check.id} className={`remote-check ${check.state}`} data-check={check.id} data-state={check.state}>
-          <span className="icon" aria-label={CHECK_WORD[check.state]} title={CHECK_WORD[check.state]}>{CHECK_ICON[check.state]}</span>
+      {open.map((check) => (
+        <li key={check.id} className="remote-check" data-check={check.id} data-state={check.state}>
+          {check.state === "pending" ? <Spinner label="checking" /> : <StatusDot tone="warning" label="failed" />}
           <span className="summary">{check.summary}</span>
           {check.state === "fail" && check.fix !== null ? <FixControl fix={check.fix} onOpen={props.onOpen} onAction={props.onAction} /> : <span />}
         </li>
@@ -86,6 +77,13 @@ export function RemotePanel(props: {
   initial?: { advancedOpen?: boolean; enableRequested?: boolean; pairOpen?: boolean };
 }) {
   const { store } = props;
+  useFocusReturn();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const onClose = props.onClose;
+  // Opening the page is the user's act, so it takes focus (as Schedule and the task map do): Escape
+  // then closes it even when it was opened from the title bar's pill.
+  useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
+  usePageEscape(() => rootRef.current, () => onClose?.());
   const view = useRemoteView(store);
   const now = useNow(30_000);
   const [advancedOpen, setAdvancedOpen] = useState(props.initial?.advancedOpen ?? false);
@@ -116,23 +114,18 @@ export function RemotePanel(props: {
     }
   };
 
-  const header = (
-    <div className="header remote-header">
-      <h2>Remote access</h2>
-      {props.onClose !== undefined ? <button onClick={props.onClose}>Close</button> : null}
-    </div>
-  );
+  const header = <PageHeader className="remote-header" title="Remote access" {...(props.onClose !== undefined ? { onBack: props.onClose } : {})} />;
 
   if (view.phase === "unsupported") {
-    return <div className="pane">{header}<div className="remote-panel muted">This Kairos coordinator does not offer remote access yet.</div></div>;
+    return <div className="pane remote-page" ref={rootRef} tabIndex={-1}>{header}<div className="remote-panel muted">Remote access needs the updated Kairos service.</div></div>;
   }
   const status = view.status;
   if (status === null) {
     return (
-      <div className="pane">
+      <div className="pane remote-page" ref={rootRef} tabIndex={-1}>
         {header}
         <div className="remote-panel">
-          {view.phase === "failed" ? <div className="banner bad">Remote access status unavailable: {view.error} <button onClick={() => void store.refresh()}>Retry</button></div> : <div className="muted">Loading…</div>}
+          {view.phase === "failed" ? <Banner tone="danger" actions={<Button size="sm" onClick={() => void store.refresh()}>Retry</Button>}>Remote access status unavailable: {view.error}</Banner> : <div className="muted">Loading…</div>}
         </div>
       </div>
     );
@@ -158,38 +151,32 @@ export function RemotePanel(props: {
   };
 
   return (
-    <div className="pane">
+    <div className="pane remote-page" ref={rootRef} tabIndex={-1}>
       {header}
       <div className="remote-panel">
         <section className="remote-section">
           <div className="remote-switch-row">
-            <button
-              className="remote-switch"
-              role="switch"
-              aria-checked={status.enabled}
-              aria-label="Allow my tailnet devices to reach Kairos"
-              disabled={view.saving}
-              onClick={toggle}
-            />
-            <span>Allow my tailnet devices to reach Kairos</span>
+            <Switch checked={status.enabled} onCheckedChange={toggle} disabled={view.saving} label="Allow my tailnet devices to reach Kairos" />
             {view.saving ? <span className="muted">Saving…</span> : null}
           </div>
-          <div className={`remote-live ${live.tone}`} data-tone={live.tone}>
-            {live.url !== null ? <>On · <a href={live.url} onClick={(e) => { e.preventDefault(); void copyText(live.url!); }} title="Click to copy">{live.url}</a></> : live.text}
-          </div>
-          {view.error !== null ? <div className="mark-error">{view.error}</div> : null}
+          {/* Off says nothing the switch does not; on shows the address. */}
+          {live.tone === "off" ? null : <div className="remote-live" data-tone={live.tone}>
+            <LiveMark tone={live.tone} />
+            {live.url !== null ? <a href={live.url} onClick={(e) => { e.preventDefault(); void copyText(live.url!); }} title="Click to copy">{live.url}</a> : live.text}
+          </div>}
+          {view.error !== null ? <div className="remote-error">{view.error}</div> : null}
         </section>
 
         {showNotice ? (
-          <section className="remote-section remote-notice" data-notice="ct">
+          <section className="remote-section remote-ct-notice" data-notice="ct">
             <p>{CT_NOTICE}</p>
             {status.enabled ? (
-              <button className="primary" disabled={view.saving} onClick={() => void store.configure({ ack_ct_notice: true })}>I understand</button>
+              <Button disabled={view.saving} onClick={() => void store.configure({ ack_ct_notice: true })}>I understand</Button>
             ) : (
-              <>
-                <button className="primary" disabled={view.saving} onClick={() => { setEnableRequested(false); void store.configure({ enabled: true, ack_ct_notice: true }); }}>Turn on</button>
-                <button onClick={() => setEnableRequested(false)}>Not now</button>
-              </>
+              <div className="remote-notice-actions">
+                <Button variant="primary" disabled={view.saving} onClick={() => { setEnableRequested(false); void store.configure({ enabled: true, ack_ct_notice: true }); }}>Turn on</Button>
+                <Button variant="ghost" onClick={() => setEnableRequested(false)}>Not now</Button>
+              </div>
             )}
           </section>
         ) : null}
@@ -200,85 +187,92 @@ export function RemotePanel(props: {
           <div className="remote-devices">
             {devices.length === 0 ? <div className="remote-empty">No paired devices yet.</div> : null}
             {devices.map((device) => (
-              <div className="remote-device" key={device.device_id} data-device-id={device.device_id}>
+              <div className="remote-device-row" key={device.device_id} data-device-id={device.device_id}>
                 <div>
                   <span className="label">{device.label}</span>
-                  {device.connected ? <span className="connected">● connected</span> : null}
                   <div className="meta">{deviceMeta(device, props.projects, now)}</div>
                 </div>
                 <div className="remote-device-actions">
-                  <select
+                  <Select
                     aria-label={`Access for ${device.label}`}
                     value={device.access}
                     onChange={(e) => void store.updateDevice(device.device_id, { access: e.target.value as Access })}
                   >
                     {(["observe", "respond", "operate"] as const).map((a) => <option key={a} value={a}>{ACCESS_LABEL[a]}</option>)}
-                  </select>
-                  {confirmRevoke === device.device_id ? (
-                    <button className="danger" onClick={() => { setConfirmRevoke(null); void store.revoke(device.device_id); }}>Confirm revoke</button>
-                  ) : (
-                    <button className="danger" onClick={() => setConfirmRevoke(device.device_id)}>Revoke</button>
-                  )}
+                  </Select>
+                  <Button variant="ghost" size="sm" className="remote-revoke" disabled={confirmRevoke === device.device_id} onClick={() => setConfirmRevoke(device.device_id)}>Revoke</Button>
                 </div>
+                {confirmRevoke === device.device_id ? (
+                  <ConfirmStrip className="remote-confirm" danger action="Revoke"
+                    message={`Revoke ${device.label}? It loses access at once and has to pair again.`}
+                    returnTo={() => rootRef.current?.querySelector<HTMLElement>(`[data-device-id="${CSS.escape(device.device_id)}"] .remote-revoke`)}
+                    onKeep={() => setConfirmRevoke(null)} onConfirm={() => { setConfirmRevoke(null); void store.revoke(device.device_id); }} />
+                ) : null}
               </div>
             ))}
           </div>
           <div className="remote-device-footer">
-            <button
-              className="primary"
+            <Button
+              variant="primary"
               disabled={status.phase !== "on" || !status.enabled}
               title={status.phase === "on" ? undefined : "Remote access must be on and reachable"}
               onClick={() => setPairOpen(true)}
             >
               Pair a device
-            </button>
-            {confirmRevoke === "*" ? (
-              <button className="danger" onClick={() => { setConfirmRevoke(null); void store.revokeAll(); }}>Confirm revoke all</button>
-            ) : (
-              <button className="danger" disabled={devices.length === 0} onClick={() => setConfirmRevoke("*")}>Revoke all</button>
+            </Button>
+            {/* With one device, its own Revoke does the same thing. */}
+            {devices.length < 2 ? null : (
+              <Button variant="ghost" className="remote-revoke-all" disabled={confirmRevoke === "*"} onClick={() => setConfirmRevoke("*")}>Revoke all</Button>
             )}
           </div>
+          {confirmRevoke === "*" ? (
+            <ConfirmStrip className="remote-confirm" danger action="Revoke all"
+              message={`Revoke all ${devices.length} devices? Each loses access at once and has to pair again.`}
+              returnTo={() => rootRef.current?.querySelector<HTMLElement>(".remote-revoke-all")}
+              onKeep={() => setConfirmRevoke(null)} onConfirm={() => { setConfirmRevoke(null); void store.revokeAll(); }} />
+          ) : null}
         </section>
 
         <section className="remote-section">
           <h3>Setup checklist</h3>
           <Checklist checks={status.checks} onOpen={open} onAction={action} />
           <div className="muted remote-checked">
-            Checked {ago(status.checked_at, now)} <button onClick={() => void store.refreshStatus()}>Check again</button>
+            <span>{checkedLine(status.checks, status.checked_at, now)}</span>
+            <Button variant="ghost" size="sm" flush onClick={() => void store.refreshStatus()}>Check again</Button>
           </div>
         </section>
 
         <section className="remote-section">
-          <details className="remote-advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen((e.target as HTMLDetailsElement).open)}>
-            <summary>Advanced</summary>
-            <div className="remote-adv-row">
-              <label htmlFor="remote-port">HTTPS port</label>
-              <input
-                id="remote-port"
-                ref={portField}
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(e) => setPortDraft(e.target.value)}
-              />
-              <button
+          <Disclosure className="remote-advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)} summary="Advanced">
+            <div className="remote-adv-field">
+              <Field label="HTTPS port">
+                {(id, describedBy) => (
+                  <TextInput
+                    id={id}
+                    aria-describedby={describedBy}
+                    ref={portField}
+                    className="remote-port"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={65535}
+                    value={port}
+                    onChange={(e) => setPortDraft(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Button
                 disabled={!portValid || portValue === status.https_port || view.saving}
                 onClick={() => void store.configure({ https_port: portValue }).then(() => setPortDraft(null))}
               >
                 Save
-              </button>
+              </Button>
             </div>
-            <div className="remote-adv-row">
-              <input id="remote-keep-awake" type="checkbox" checked={status.keep_awake} disabled={view.saving} onChange={(e) => void store.configure({ keep_awake: e.target.checked })} />
-              <label htmlFor="remote-keep-awake">Keep this {remoteHost()} awake while remote access is on</label>
-            </div>
-            <div className="remote-adv-row">
-              <input id="remote-others" type="checkbox" checked={!status.owner_only} disabled={view.saving} onChange={(e) => void store.configure({ owner_only: !e.target.checked })} />
-              <label htmlFor="remote-others">Allow other people on my tailnet</label>
-            </div>
-            <div className="remote-adv-warn">Anyone you share this {remoteHost()} with on Tailscale could pair if they see a code.</div>
-          </details>
+            <Switch className="remote-adv-field" checked={status.keep_awake} disabled={view.saving} onCheckedChange={(on) => void store.configure({ keep_awake: on })}
+              label={`Keep this ${remoteHost()} awake while remote access is on`} />
+            <Switch className="remote-adv-field" checked={!status.owner_only} disabled={view.saving} onCheckedChange={(on) => void store.configure({ owner_only: !on })}
+              label="Allow other people on my tailnet" {...(status.owner_only ? {} : { description: SHARING_WARNING })} />
+          </Disclosure>
         </section>
       </div>
       {pairOpen ? <PairModal store={store} projects={props.projects} onClose={() => setPairOpen(false)} /> : null}

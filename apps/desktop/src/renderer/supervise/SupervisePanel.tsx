@@ -30,9 +30,11 @@
 // grid back on the page the user left. The zoomed pane keeps its terminal.
 // KAI-220 (the maintainer, 2026-12-15): each pane has the agent's Pause or Play (agent-run.ts), on its
 // provider glyph (KAI-231), as the first item of its menu, and large in the body of a pane whose agent has ended.
+import { ChevronLeftIcon, EllipsisIcon, SearchIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { formatAge, formatStateAge, formatStatus, joinDisplayParts, statusTone, type StatusTone } from "@kairos/domain/format-status";
 import { useBridge, type KairosBridge } from "../bridge.js";
+import { detectPlatform, formatShortcut, RESERVED_SHORTCUTS } from "../commands/keyboard.js";
 import { RUN_WORD, runAgent, runControl, runFailure, useRunState } from "../agent-run.js"; // KAI-220
 import { RoleBadge, isOrchestrator, roleMenuItems, useRoleDropClass } from "../agent-role.js"; // KAI-236
 import { pausedCause, pausedText } from "../session-end-cause.js";
@@ -44,33 +46,77 @@ import { useMarkViewed } from "../viewed.js";
 import type { ListModel, ListState } from "../load.js";
 import type { QueueAgent } from "../api/tasks.js";
 import { agentTitle } from "../queue/AgentRow.js";
-import { agentDevice, DeviceTag, runsOnText, useThisDeviceLabel } from "../device-origin.js"; // KAI-300
-import { IconChevronDown, IconChevronRight, IconSearch, ProviderGlyph, RunIcon } from "../queue/icons.js";
-import { agentGlyphKey, agentLabel } from "../queue/agent-labels.js";
-import { MenuButton, type MenuItem } from "../queue/Menu.js";
+import { ProviderGlyph, RunIcon } from "../queue/glyphs.js";
+import { agentDevice, runsOnText, useThisDeviceLabel } from "../device-origin.js"; // KAI-300
+import { HostBadge } from "../peer-host.js";
+import { agentGlyphKey, agentLabel, type AgentTaskContext } from "../queue/agent-labels.js";
+import { Button, ConfirmStrip, MenuButton, StatusDot, Tab, TabList, Tabs, focusIsLost, type MenuItem } from "../ui/index.js";
+import { uiTone } from "../mobile/common.js";
+import { NewTaskForm } from "../queue/Sheets.js";
 import type { ControllerSnapshot, WorkbenchController } from "../workbench/controller.js";
+import { useWorkbenchIntents } from "../workbench/intents.js";
 import { useWorkbenchServices } from "../workbench/services.js";
 import { ViewMenu, useViewPrefs } from "../shell/ViewMenu.js";
 import { getLooking, subscribeLooking, type OrchestratorLooking } from "../qchat/model.js";
-import { isLive, lookedAt, settleNav, superviseAgents, superviseScreen, superviseTasks, tileGlance, zoomScreen, type SuperviseLevel, type SuperviseScreen, type SuperviseTile } from "./model.js";
+import { lookedAt, settleNav, superviseAgents, superviseScreen, superviseTasks, tileGlance, zoomScreen, type SuperviseLevel, type SuperviseTile } from "./model.js";
 import {
   PRESET_LABELS, PRESETS, autoLayout, applyDrop, dropCaption, dropTarget, layoutOrder, layoutTree, leafRects, pageKey, reconcile,
   type DropTarget, type PaneLayout, type Rect,
 } from "./layout.js";
-import { otherLiveAgents, resolveFailure, resolveItems, resolveMenu, runResolve, type ResolveMenuProps, type ResolvePlan } from "./resolve.js";
+import { otherLiveAgents, resolveFailure, resolveItems, resolveMenu, runResolve, type ResolvePlan } from "./resolve.js";
 import { resolveSteps } from "./resolve-steps.js";
+import { plural } from "../format.js";
 
 // KAI-296: the steps moved beside the queue's agent rows, which resolve agents too.
 export { resolveSteps };
 
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-
-/** The toolbar's count line: the tasks and agents the multiplexer holds, and how many run. */
-export function screenSummary(screen: SuperviseScreen, tasks: ListState["tasks"]): string {
+/**
+ * The window's status line, across every task whatever the screen shows: how many agents work.
+ * What asks for the user (needs you, ready for review) is the count button before it (nextAsking),
+ * so it is not repeated. Nothing is said when nothing works or asks: the normal case is not marked,
+ * and the agent count is inventory, which nothing in the toolbar acts on.
+ */
+export function workingSummary(tasks: ListState["tasks"]): string {
   // KAI-125: agents that have panes (a resolved agent whose session ended has left).
-  const agents = screen.level === "agents" ? (screen.task === null ? [] : superviseAgents(screen.task)) : superviseTasks(tasks).flatMap(superviseAgents);
-  const counts = [plural(agents.length, "agent", "agents"), `${agents.filter(isLive).length} live`];
-  return joinDisplayParts(screen.level === "agents" ? counts : [plural(screen.total, "task", "tasks"), ...counts]);
+  const working = superviseTasks(tasks).flatMap((task) => superviseAgents(task).filter((agent) => tileGlance({ key: agent.agent_id, task, agent }).tone === "working")).length;
+  return working > 0 ? `${working} working` : "";
+}
+
+function askingParts(needYou: number, toReview: number): string[] {
+  return [...(needYou > 0 ? [`${needYou} need${needYou === 1 ? "s" : ""} you`] : []), ...(toReview > 0 ? [`${toReview} to review`] : [])];
+}
+
+/** Supervise with no agents: the new-task composer for the selected project, or how to get one. */
+function StartWork(props: { bridge: KairosBridge; model: ListModel; list: ListState }) {
+  const project = props.list.projects.find((p) => p.project_id === props.list.selectedProjectId) ?? null;
+  // Each hand-off starts a fresh form: a launch that opens no pane here (no agent, a scheduled start,
+  // another Mac) must not leave the sent prompt in the box.
+  const [sent, setSent] = useState(0);
+  if (project === null) {
+    return <div className="sv-empty"><p className="muted">Create a project to start: choose New project… in the queue's project menu. Each task you describe then gets an agent here.</p></div>;
+  }
+  return (
+    <section className="sv-start" aria-labelledby="sv-start-title">
+      <h2 id="sv-start-title">New task in {project.name}</h2>
+      <NewTaskForm key={`${project.project_id}:${sent}`} inline bridge={props.bridge} model={props.model} projectId={project.project_id} projectName={project.name} onClose={() => setSent((n) => n + 1)} />
+    </section>
+  );
+}
+
+/**
+ * Every agent that asks for the user, in the order the summary button visits them: what needs the
+ * user (a question, an approval, a block, a failure) first, then what is ready for review, each in
+ * queue order. `after` is the agent shown now; the next one follows it, wrapping around.
+ */
+export function nextAsking(tasks: ListState["tasks"], after: string | null): { taskId: string; agentId: string; index: number; count: number; label: string } | null {
+  const all = superviseTasks(tasks).flatMap((task) => superviseAgents(task).map((agent) => ({ task, agent, tone: tileGlance({ key: agent.agent_id, task, agent }).tone })));
+  const needYou = all.filter((a) => a.tone === "needs-you" || a.tone === "error");
+  const toReview = all.filter((a) => a.tone === "review");
+  const asking = [...needYou, ...toReview];
+  if (asking.length === 0) return null;
+  const at = asking.findIndex((a) => a.agent.agent_id === after);
+  const index = (at + 1) % asking.length;
+  return { taskId: asking[index]!.task.task_id, agentId: asking[index]!.agent.agent_id, index, count: asking.length, label: joinDisplayParts(askingParts(needYou.length, toReview.length)) };
 }
 
 function useList(model: ListModel): ListState {
@@ -88,8 +134,8 @@ function useNav(controller: WorkbenchController): ControllerSnapshot {
 }
 
 /**
- * KAI-123: Supervise's place and counts in the window toolbar, right of the
- * mode title. Inside a task: a back button and the task's title first.
+ * KAI-123: Supervise's place in the window toolbar, at its left: inside a task, a back button and
+ * the task's title; while loading or searching, what the screen holds. Nothing at the top level.
  */
 export function SuperviseSummary() {
   const { model, controller } = useWorkbenchServices();
@@ -100,22 +146,53 @@ export function SuperviseSummary() {
   const screen = zoomScreen(superviseScreen(wb.supervise, list.tasks, panesPerPage, wb.superviseSearch, list.stale), wb.superviseZoom, searching);
   const loading = list.phase === "loading" || list.phase === "idle";
   const zoomedAgent = screen.zoomed ? screen.tiles[0]?.agent ?? null : null;
+  // Where the user is: the way back and the task shown, or what the screen holds while loading or
+  // searching. What needs the user, app-wide, is NeedsYou at the toolbar's right.
+  if (screen.level === "agents" && screen.task !== null) {
+    return (
+      <span className="sv-summary">
+        {zoomedAgent !== null ? (
+          <Button variant="ghost" size="sm" className="sv-back" icon={<ChevronLeftIcon />} tooltip="Back to every agent of this task" onClick={() => controller.superviseBack()}>Agents</Button>
+        ) : (
+          <Button variant="ghost" size="sm" className="sv-back" icon={<ChevronLeftIcon />} tooltip="Back to every task's lead agent" onClick={() => controller.superviseBack()}>Tasks</Button>
+        )}
+        {/* A zoomed pane names its agent in its own header, so the toolbar names only the task. */}
+        <span className="sv-task" title={screen.task.title}>{screen.task.title}</span>
+      </span>
+    );
+  }
+  if (!loading && !searching) return null;
   return (
     <span className="sv-summary">
-      {screen.level === "agents" && screen.task !== null ? (
-        <>
-          {zoomedAgent !== null ? (
-            <button type="button" className="sv-back" title="Back to every agent of this task" onClick={() => controller.superviseBack()}>‹ Agents</button>
-          ) : (
-            <button type="button" className="sv-back" title="Back to every task's lead agent" onClick={() => controller.superviseBack()}>‹ Tasks</button>
-          )}
-          <span className="sv-task" title={screen.task.title}>{screen.task.title}</span>
-          {zoomedAgent !== null ? <span className="sv-task sv-zoomed-agent" title={agentTitle(zoomedAgent)}>› {agentTitle(zoomedAgent)}</span> : null}
-        </>
-      ) : null}
-      <span className="sv-counts" role={wb.superviseSearch.query.trim() !== "" ? "status" : undefined}>
-        {loading ? "Loading tasks…" : searching ? plural(screen.total, "matching agent", "matching agents") : screenSummary(screen, list.tasks)}
+      <span className="sv-counts" role={searching ? "status" : undefined}>
+        {loading ? "Loading tasks…" : plural(screen.total, "matching agent")}
       </span>
+    </span>
+  );
+}
+
+/**
+ * The toolbar's status, the same in every mode and at every level, so a count never reads as the
+ * shown task's: what asks for the user, as the button that goes to it (in Supervise, with that
+ * agent open), then how many agents work. Nothing when nothing asks or works.
+ */
+export function NeedsYou() {
+  const { model, controller } = useWorkbenchServices();
+  // The app's intent, not the controller's: it also brings the workbench forward from Settings or Schedule.
+  const intents = useWorkbenchIntents();
+  const list = useList(model);
+  const wb = useNav(controller);
+  if (list.phase === "loading" || list.phase === "idle") return null;
+  const next = nextAsking(list.tasks, wb.focusAgentId);
+  const working = workingSummary(list.tasks);
+  if (next === null && working === "") return null;
+  return (
+    <span className="sv-status">
+      {next !== null ? (
+        <Button variant="ghost" size="sm" className="sv-next" tooltip={`Show the next agent that asks for you, ${next.index + 1} of ${next.count} (${formatShortcut(RESERVED_SHORTCUTS["attention.next"]!, detectPlatform())})`}
+          onClick={() => { intents.setMode("supervise"); controller.superviseShowAgent(next.taskId, next.agentId); }}>{next.label}</Button>
+      ) : null}
+      {working !== "" ? <span className="sv-counts">{working}</span> : null}
     </span>
   );
 }
@@ -137,10 +214,25 @@ export function opensNothing(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("button, input, textarea, select, a, [role='menu'], [role='alertdialog'], [role='dialog']") !== null;
 }
 
-/** The pane header's tooltip: what dragging and double-clicking it do. */
+/**
+ * Whether a press here may start dragging the pane. Controls keep their presses, except the
+ * task's name: it fills the header, so the header would have little left to grab. A drag from
+ * it captures the pointer only once it moves, so a plain click still opens the task.
+ */
+export function pressStartsDrag(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const control = target.closest("button, input, textarea, select, a, [role='menu'], [role='alertdialog']");
+  return control === null || control.classList.contains("sv-tile-open");
+}
+
+/** The task context the queue names an agent with (queue/agent-labels.ts). */
+const taskContext = (task: { title: string; summary?: string | null; agents?: readonly unknown[] }): AgentTaskContext =>
+  ({ title: task.title, summary: task.summary ?? null, agentCount: task.agents?.length ?? 0 });
+
+/** The tooltip on a pane's name: what dragging the header and double-clicking the pane do. */
 export function headTitle(level: SuperviseLevel, canDrag: boolean, zoomed = false): string | undefined {
   const drag = canDrag ? "Drag to move this pane: onto a pane to swap or split it, to a side or corner to change the layout" : null;
-  const open = level === "tasks" ? "Double-click the pane to show this task's agents"
+  const open = level === "tasks" ? "Click the name or double-click the pane to show this task's agents"
     : zoomed ? "Double-click this header to show every agent of the task again"
     : "Double-click the pane to show this agent alone";
   const parts = [drag, open].filter((part): part is string => part !== null);
@@ -148,24 +240,26 @@ export function headTitle(level: SuperviseLevel, canDrag: boolean, zoomed = fals
 }
 
 /**
- * KAI-125: the View menu's section for the Supervise page on screen: the tmux
- * presets (checked when the page follows one) and a reset to queue order.
- * Empty for a page of one pane, which has nothing to arrange.
+ * KAI-125: the View menu's Page layout submenu for the Supervise page on screen: the tmux
+ * presets (checked when the page follows one) and a reset to queue order. The submenu row
+ * names the current layout. None for a page of one pane, which has nothing to arrange.
  */
 export function layoutMenuItems(layout: PaneLayout, ids: readonly string[], set: (layout: PaneLayout) => void): MenuItem[] {
   if (ids.length < 2) return [];
-  return [
-    { kind: "separator" },
-    { kind: "section", label: "Supervise: this page's layout" },
-    ...(layout.preset === "custom" ? [{ kind: "note" as const, label: "Custom: a pane was dropped on another's edge." }] : []),
-    ...PRESETS.map((p): MenuItem => ({ label: PRESET_LABELS[p], checked: p === layout.preset, onSelect: () => set({ preset: p, order: layoutOrder(layout) }) })),
-    // The pane header's tooltip explains dragging; one more line here would clip the menu on a short window.
-    { label: "Reset to queue order", onSelect: () => set(autoLayout(ids)) },
-  ];
+  const custom = layout.preset === "custom";
+  return [{
+    kind: "submenu", label: "Page layout", hint: custom ? "Custom" : PRESET_LABELS[layout.preset],
+    items: [
+      ...(custom ? [{ kind: "note" as const, label: "Custom: a pane was dropped on another's edge." }] : []),
+      ...PRESETS.map((p): MenuItem => ({ kind: "radio", group: "layout", label: PRESET_LABELS[p], checked: p === layout.preset, onSelect: () => set({ preset: p, order: layoutOrder(layout) }) })),
+      { kind: "separator" },
+      { label: "Reset to queue order", onSelect: () => set(autoLayout(ids)) },
+    ],
+  }];
 }
 
 /** KAI-124's View menu with the current Supervise page's layout section (rendered in Supervise mode). */
-export function SuperviseViewMenu() {
+export function SuperviseViewMenu(props: { appItems?: () => MenuItem[] }) {
   const { model, controller } = useWorkbenchServices();
   const list = useList(model);
   const wb = useNav(controller);
@@ -181,7 +275,7 @@ export function SuperviseViewMenu() {
   const key = `${searching ? "search:" : ""}${pageKey(screen.task?.task_id ?? null, screen.page)}`;
   const ids = screen.tiles.map((tile) => tile.key);
   const layout = reconcile(layouts.get(key), ids);
-  return <ViewMenu extraItems={() => layoutMenuItems(layout, ids, (next) => layouts.set(key, next))} />;
+  return <ViewMenu panes extraItems={() => layoutMenuItems(layout, ids, (next) => layouts.set(key, next))} {...(props.appItems !== undefined ? { appItems: props.appItems } : {})} />;
 }
 
 type DragHandlers = {
@@ -190,21 +284,6 @@ type DragHandlers = {
   up: (event: ReactPointerEvent<HTMLElement>) => void;
   cancel: (event: ReactPointerEvent<HTMLElement>) => void;
 };
-
-export function ResolveButton(props: ResolveMenuProps & { name: string; busy: string | null }) {
-  const [primary] = props.plans;
-  if (primary === undefined) return null;
-  const { control } = props;
-  return (
-    <span className="sv-resolve" onPointerDown={(e) => e.stopPropagation()}>
-      <button type="button" className="sv-resolve-main" title={primary.detail} disabled={props.busy !== null} onClick={() => props.onRequest(primary)}>
-        {props.busy ?? primary.label}
-      </button>
-      <MenuButton className="sv-resolve-more" align="end" ariaLabel={`More options for ${props.name}`} title={`More options: ${control === null ? "" : `${control.action} this agent, `}make ${control === null ? "this agent" : "it"} the orchestrator, archive or cancel it, or finish the whole task`} label={<IconChevronDown size={10} />}
-        disabled={props.busy !== null} items={() => resolveItems(props)} />
-    </span>
-  );
-}
 
 /** KAI-165: the Orchestrator's current look, from the window's looking store. */
 function useOrchestratorLooking(): OrchestratorLooking | null {
@@ -252,11 +331,16 @@ function Tile(props: {
   const paused = pausedCause(agent);
   const statusText = control?.note != null ? control.note : paused !== null ? pausedText(paused, now) : status === null ? "status unknown" : formatStateAge(status, now, tile.records);
   const fullStatus = status === null ? statusText : formatStatus(status, now, undefined, tile.records);
-  const minimal = useViewPrefs().supervisePanes === "minimal";
-  // KAI-300: the computer the agent runs on. Minimal: on the state's tooltip and in the strip below. Maximal: beside the status.
-  const device = agentDevice(agent, useThisDeviceLabel());
   const glance = tileGlance(tile, props.stale);
-  const name = agentTitle(agent);
+  // KAI-300: the computer the agent runs on. Another Mac's agent names it beside the state; every state's tooltip names it.
+  const device = agentDevice(agent, useThisDeviceLabel());
+  // An unnamed agent is named as the queue names it: a lone agent by its task's title.
+  const context = taskContext(task);
+  const name = agentTitle(agent, context);
+  // A task's pane shows its lead agent's terminal (KAI-220) but the most urgent state among its agents.
+  // When that state is another agent's and differs from the one shown, the header names that agent.
+  const stateOwner = glance.agent !== null && glance.agent.agent_id !== agent.agent_id
+    && tileGlance({ key: agent.agent_id, task, agent }, props.stale).tone !== glance.tone ? agentTitle(glance.agent, context) : null;
   const agentId = agent.agent_id;
   const notices = useAgentNotices(props.model, agent);
   // KAI-127: the focused tile of a shown multiplexer is the agent the user is looking at.
@@ -272,7 +356,14 @@ function Tile(props: {
   const roleItems = roleMenuItems(props.bridge, props.model, agent as QueueAgent);
   const orchestrates = isOrchestrator(agent as QueueAgent);
   const roleDrop = useRoleDropClass(agentId).trim();
-  const classes = ["sv-tile", roleDrop, props.focused ? "focused" : "", tile.attention > 0 ? "attention" : "", props.orchestrator !== null ? "orchestrator" : "", props.dragging ? "dragging" : ""].filter((c) => c !== "").join(" ");
+  const needsYou = glance.tone === "needs-you" || glance.tone === "error";
+  // Inside a task, the pane's menu does what a double-click on it does: one agent fills the grid, and back.
+  // A pane alone on its page (canDrag false) has nothing to fill.
+  const viewItems: MenuItem[] = props.level !== "agents" ? []
+    : props.zoomed ? [{ label: "Show every agent", onSelect: props.onUnzoom }, { kind: "separator" }]
+    : props.canDrag ? [{ label: "Show alone", onSelect: () => props.onZoom(agentId) }, { kind: "separator" }]
+    : [];
+  const classes = ["sv-tile", roleDrop, props.focused ? "focused" : "", needsYou ? `needs-you tone-${glance.tone}` : "", props.dragging ? "dragging" : ""].filter((c) => c !== "").join(" ");
   const style = props.orchestrator === null ? placeStyle(props.place) : { ...placeStyle(props.place), "--sv-orchestrator": props.orchestrator } as CSSProperties;
   const head = props.canDrag ? {
     onPointerDown: (e: ReactPointerEvent<HTMLElement>) => props.drag.down(tile.key, e),
@@ -298,53 +389,41 @@ function Tile(props: {
         else if (!props.zoomed) props.onZoom(agentId);
         else if (e.target instanceof Element && e.target.closest(".sv-tile-head") !== null) props.onUnzoom();
       }}>
-      {/* Tasks level: the task's open button on its own row, so its title has the tile's width.
-          KAI-231 minimal: the name, the agent count, and one state with its age; the actions sit on the icon below. */}
-      <header className={`sv-tile-head${minimal ? " minimal" : props.level === "tasks" ? " two-rows" : ""}${props.canDrag ? " draggable" : ""}`} {...head}
-        title={headTitle(props.level, props.canDrag, props.zoomed)}>
-        {minimal ? (
-          <>
-            <span className="sv-min-name">{tile.key === task.task_id ? task.title : props.level === "tasks" ? `${task.title} › ${name}` : name}</span>
-            {tile.agentCount !== null ? <span className="sv-count">{plural(tile.agentCount, "agent", "agents")}</span> : null}
-            <span className={`sv-state tone-${glance.tone}`} title={runsOnText(device)}>{control?.note ?? joinDisplayParts([glance.word, ...(glance.since === null ? [] : [formatAge(now - glance.since)])])}</span>
-          </>
-        ) : (
-          <>
-        {props.level === "tasks" ? (
-          <button type="button" className="sv-tile-open" title="Show this task's agents side by side" onClick={() => props.onOpenTask(task.task_id)}>
-            <span className="sv-tile-task">{task.title}</span>
-            <span className="sv-count">{plural(tile.agentCount ?? 0, "agent", "agents")}</span>
-            <IconChevronRight />
+      {/* One row: the agent's icon (its Pause or Play button), the name, the state with its age, and a menu
+          for everything else. At the tasks level the name opens the task's agents. */}
+      {/* The header is the drag handle. Its hint sits on the name, not on the header, where it would
+          also show over the buttons and menu inside it. */}
+      <header className={`sv-tile-head${props.canDrag ? " draggable" : ""}`} {...head}>
+        {control === null ? <span className="sv-glyph" title={joinDisplayParts([name, agentLabel(agent)])}><ProviderGlyph provider={agentGlyphKey(agent)} /></span> : (
+          <button type="button" className={`sv-run sv-run-icon${control.busy ? " busy" : ""}`} disabled={control.busy || control.blocked !== null} aria-busy={control.busy}
+            title={joinDisplayParts([name, agentLabel(agent), control.title])}
+            aria-label={control.busy ? `${control.label} ${name}` : `${RUN_WORD[control.action]} agent ${name}`}
+            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleRun(); }}>
+            <span className="sv-run-glyph"><ProviderGlyph provider={agentGlyphKey(agent)} /></span>
+            <span className="sv-run-action"><RunIcon action={control.action} /></span>
           </button>
-        ) : null}
-        <div className="sv-tile-meta">
-          {props.canDrag ? <span className="sv-grip" aria-hidden="true">⠿</span> : null}
-          {/* The queue row's glyph and CLI label (KAI-104): a Claude run through the generic provider shows Claude's mark. */}
-          <span className="sv-tile-agent" title={joinDisplayParts([name, agentLabel(agent)])}>
-            {/* KAI-231: the glyph is the Pause or Play button, which shows its action on hover, focus, or while it runs. */}
-            {control === null ? <ProviderGlyph provider={agentGlyphKey(agent)} /> : (
-              <button type="button" className={`sv-run sv-run-icon${control.busy ? " busy" : ""}`} disabled={control.busy || control.blocked !== null} aria-busy={control.busy} title={control.title}
-                aria-label={control.busy ? `${control.label} ${name}` : `${RUN_WORD[control.action]} agent ${name}`}
-                onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleRun(); }}>
-                <span className="sv-run-glyph"><ProviderGlyph provider={agentGlyphKey(agent)} /></span>
-                <span className="sv-run-action"><RunIcon action={control.action} /></span>
-              </button>
-            )}
-            <span className="sv-tile-name">{name}</span>
-          </span>
-          {props.orchestrator !== null ? <span className="sv-orchestrator" title={`The Orchestrator is looking at this ${props.level === "tasks" ? "task" : "agent"}`}>Orchestrator</span> : null}
-          <DeviceTag device={device} now={now} className="sv-device" />
-          <span className={`sv-status tone-${statusTone(status, tile.records)}`} title={fullStatus}>{statusText}</span>
-          <ResolveButton control={control} onRun={toggleRun} plans={plans} roleItems={roleItems} name={name} othersLive={otherLiveAgents(task, agent as QueueAgent)} busy={props.resolving} onRequest={request} />
-        </div>
-          </>
         )}
+        {props.level === "tasks" ? (
+          <button type="button" className="sv-tile-name sv-tile-open" title={headTitle(props.level, props.canDrag, props.zoomed)} onClick={() => props.onOpenTask(task.task_id)}>
+            <span className="sv-tile-title">{tile.key === task.task_id || name === task.title ? task.title : `${task.title} › ${name}`}</span>
+            {tile.agentCount !== null && tile.agentCount > 1 ? <span className="sv-count">{tile.agentCount} agents</span> : null}
+          </button>
+        ) : <span className="sv-tile-name" title={headTitle(props.level, props.canDrag, props.zoomed)}>{name}</span>}
+        {props.orchestrator !== null ? <span className="sv-orchestrator" title={`The Orchestrator is looking at this ${props.level === "tasks" ? "task" : "agent"}`}>Orchestrator</span> : null}
+        {device.host !== null ? <HostBadge tag={device.host} now={now} className="sv-device" /> : null}
+        <span className={`sv-state tone-${glance.tone}`} title={`${stateOwner === null ? fullStatus : `${stateOwner}: ${glance.word}`}\n${runsOnText(device)}`}>
+          {props.resolving === null && (control?.note ?? null) === null && stateOwner !== null ? <span className="sv-state-agent">{stateOwner}</span> : null}
+          {props.resolving ?? control?.note ?? joinDisplayParts([glance.word, ...(glance.since === null ? [] : [formatAge(now - glance.since)])])}
+        </span>
+        <MenuButton variant="ghost" size="sm" iconOnly className="sv-more" align="end" ariaLabel={`Agent options for ${name}`} title="Agent options" label={<EllipsisIcon />} disabled={props.resolving !== null}
+          items={() => [...viewItems, ...resolveItems({ plans, roleItems, othersLive: otherLiveAgents(task, agent as QueueAgent), control, onRun: toggleRun, onRequest: request })]} />
         {runError !== null ? <div className="sv-run-error" role="alert">{runError}</div> : null}
         {pending !== null ? (
-          <div className="sv-confirm" role="alertdialog" aria-label={pending.label} onPointerDown={(e) => e.stopPropagation()}>
-            <span className="sv-confirm-text">{pending.confirm}</span>
-            <button type="button" className={pending.danger ? "danger" : "primary"} onClick={() => { setPending(null); props.onResolve(tile, pending); }}>{pending.label}</button>
-            <button type="button" onClick={() => setPending(null)}>Keep</button>
+          // The strip is inside the draggable header: a press on it is not the start of a drag.
+          <div className="sv-confirm" onPointerDown={(e) => e.stopPropagation()}>
+            <ConfirmStrip message={pending.confirm} action={pending.label} danger={pending.danger}
+              returnTo={() => document.querySelector<HTMLElement>(`[data-pane="${CSS.escape(tile.key)}"] .sv-tile-head [aria-haspopup="menu"]`)}
+              onKeep={() => setPending(null)} onConfirm={() => { setPending(null); props.onResolve(tile, pending); }} />
           </div>
         ) : null}
       </header>
@@ -355,29 +434,14 @@ function Tile(props: {
         ) : (
           <div className="pane-empty">
             <span>{status !== null ? statusText : "No runtime"}</span>
-            {control !== null && control.action !== "pause" ? <button type="button" className="sv-play" disabled={control.busy || control.blocked !== null} onClick={toggleRun}><RunIcon action={control.action} /> {control.busy ? control.label : RUN_WORD[control.action]}</button> : null}
+            {control !== null && control.action !== "pause" ? <Button variant="secondary" className="sv-play" disabled={control.busy || control.blocked !== null} onClick={toggleRun}><RunIcon action={control.action} /> {control.busy ? control.label : RUN_WORD[control.action]}</Button> : null}
             {control?.blocked != null ? <span className="sv-play-why">{control.blocked}</span> : null}
           </div>
         )}
       </div>
-      {minimal || orchestrates ? (
-        // Its own strip, so an icon never covers the terminal's last line. A Maximal pane has one only for the orchestrator's.
-        <footer className="sv-tile-foot">
-          {minimal ? <MenuButton className={`sv-run sv-run-icon${control?.busy === true ? " busy" : ""}`} disabled={props.resolving !== null}
-            ariaLabel={control === null ? `Actions for ${name}` : `${RUN_WORD[control.action]} agent ${name}`}
-            title={joinDisplayParts([name, agentLabel(agent), ...(control === null ? ["click for its actions"] : [control.title, "right-click for Done and more"])])}
-            {...(control === null ? {} : { onPrimary: toggleRun })}
-            items={() => resolveItems({ plans, roleItems, othersLive: otherLiveAgents(task, agent as QueueAgent), control, onRun: toggleRun, onRequest: request })}
-            label={control === null ? <ProviderGlyph provider={agentGlyphKey(agent)} /> : (
-              <>
-                <span className="sv-run-glyph"><ProviderGlyph provider={agentGlyphKey(agent)} /></span>
-                <span className="sv-run-action"><RunIcon action={control.action} /></span>
-              </>
-            )} /> : null}
-          {minimal && props.resolving !== null ? <span className="sv-count">{props.resolving}</span> : null}
-          {minimal ? <DeviceTag device={device} now={now} className="sv-device sv-foot-device" /> : null}
-          <RoleBadge bridge={props.bridge} model={props.model} agent={agent as QueueAgent} label />
-        </footer>
+      {orchestrates ? (
+        // The orchestrator's role badge sits in its own strip, so it never covers the terminal's last line.
+        <footer className="sv-tile-foot"><RoleBadge bridge={props.bridge} model={props.model} agent={agent as QueueAgent} label /></footer>
       ) : null}
     </section>
   );
@@ -396,7 +460,7 @@ function dotTitle(tone: StatusTone | null): string {
   }
 }
 
-/** Search stays in the tab row, including when the current level fits on one page. */
+/** Agent search, in the tab row: shown when the agents span more than one page, or while a search is active. */
 export function AgentSearch(props: { query: string; onQuery: (query: string) => void }) {
   const [open, setOpen] = useState(props.query !== "");
   const input = useRef<HTMLInputElement | null>(null);
@@ -414,7 +478,7 @@ export function AgentSearch(props: { query: string; onQuery: (query: string) => 
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
     }}>
       <button ref={button} type="button" className="sv-search-toggle" aria-label="Search agents" title="Search agents by keywords, activity, or work state"
-        aria-expanded={expanded} aria-controls={expanded ? inputId : undefined} onClick={() => expanded ? close() : setOpen(true)}><IconSearch /></button>
+        aria-expanded={expanded} aria-controls={expanded ? inputId : undefined} onClick={() => expanded ? close() : setOpen(true)}><SearchIcon /></button>
       {expanded ? (
         <>
           <input ref={input} id={inputId} type="search" aria-label="Search agents by keywords or work state" placeholder="Search agents, activity, status…"
@@ -447,7 +511,11 @@ export function SupervisePanel(props: { visible?: boolean }) {
   const { panesPerPage } = useViewPrefs();
   const searching = wb.superviseSearch.query.trim() !== "";
   const screen = zoomScreen(superviseScreen(wb.supervise, list.tasks, panesPerPage, wb.superviseSearch, list.stale), wb.superviseZoom, searching);
-  const onOpenTask = useCallback((taskId: string) => controller.superviseOpenTask(taskId), [controller]);
+  // A drag may begin on the task's name; the click that ends it does not open the task.
+  const dragEndedAt = useRef(-Infinity);
+  const onOpenTask = useCallback((taskId: string) => {
+    if (performance.now() - dragEndedAt.current > 400) controller.superviseOpenTask(taskId);
+  }, [controller]);
   const onZoom = useCallback((agentId: string) => controller.superviseZoom(agentId), [controller]);
   const onUnzoom = useCallback(() => controller.superviseUnzoom(), [controller]);
   // KAI-175: a zoomed agent that left (resolved, archived) gives the grid back for good,
@@ -508,19 +576,21 @@ export function SupervisePanel(props: { visible?: boolean }) {
   // Made once: the handlers read refs only, so every tile gets the same functions.
   const [handlers] = useState<DragHandlers>(() => ({
     down: (paneKey, event) => {
-      if (event.button !== 0 || latest.current.ids.length < 2) return;
-      if ((event.target as Element).closest("button, input, textarea, select, a, [role='menu'], [role='alertdialog']") !== null) return;
+      if (event.button !== 0 || latest.current.ids.length < 2 || !pressStartsDrag(event.target)) return;
       dragRef.current = { key: paneKey, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, active: false, drop: null };
-      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* capture is a convenience */ }
     },
     move: (event) => {
       const d = dragRef.current;
       if (d === null || d.pointerId !== event.pointerId) return;
+      // The press ended outside the header, where its pointerup was not heard.
+      if (event.buttons === 0) { dragRef.current = null; return; }
       d.x = event.clientX;
       d.y = event.clientY;
       if (!d.active) {
         if (Math.hypot(d.x - d.startX, d.y - d.startY) < DRAG_THRESHOLD_PX) return;
         d.active = true;
+        // Captured only now: a click on the task's name (no move) still reaches its button.
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* capture is a convenience */ }
         setDrag({ key: d.key, drop: null });
       }
       moveGhost();
@@ -537,6 +607,7 @@ export function SupervisePanel(props: { visible?: boolean }) {
       const d = dragRef.current;
       if (d === null || d.pointerId !== event.pointerId) return;
       try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+      if (d.active) dragEndedAt.current = performance.now();
       if (d.active && d.drop !== null && d.drop.kind !== "stay") {
         const { stored: saved, ids: panes, key: page } = latest.current;
         layouts.set(page, applyDrop(saved, panes, d.key, d.drop));
@@ -563,11 +634,19 @@ export function SupervisePanel(props: { visible?: boolean }) {
   // Resolve: progress per agent while it runs; a failure toasts over the grid, since a resolved pane leaves.
   const [resolving, setResolving] = useState<Record<string, string>>({});
   const [failures, setFailures] = useState<{ id: number; text: string }[]>([]);
+  // A dismissed failure leaves; the keyboard goes to the next one's Dismiss, else to the focused pane's menu.
+  const dismissFailure = (button: HTMLElement) => {
+    const item = button.closest(".sv-failure");
+    const sibling = item?.nextElementSibling ?? item?.previousElementSibling ?? null;
+    const grid = button.closest(".sv-grid");
+    const target = sibling?.querySelector<HTMLElement>("button") ?? grid?.querySelector<HTMLElement>(".sv-tile.focused .sv-more") ?? grid?.querySelector<HTMLElement>(".sv-tile .sv-more") ?? null;
+    requestAnimationFrame(() => { if (focusIsLost()) target?.focus({ preventScroll: true }); });
+  };
   const failureSeq = useRef(0);
   const onResolve = useCallback((tile: SuperviseTile, plan: ResolvePlan) => {
     const agent = tile.agent as QueueAgent;
     const agentId = agent.agent_id;
-    const name = agentTitle(agent);
+    const name = agentTitle(agent, taskContext(tile.task));
     setResolving((current) => ({ ...current, [agentId]: plan.progress }));
     void runResolve(plan, tile.task, agent, resolveSteps(bridge, model)).then((result) => {
       setResolving((current) => {
@@ -584,33 +663,44 @@ export function SupervisePanel(props: { visible?: boolean }) {
   }, [bridge, model]);
 
   const preset = layout.preset;
+  const gridId = useId();
 
   return (
     <div className="sv">
-      <div className="sv-tab-row">
-        <AgentSearch query={wb.superviseSearch.query} onQuery={(query) => controller.superviseQuery(query)} />
-        {screen.tabs.length > 1 ? (
-          <div className="sv-tabs" role="tablist" aria-label={`${levelNoun} pages`}>
-            {screen.tabs.map((tab) => (
-              <button key={tab.index} type="button" role="tab" aria-selected={tab.index === screen.page} onClick={() => controller.supervisePage(tab.index)}>
-                {tab.label}
-                {tab.attention ? <span className={`sv-dot tone-${tab.attentionTone ?? "needs-you"}`} title={dotTitle(tab.attentionTone)} /> : null}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      {/* The row appears once the agents fill more than one page: then its tabs and search find
+          what is off screen. On one page every agent is already in view, and ⌘K still finds them.
+          Every page shows in the one grid, so the tabs control it and there is no panel per tab;
+          a page mounts its terminals, so Enter or Space turns to the focused tab (manual). */}
+      {screen.tabs.length > 1 || wb.superviseSearch.query !== "" ? (
+        <Tabs className="sv-tab-row" activationMode="manual" value={String(screen.page)} onValueChange={(page) => controller.supervisePage(Number(page))}>
+          <AgentSearch query={wb.superviseSearch.query} onQuery={(query) => controller.superviseQuery(query)} />
+          {screen.tabs.length > 1 ? (
+            <TabList className="sv-tabs" aria-label={`${levelNoun} pages`}>
+              {screen.tabs.map((tab) => (
+                <Tab key={tab.index} value={String(tab.index)} aria-controls={gridId}>
+                  {tab.label}
+                  {/* The dot is read as words, so a screen reader hears which page has an agent waiting. */}
+                  {tab.attention ? <StatusDot tone={uiTone(tab.attentionTone ?? "needs-you")} label={`, ${dotTitle(tab.attentionTone)}`} /> : null}
+                </Tab>
+              ))}
+            </TabList>
+          ) : null}
+        </Tabs>
+      ) : null}
       {screen.tiles.length === 0 ? (
+        // With nothing running, handing work off is the next step, so the composer is the screen.
+        !searching && screen.level === "tasks" && list.phase === "ready" ? <StartWork bridge={bridge} model={model} list={list} /> : (
         <div className="sv-empty">
-          {list.phase === "loading" || list.phase === "idle" ? <p>Loading tasks…</p> : (
+          {list.phase === "loading" || list.phase === "idle" ? <p>Loading tasks…</p>
+            : list.phase === "failed" && !searching ? <><p className="muted">Kairos could not load your tasks.</p><Button onClick={() => void model.load()}>Retry</Button></> : (
             <>
               <p>{searching ? "No agents match your search." : "No task has agents yet."}</p>
               <p className="muted">{searching ? "Try another keyword or work state, or clear search to show all agents." : "Start an agent from a task in the queue; its terminal appears here beside the others."}</p>
             </>
           )}
-        </div>
+        </div>)
       ) : (
-        <div className={`sv-grid${drag !== null ? " dragging" : ""}`} data-layout={preset}>
+        <div className={`sv-grid${drag !== null ? " dragging" : ""}`} data-layout={preset} id={gridId}>
           <div className="sv-stage" ref={stage}>
             {screen.tiles.map((tile) => (
               // Keyed by agent and never re-parented: a moved pane and the lead's
@@ -645,7 +735,7 @@ export function SupervisePanel(props: { visible?: boolean }) {
                 {failures.map((failure) => (
                   <div key={failure.id} className="sv-failure">
                     <span>{failure.text}</span>
-                    <button type="button" className="fq-link" onClick={() => setFailures((current) => current.filter((f) => f.id !== failure.id))}>Dismiss</button>
+                    <Button variant="link" onClick={(e) => { dismissFailure(e.currentTarget); setFailures((current) => current.filter((f) => f.id !== failure.id)); }}>Dismiss</Button>
                   </div>
                 ))}
               </div>

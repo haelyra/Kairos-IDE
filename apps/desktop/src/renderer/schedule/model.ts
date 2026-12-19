@@ -14,8 +14,9 @@
 // shows and flips the same state.
 import type { KairosBridge, LoadMessage } from "../bridge.js";
 import { eventMeaning } from "../load.js";
+import { isMissingService } from "../service-version.js";
 import { loadSchedules, type ReportRun, type ReportSchedule } from "../api/reports.js";
-import { cancelSchedule, listSchedules, REPORT_RUNS_LIMIT, retimeReportSchedule, retimeSchedule, scheduleErrorText, UNSUPPORTED_CODES } from "../api/schedule.js";
+import { cancelSchedule, listSchedules, REPORT_RUNS_LIMIT, retimeReportSchedule, retimeSchedule, scheduleErrorText } from "../api/schedule.js";
 import { scheduledActionCount, type Outcome, type Schedule, type ScheduleActions, type ScheduleData } from "./contract.js";
 
 /** The first reads retry an E_NOT_READY kairosd after these delays (as reports-model.ts does). */
@@ -24,8 +25,8 @@ export const NOT_READY_RETRY_MS = [1_000, 2_000, 4_000] as const;
 /** Scheduled report runs older than this leave the timeline, as Focus Queue's run history does. */
 export const HISTORY_MS = 2 * 24 * 60 * 60 * 1000;
 
-/** Report read failures that only mean "this connection cannot read reports" (the phone, the demo). */
-const QUIET_REPORT_CODES: readonly string[] = ["E_DEMO", "E_ACCESS_LEVEL", "E_ROLE_FORBIDDEN", "E_IPC_DENIED", "E_UNKNOWN_TYPE"];
+/** Beyond an older service, the phone (access, role) and the demo cannot read reports either; the page stays quiet about all three. */
+const QUIET_REPORT_CODES: readonly string[] = ["E_DEMO", "E_ACCESS_LEVEL", "E_ROLE_FORBIDDEN"];
 
 /** Each completed list load has a new loadId; events in the gap are gone, so the model rereads. */
 export type LoadWatch = { subscribe(listener: (state: { loadId: string | null }) => void): () => void };
@@ -204,7 +205,7 @@ export class ScheduleModel {
       this.patchData({ loaded: true, unsupported: false, schedules: out.value.schedules, runs: out.value.runs, builds: out.value.builds, error: this.errorText() }, out.value.truncated);
       return;
     }
-    if (UNSUPPORTED_CODES.includes(out.code)) {
+    if (isMissingService(out.code)) {
       // An older kairosd: the page says so and still shows the report schedules.
       this.schedulesLoaded = true;
       this.scheduleError = null;
@@ -221,7 +222,7 @@ export class ScheduleModel {
       this.firstRead(() => listReportRuns(this.bridge), () => this.reportsLoaded),
     ]);
     const failed = !schedules.ok ? schedules : !runs.ok ? runs : null;
-    this.reportError = failed === null || QUIET_REPORT_CODES.includes(failed.code) ? null : failed.error;
+    this.reportError = failed === null || isMissingService(failed.code) || QUIET_REPORT_CODES.includes(failed.code) ? null : failed.error;
     if (failed === null) this.reportsLoaded = true;
     const next: Partial<ScheduleData> = { error: this.errorText() };
     if (schedules.ok) next.reportSchedules = schedules.value;

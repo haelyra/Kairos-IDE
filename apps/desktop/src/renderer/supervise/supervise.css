@@ -5,135 +5,126 @@
    positioned siblings in .sv-stage (their boxes come from supervise/layout.ts
    through React's CSSOM styles, which the M13 section 9.1 CSP allows); a drag
    draws .sv-preview over them. */
-.sv { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--fq-bg); }
+.sv { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--color-bg); }
 
-.sv-summary { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
-.sv-task { min-width: 0; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fq-text); font-weight: 600; }
-.sv-zoomed-agent { max-width: 30vw; font-weight: 500; }
-.sv-counts { color: var(--fq-text-muted); white-space: nowrap; }
-.sv-back {
-  border: 1px solid var(--fq-border); background: var(--fq-surface-2); color: var(--fq-text);
-  border-radius: var(--fq-radius-sm); padding: 1px 8px; font-size: 12px; white-space: nowrap;
+/* Left, where the user is: the task title is the row's only emphasis, the crumb regular and muted.
+   Right, the app-wide status: the count that asks for the user in the text color, the working
+   count muted, both regular weight. The title shrinks first; the status never wraps. */
+.sv-summary { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-sm); }
+.sv-summary [data-slot="button"], .sv-status [data-slot="button"] { font-weight: var(--weight-regular); }
+.sv-summary .sv-back { flex: none; color: var(--color-text-muted); }
+.sv-summary .sv-counts { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Little room beside it: the back button is its chevron, its tooltip says where it goes, and the
+   title takes what is left. */
+@container crumb (width < 160px) {
+  .sv-summary .sv-back { width: var(--control-sm); padding: 0; }
+  .sv-summary .sv-back .ui-button-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-.sv-back:hover { background: var(--fq-surface-hover); }
+.sv-summary .sv-back:hover { color: var(--color-text); }
+.sv-task { min-width: 0; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-weight: var(--weight-semibold); }
+.sv-status { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.sv-counts { color: var(--color-text-muted); white-space: nowrap; }
+.sv-status .sv-next { color: var(--color-text); }
 
 .sv-tab-row {
   display: flex; align-items: stretch; flex: none; height: 30px; min-width: 0; box-sizing: border-box;
-  border-bottom: 1px solid var(--fq-border); background: var(--fq-surface);
+  border-bottom: 1px solid var(--color-border); background: var(--color-surface);
 }
-.sv-tabs { display: flex; align-items: stretch; min-width: 0; overflow-x: auto; }
-.sv-search { display: flex; align-items: center; flex: 0 1 auto; min-width: 30px; border-right: 1px solid var(--fq-border); }
+.sv-tabs { overflow-x: auto; padding: 0 var(--space-1); }
+.sv-search { display: flex; align-items: center; flex: 0 1 auto; min-width: 30px; border-right: 1px solid var(--color-border); }
 .sv-search button {
   display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 100%; padding: 0;
-  border: none; border-radius: 0; background: transparent; color: var(--fq-text-muted); cursor: pointer;
+  border: none; border-radius: 0; background: transparent; color: var(--color-text-muted); cursor: pointer;
 }
-.sv-search button:hover, .sv-search button[aria-expanded="true"] { color: var(--fq-text); background: var(--fq-surface-hover); }
+.sv-search button:hover, .sv-search button[aria-expanded="true"] { color: var(--color-text); background: var(--color-active); }
 .sv-search input {
-  flex: 0 1 230px; width: 230px; min-width: 70px; height: 24px; box-sizing: border-box; padding: 2px 6px;
-  border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm); background: var(--fq-bg); color: var(--fq-text); font: inherit; font-size: 12px;
+  flex: 0 1 230px; width: 230px; min-width: 70px; height: 24px; box-sizing: border-box; padding: var(--space-0-5) var(--space-1-5);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text); font: inherit; font-size: var(--text-sm);
 }
-.sv-search input::placeholder { color: var(--fq-text-muted); }
+.sv-search input::placeholder { color: var(--color-text-muted); }
 .sv-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
-.sv-search :focus-visible { outline: 1px solid var(--fq-accent); outline-offset: -2px; }
-.sv-search .sv-search-clear { width: 26px; font-size: 16px; }
-.sv-tabs button {
-  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
-  border: none; border-right: 1px solid var(--fq-border); background: transparent; color: var(--fq-text-muted);
-  border-radius: 0; padding: 0 14px; font-size: 12px;
-}
-.sv-tabs button:hover { color: var(--fq-text); background: var(--fq-surface-hover); }
-.sv-tabs button[aria-selected="true"] { color: var(--fq-text); background: var(--fq-bg); box-shadow: inset 0 -1px 0 var(--fq-accent); }
+.sv-search :focus-visible { outline: 1px solid var(--color-accent); outline-offset: -2px; }
+.sv-search .sv-search-clear { width: 26px; font-size: var(--text-lg); }
 /* KAI-127: the page's most urgent attention color (tokens.css, tone-*). */
-.sv-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fq-agent-tone, var(--fq-agent-needs-you)); }
 
-.sv-grid { flex: 1; min-height: 0; padding: 2px; display: flex; }
+.sv-grid { flex: 1; min-height: 0; padding: var(--space-0-5); display: flex; }
 .sv-stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .sv-grid.dragging, .sv-grid.dragging * { cursor: grabbing !important; user-select: none; }
 
 .sv-tile {
   position: absolute; box-sizing: border-box;
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
-  border-radius: var(--fq-radius-sm); background: var(--fq-surface-sunken);
+  border-radius: var(--radius-sm); background: var(--color-sunken);
 }
 .sv-tile.dragging { opacity: 0.35; }
-.sv-tile.focused { outline: 1px solid var(--fq-accent); }
-/* KAI-165: the pane the QChat Orchestrator is looking at, in the Orchestrator's own color (its
-   theme color, set on the tile as --sv-orchestrator). A ring and a soft glow that breathes. */
-.sv-tile.orchestrator {
-  box-shadow: 0 0 0 2px var(--sv-orchestrator, var(--fq-accent)), 0 0 14px color-mix(in srgb, var(--sv-orchestrator, var(--fq-accent)) 55%, transparent);
-  animation: sv-orchestrator-breathe 1.8s ease-in-out infinite;
-}
-.sv-tile.orchestrator > .sv-tile-head { background: color-mix(in srgb, var(--sv-orchestrator, var(--fq-accent)) 14%, var(--fq-surface)); }
-.sv-orchestrator {
-  flex: none; padding: 0 6px; border-radius: var(--fq-radius-pill);
-  background: var(--sv-orchestrator, var(--fq-accent)); color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; line-height: 16px;
-}
-@keyframes sv-orchestrator-breathe {
-  0%, 100% { box-shadow: 0 0 0 2px var(--sv-orchestrator, var(--fq-accent)), 0 0 14px color-mix(in srgb, var(--sv-orchestrator, var(--fq-accent)) 55%, transparent); }
-  50% { box-shadow: 0 0 0 2px var(--sv-orchestrator, var(--fq-accent)), 0 0 4px color-mix(in srgb, var(--sv-orchestrator, var(--fq-accent)) 25%, transparent); }
-}
-@media (prefers-reduced-motion: reduce) { .sv-tile.orchestrator { animation: none; } }
+/* A pane that comes on screen (a page turn, a zoom, a new agent) fades in rather than appearing at once. */
+.sv-tile { animation: ui-fade-in var(--duration-normal) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .sv-tile { animation: none; } }
+.sv-tile.focused { outline: 1px solid var(--color-accent); }
+/* KAI-165: the pane the QChat Orchestrator is looking at shows the word "Orchestrator" in its
+   theme color (--sv-orchestrator). A pane whose agent needs you (a question, an approval, a block,
+   a failure) tints its header with the status color's soft shade, so it stands out across the
+   grid; the state text names why. The only ring is the focused pane's. */
+.sv-orchestrator { flex: none; color: var(--sv-orchestrator, var(--color-accent-text)); font-size: var(--text-xs); font-weight: var(--weight-medium); }
 
+/* The pane header: one row. Icon, name, state, menu. */
 .sv-tile-head {
-  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 8px; font-size: 12px;
-  background: var(--fq-surface); color: var(--fq-text);
+  display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: var(--control-md); padding: 0 var(--space-1) 0 var(--space-2);
+  background: var(--color-surface); color: var(--color-text); font-size: var(--text-sm);
 }
-.sv-tile-head.two-rows { flex-direction: column; align-items: stretch; gap: 3px; padding: 4px 8px; }
-.sv-tile-meta { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.sv-tile.needs-you .sv-tile-head { background: color-mix(in srgb, var(--fq-agent-tone) 12%, var(--color-surface)); }
 .sv-tile-head.draggable { cursor: grab; touch-action: none; }
-.sv-grip { flex: none; color: var(--fq-text-faint); font-size: 12px; line-height: 1; letter-spacing: -1px; }
-.sv-tile-head.draggable:hover .sv-grip { color: var(--fq-text-muted); }
-.sv-tile-open {
-  display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%;
-  border: 1px solid var(--fq-border); background: var(--fq-surface-2); color: var(--fq-text);
-  border-radius: var(--fq-radius-sm); padding: 1px 6px 1px 8px; font-size: 12px; font-weight: 600;
+/* The tile clips at its top edge, 2 px above these buttons. */
+.sv-tile-head button:focus-visible { box-shadow: var(--focus-ring-inset); }
+.sv-tile-head > .sv-run-error, .sv-tile-head > .sv-confirm { flex: 1 0 100%; box-sizing: border-box; }
+.sv-tile-head:has(> .sv-run-error, > .sv-confirm) { flex-wrap: wrap; height: auto; padding-block: var(--space-1); }
+.sv-glyph { display: inline-flex; flex: none; color: var(--color-text-muted); }
+/* The name takes the room left after the state; on a tile too narrow for both, it keeps 6 characters,
+   enough to tell the panes apart, and the state ellipsizes (its tooltip has it whole). */
+.sv-tile-name {
+  flex: 1 1 0%; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: var(--weight-medium); text-align: left;
 }
-.sv-tile-open:hover { background: var(--fq-surface-hover); border-color: var(--fq-border-strong); }
-.sv-tile-task { flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sv-count { flex: none; color: var(--fq-text-muted); font-weight: 400; white-space: nowrap; }
-.sv-tile-agent { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; color: var(--fq-text-muted); }
-.sv-tile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sv-status { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fq-text-muted); }
-/* KAI-127: the status and the attention bubble take their status color (tokens.css, tone-*). */
-.sv-status[class*="tone-"] { color: var(--fq-agent-tone, var(--fq-text-muted)); }
-.sv-status.tone-stale, .sv-status.tone-unknown { font-style: italic; }
-.sv-attention {
-  flex: none; min-width: 18px; padding: 0 5px; border-radius: var(--fq-radius-pill); text-align: center;
-  background: var(--fq-agent-tone-soft, var(--fq-agent-needs-you-soft)); color: var(--fq-agent-tone, var(--fq-agent-needs-you)); font-size: 11px; font-weight: 600;
-}
-
-/* KAI-231 minimal pane: one header row (name fills all free space up to agent count right before state and age) and the agent's icon at the bottom left. */
-.sv-tile-head.minimal { flex-wrap: wrap; gap: 2px 8px; }
-.sv-min-name { flex: 1 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.sv-state {
-  flex: none; margin-left: 0; padding: 0 7px; border-radius: var(--fq-radius-pill); font-size: 11px; font-weight: 600; line-height: 17px; white-space: nowrap;
-  background: var(--fq-agent-tone-soft, var(--fq-surface-2)); color: var(--fq-agent-tone, var(--fq-text-muted));
-}
-.sv-tile-head.minimal > .sv-run-error, .sv-tile-head.minimal > .sv-confirm { flex: 1 0 100%; box-sizing: border-box; }
-.sv-tile-foot { flex: none; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; font-size: 11px; background: var(--fq-surface); }
-/* KAI-300: the device the agent runs on. A Maximal pane shows it before the status; a Minimal pane in the
-   strip's bottom right corner, before the orchestrator's icon. */
-.sv-device { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--fq-text-faint, var(--fq-text-muted)); }
-.sv-device.fq-badge { font-weight: 600; }
-.sv-device.fq-host-badge.offline { color: var(--fq-text-muted); font-style: italic; }
-.sv-tile-meta > .sv-device { margin-left: auto; }
-.sv-tile-meta > .sv-device + .sv-status { margin-left: 0; }
-.sv-tile-foot > .sv-foot-device { margin-left: auto; }
-.sv-tile-foot > .sv-foot-device + .role-badge-slot, .sv-tile-foot > .sv-foot-device + .role-badge { margin-left: 0; }
+.sv-tile-open { padding: 0; background: none; border: none; color: inherit; font: inherit; font-weight: var(--weight-medium); cursor: pointer; }
+.sv-tile-open:hover { text-decoration: underline; text-underline-offset: 2px; }
+/* At the tasks level the title shortens first; the agent count stays whole. */
+.sv-tile-open { display: flex; align-items: baseline; }
+.sv-tile-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sv-count { flex: none; margin-left: var(--space-1-5); color: var(--color-text-muted); font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
+/* On a narrow tile the task's name keeps the room: the agent count goes first (the grid it opens shows them). */
+.sv-tile { container-type: inline-size; }
+@container (max-width: 420px) { .sv-count { display: none; } .sv-state .sv-state-agent { max-width: 12ch; } }
+/* Narrower still, the task name needs the room; the state's tooltip still names the agent. */
+@container (max-width: 320px) { .sv-state .sv-state-agent { display: none; } }
+/* Narrowest (a 640 px window with a side column open): the Orchestrator marker goes too (the Queue
+   chat beside the grid lists the agents its turn looks at). */
+@container (max-width: 260px) { .sv-orchestrator { display: none; } }
+/* The state is plain muted text; only states that need the user take their color. */
+/* The state words and their age stay whole. The agent they belong to gets room for a usual name
+   (28 characters; 12 on a narrow pane), and the task name takes the rest. */
+.sv-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--text-xs); }
+.sv-state-agent { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; margin-right: var(--space-1); color: var(--color-text); font-weight: var(--weight-regular); }
+.sv-state.tone-needs-you, .sv-state.tone-error, .sv-state.tone-review { color: var(--fq-agent-tone, var(--color-text-muted)); font-weight: var(--weight-medium); }
+.sv-more { flex: none; }
+/* KAI-300: another Mac's agent names that Mac before its state ("on MacBook"); this Mac's agents only in the tooltip. */
+.sv-device { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-tile-foot { flex: none; display: flex; align-items: center; gap: var(--space-1-5); height: 22px; padding: 0 var(--space-2); font-size: var(--text-xs); background: var(--color-surface); }
 
 /* Clipped, so a terminal that has not refitted yet never covers the strip below it (KAI-236). */
 .sv-tile-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .sv-tile-body > .terminal-wrap { flex: 1; min-height: 0; }
 .sv-tile-body > .pane-empty { flex: 1; }
 
-.sv-empty { max-width: 520px; margin: 48px auto; padding: 0 24px; color: var(--fq-text); }
+.sv-start { max-width: 640px; margin: var(--space-12) auto; padding: 0 var(--space-6); }
+.sv-start h2 { margin: 0 0 var(--space-4); font-size: var(--text-lg); font-weight: var(--weight-semibold); color: var(--color-text); }
+.sv-empty { max-width: 520px; margin: var(--space-12) auto; padding: 0 var(--space-6); color: var(--color-text); }
 
 /* KAI-220: the agent's Pause or Play, in the header and in the body of a pane whose agent ended.
    KAI-231: the header's is the provider glyph itself. Glyph and action share one grid cell and swap by
    opacity, so nothing moves; the negative margin keeps the glyph about where the plain one sits. */
 .sv-run-icon {
   flex: none; display: inline-grid; place-items: center; width: 22px; height: 20px; margin: 0 -2px 0 -4px; padding: 0; cursor: pointer;
-  border: none; border-radius: var(--fq-radius-sm); background: none; color: var(--fq-text-muted);
+  border: none; border-radius: var(--radius-sm); background: none; color: var(--color-text-muted);
 }
 .sv-run-glyph, .sv-run-action { grid-area: 1 / 1; display: inline-flex; }
 .sv-run-action { opacity: 0; }
@@ -142,74 +133,46 @@
 @media (hover: hover) {
   .sv-run-icon:hover .sv-run-glyph { opacity: 0; }
   .sv-run-icon:hover .sv-run-action { opacity: 1; }
-  .sv-run-icon:hover:not(:disabled) { background: var(--fq-surface-hover); color: var(--fq-text); }
+  .sv-run-icon:hover:not(:disabled) { background: var(--color-active); color: var(--color-text); }
 }
 /* Disabled, the glyph still names the provider at full strength; only the action dims. */
 .sv-run-icon:disabled { opacity: 1; cursor: default; }
-.sv-run-icon:disabled .sv-run-action .fq-icon { opacity: 0.55; }
-.sv-play {
-  display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; cursor: pointer;
-  border: 1px solid var(--fq-border-strong); border-radius: var(--fq-radius-sm); background: var(--fq-surface-2); color: var(--fq-text);
-}
-.sv-play:hover:not(:disabled) { background: var(--fq-surface-hover); border-color: var(--fq-border-strong); }
-.sv-play:disabled { color: var(--fq-text-muted); cursor: default; }
-.sv-tile-body > .pane-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-.sv-play-why { max-width: 360px; text-align: center; font-size: 11.5px; color: var(--fq-text-muted); }
-.sv-run-error { padding: 3px 6px; font-size: 11.5px; color: var(--fq-danger); overflow-wrap: anywhere; }
+.sv-run-icon:disabled .sv-run-action > svg { opacity: var(--opacity-disabled); }
+.sv-tile-body > .pane-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2-5); }
+.sv-play-why { max-width: 360px; text-align: center; font-size: var(--text-sm); color: var(--color-text-muted); }
+.sv-run-error { padding: var(--space-1) var(--space-1-5); font-size: var(--text-sm); color: var(--color-danger); overflow-wrap: anywhere; }
 
-/* KAI-125 resolve button: Done, with a menu for Close, Archive, and Cancel task. */
-.sv-resolve { display: inline-flex; flex: none; align-items: stretch; }
-.sv-resolve-main, .sv-resolve .sv-resolve-more {
-  border: 1px solid var(--fq-border); background: var(--fq-surface-2); color: var(--fq-text);
-  font-size: 11px; line-height: 16px; padding: 1px 8px; white-space: nowrap; cursor: pointer;
-}
-.sv-resolve-main { border-radius: var(--fq-radius-sm) 0 0 var(--fq-radius-sm); }
-.sv-resolve .sv-resolve-more { border-left: none; border-radius: 0 var(--fq-radius-sm) var(--fq-radius-sm) 0; padding: 1px 5px; display: inline-flex; align-items: center; }
-.sv-resolve-main:only-child { border-radius: var(--fq-radius-sm); }
-.sv-resolve-main:hover:not(:disabled), .sv-resolve .sv-resolve-more:hover:not(:disabled) { background: var(--fq-surface-hover); border-color: var(--fq-border-strong); }
-.sv-resolve-main:disabled { color: var(--fq-text-muted); cursor: progress; }
-
-.sv-confirm {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 6px; margin-top: 3px;
-  border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm); background: var(--fq-surface-2); cursor: default;
-}
-.sv-confirm-text { flex: 1 1 200px; min-width: 0; color: var(--fq-text); }
-.sv-confirm button {
-  border: 1px solid var(--fq-border); background: var(--fq-surface); color: var(--fq-text);
-  border-radius: var(--fq-radius-sm); padding: 1px 10px; font-size: 11px; cursor: pointer;
-}
-.sv-confirm button.primary { background: var(--fq-accent); border-color: var(--fq-accent); color: var(--fq-on-accent); }
-.sv-confirm button.danger { background: var(--fq-danger); border-color: var(--fq-danger); color: var(--fq-on-accent); }
+.sv-confirm { margin-top: var(--space-1); }
 
 /* A failed resolve, over the grid's bottom left (the pane may have left). */
-.sv-failures { position: absolute; z-index: 9; left: 8px; bottom: 8px; max-width: min(560px, 90%); display: flex; flex-direction: column; gap: 4px; }
+.sv-failures { position: absolute; z-index: 9; left: 8px; bottom: 8px; max-width: min(560px, 90%); display: flex; flex-direction: column; gap: var(--space-1); }
 .sv-failure {
-  display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; font-size: 12px; color: var(--fq-text);
-  border: 1px solid var(--fq-danger); border-radius: var(--fq-radius-sm); background: var(--fq-chrome); box-shadow: var(--fq-shadow);
+  display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1-5) var(--space-2-5); font-size: var(--text-sm); color: var(--color-text);
+  border: 1px solid var(--color-danger); border-radius: var(--radius-sm); background: var(--color-panel); box-shadow: var(--shadow-popover);
 }
 
 /* KAI-125 drag preview: boxes slide to the layout a drop would make; the landing box is the dragged pane's. */
-.sv-preview { position: absolute; inset: 0; z-index: 5; background: var(--fq-overlay); pointer-events: none; }
+.sv-preview { position: absolute; inset: 0; z-index: 5; background: var(--color-overlay); pointer-events: none; }
 .sv-preview-box {
-  position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 8px;
-  border: 1px solid var(--fq-border-strong); border-radius: var(--fq-radius-sm); background: var(--fq-surface);
-  color: var(--fq-text-muted); font-size: 12px;
-  transition: left 160ms ease, top 160ms ease, width 160ms ease, height 160ms ease;
+  position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: var(--space-2);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface);
+  color: var(--color-text-muted); font-size: var(--text-sm);
+  transition: left var(--duration-normal) var(--ease-out), top var(--duration-normal) var(--ease-out), width var(--duration-normal) var(--ease-out), height var(--duration-normal) var(--ease-out);
 }
 .sv-preview-box.landing {
-  border: 2px dashed var(--fq-accent); color: var(--fq-accent-text); font-weight: 600;
-  background: linear-gradient(var(--fq-accent-soft), var(--fq-accent-soft)), var(--fq-surface);
+  border: 2px dashed var(--color-accent); color: var(--color-accent-text); font-weight: var(--weight-semibold);
+  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-surface);
 }
 .sv-preview-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-drop-caption {
   position: absolute; z-index: 7; left: 50%; top: 10px; transform: translateX(-50%); max-width: 80%;
-  padding: 3px 10px; border-radius: var(--fq-radius-pill); background: var(--fq-chrome); color: var(--fq-text);
-  border: 1px solid var(--fq-border); box-shadow: var(--fq-shadow); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  padding: var(--space-1) var(--space-2-5); border-radius: var(--radius-full); background: var(--color-panel); color: var(--color-text);
+  border: 1px solid var(--color-border); box-shadow: var(--shadow-popover); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
 .sv-drop-caption.at-bottom { top: auto; bottom: 10px; }
 .sv-ghost {
-  position: absolute; z-index: 8; left: 0; top: 0; max-width: 240px; padding: 3px 10px; pointer-events: none;
-  border-radius: var(--fq-radius-sm); background: var(--fq-accent); color: var(--fq-on-accent); box-shadow: var(--fq-shadow);
-  font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  position: absolute; z-index: 8; left: 0; top: 0; max-width: 240px; padding: var(--space-1) var(--space-2-5); pointer-events: none;
+  border-radius: var(--radius-sm); background: var(--color-accent); color: var(--color-on-accent); box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm); font-weight: var(--weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 @media (prefers-reduced-motion: reduce) { .sv-preview-box { transition: none; } }

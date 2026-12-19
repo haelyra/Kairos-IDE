@@ -16,23 +16,26 @@ import { useThisDeviceLabel } from "../device-origin.js";
 import { useListState, useNow } from "../hooks.js";
 import type { ListModel } from "../load.js";
 import { requestReveal, tasksByKey } from "../development/context.js";
-import { developmentFor, useDevelopment } from "../development/model.js";
-import { IconSearch } from "../queue/icons.js";
+import { developmentFor, processProjectOf, useDevelopment } from "../development/model.js";
 import { useLaunchDevices } from "../queue/LaunchDevices.js";
+
 import { taskHandle } from "../queue/queue-view.js";
 import { useQueueSelection } from "../queue/selection.js";
 import { leadAgent } from "../supervise/model.js";
+import { Banner, Button, PageHeader, SegmentedControl, TextInput, useFocusReturn, usePageEscape } from "../ui/index.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import { Board } from "./Board.js";
 import { DependencyTree } from "./DependencyTree.js";
 import { DeviceBoard } from "./DeviceBoard.js";
 import { GridList } from "./GridList.js";
-import { boardColumns, deviceColumns, gridGroups, mapTasks, openPrerequisites, readPrefs, savePrefs, TASK_MAP_HINTS, TASK_MAP_LABELS, TASK_MAP_TITLES, TASK_MAP_VIEWS, treeGraph, type MapScope, type TaskMapPrefs, type TaskMapView } from "./model.js";
-import { IconFlowDown, IconFlowRight, VIEW_ICONS } from "./parts.js";
+import { boardColumns, deviceColumns, gridGroups, mapTasks, openPrerequisites, readPrefs, savePrefs, TASK_MAP_HINTS, TASK_MAP_LABELS, TASK_MAP_VIEWS, treeGraph, type MapScope, type TaskMapPrefs, type TaskMapView } from "./model.js";
+
 import type { Orientation } from "./tree-layout.js";
+import { plural } from "../format.js";
 
 export function TaskMapPage(props: { bridge: KairosBridge; model: ListModel; intents: WorkbenchIntents; view: TaskMapView; onView: (view: TaskMapView) => void; onClose: () => void }) {
   const { bridge, model, intents, view, onClose } = props;
+  useFocusReturn();
   const state = useListState(model);
   const dev = useMemo(() => developmentFor(bridge, model), [bridge, model]);
   const devState = useDevelopment(dev);
@@ -42,6 +45,8 @@ export function TaskMapPage(props: { bridge: KairosBridge; model: ListModel; int
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const project = state.projects.find((p) => p.project_id === state.selectedProjectId) ?? null;
+  // All (the app project) spans every project; dependencies are per project, so it loads none.
+  const allScope = processProjectOf(state.selectedProjectId) === null;
 
   // The enabled process of the shown project, as Phase order uses it.
   const processOn = devState.data?.process?.enabled === true && devState.projectId === state.selectedProjectId;
@@ -85,95 +90,69 @@ export function TaskMapPage(props: { bridge: KairosBridge; model: ListModel; int
   // unless a menu, a sheet, or the palette claimed it first (as Settings does).
   const pageRef = useRef<HTMLDivElement>(null);
   useEffect(() => { pageRef.current?.focus({ preventScroll: true }); }, []);
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[aria-modal="true"]') !== null) return;
-      const target = e.target instanceof Node ? e.target : null;
-      if (target !== null && target !== document.body && pageRef.current?.contains(target) !== true) return;
-      if (target instanceof HTMLInputElement && target.value !== "") return;
-      e.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  usePageEscape(() => pageRef.current, onClose);
 
   const counts = view === "tree"
-    ? joinDisplayParts([`${graph.tasks.length} task${graph.tasks.length === 1 ? "" : "s"}`, `${graph.edges.length} dependenc${graph.edges.length === 1 ? "y" : "ies"}`])
-    : view === "board" ? `${columns.reduce((n, c) => n + c.tasks.length, 0)} tasks`
-    : view === "devices" ? joinDisplayParts([`${devices.filter((d) => d.kind !== "none").length} device${devices.filter((d) => d.kind !== "none").length === 1 ? "" : "s"}`, `${groups.reduce((n, g) => n + g.tasks.length, 0)} tasks`])
-    : `${groups.reduce((n, g) => n + g.tasks.length, 0)} tasks`;
+    // The dependency count only when there are some: none (or none loaded) is the note below, said once.
+    // The tree shows open tasks unless "All" adds linked completed ones: the count says which.
+    ? joinDisplayParts([plural(graph.tasks.length, graph.tasks.every((t) => t.status !== "resolved" && t.status !== "cancelled") ? "open task" : "task"), ...(graph.edges.length > 0 ? [`${graph.edges.length} dependenc${graph.edges.length === 1 ? "y" : "ies"}`] : [])])
+    : view === "devices" ? joinDisplayParts([plural(devices.filter((d) => d.kind !== "none").length, "device"), plural(groups.reduce((n, g) => n + g.tasks.length, 0), "task")])
+    : plural(view === "board" ? columns.reduce((n, c) => n + c.tasks.length, 0) : groups.reduce((n, g) => n + g.tasks.length, 0), "task");
+
   const scopeChoices: { value: MapScope; label: string; title: string }[] = [
     { value: "open", label: "Open", title: "Only open tasks: Backlog, In progress, QA" },
     { value: "all", label: "All", title: view === "tree" ? "Open tasks, and completed tasks that have dependencies (dimmed)" : "Open and completed tasks" },
   ];
-  const directions: { value: Orientation; label: string; title: string; Icon: typeof IconFlowDown }[] = [
-    { value: "lr", label: "Horizontal", title: "Prerequisites left, dependents right", Icon: IconFlowRight },
-    { value: "tb", label: "Vertical", title: "Prerequisites above, dependents below; fits the width and scrolls down", Icon: IconFlowDown },
+  const directions: { value: Orientation; label: string; title: string }[] = [
+    { value: "lr", label: "Horizontal", title: "Prerequisites left, dependents right" },
+    { value: "tb", label: "Vertical", title: "Prerequisites above, dependents below; fits the width and scrolls down" },
   ];
-  const dependencyNote = view !== "tree" || project === null || devState.phase !== "ready" ? null
+  const dependencyNote = view !== "tree" || project === null ? null
+    : allScope ? "Dependencies are set per project. Pick a project from the All menu to see them."
+    : devState.phase === "unavailable" ? "Dependencies need the updated Kairos service."
+    : devState.phase === "failed" ? "Kairos could not load this project's dependencies."
+    : devState.phase !== "ready" ? null
     : !processOn ? "Dependencies come from the development process, which is off for this project. Turn it on in the Process view, then set them from a task's ⋯ menu › Dependencies…"
     : graph.edges.length === 0 ? "No dependencies between these tasks yet. Set them from a task's ⋯ menu › Dependencies… in the queue."
     : null;
 
   return (
     <div className="taskmap-page" ref={pageRef} tabIndex={-1} aria-label="Task map">
-      <header className="taskmap-header">
-        <button type="button" className="tm-back" aria-label="Back to the workbench" title="Back to the workbench (Esc)" onClick={onClose}>‹</button>
-        <div className="tm-heading">
-          <span className="tm-title">{TASK_MAP_TITLES[view]}</span>
-          <span className="tm-sub">{project === null ? "No project" : joinDisplayParts([project.name, counts])}</span>
-        </div>
-        <div className="fq-segmented tm-views" role="tablist" aria-label="Task map views">
-          {TASK_MAP_VIEWS.map((v) => {
-            const Icon = VIEW_ICONS[v];
-            return (
-              <button key={v} type="button" role="tab" aria-selected={v === view} className={v === view ? "on" : ""} title={TASK_MAP_HINTS[v]} onClick={() => props.onView(v)}>
-                <Icon /> {TASK_MAP_LABELS[v]}
-              </button>
-            );
-          })}
-        </div>
-        <span className="tm-spacer" />
-        <label className="fq-search tm-search">
-          <IconSearch />
-          <input type="search" value={query} placeholder={view === "tree" ? "Highlight tasks" : "Filter tasks"} aria-label="Search tasks by title, key, or summary" spellCheck={false}
+      <PageHeader className="taskmap-header" title={project === null ? "No project" : project.name} subtitle={counts} onBack={onClose}
+        actions={
+          <TextInput type="search" className="tm-search" value={query} placeholder="Search tasks…" aria-label="Search tasks by title, key, or summary"
+            spellCheck={false} autoComplete="off"
             onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && query !== "") { e.preventDefault(); setQuery(""); } }} />
-        </label>
-        {view !== "board" ? (
-          <div className="fq-segmented tm-scope" role="radiogroup" aria-label="Tasks shown">
-            {scopeChoices.map((c) => (
-              <button key={c.value} type="button" role="radio" aria-checked={prefs.scope === c.value} className={prefs.scope === c.value ? "on" : ""} title={c.title} onClick={() => setPrefs({ scope: c.value })}>{c.label}</button>
-            ))}
-          </div>
+        }>
+        <SegmentedControl ariaLabel="Task map views" value={view} onValueChange={props.onView}
+          options={TASK_MAP_VIEWS.map((v) => ({ value: v, label: TASK_MAP_LABELS[v], title: TASK_MAP_HINTS[v] }))} />
+        {/* The tree shows a completed task only when it links to another, so without dependencies "All" would change nothing. */}
+        {view === "grid" || view === "devices" || (view === "tree" && dependencies !== null) ? (
+          <SegmentedControl ariaLabel="Tasks shown" value={prefs.scope} onValueChange={(scope) => setPrefs({ scope })} options={scopeChoices} />
         ) : null}
         {view === "tree" && graph.edges.length > 0 ? (
-          <div className="fq-segmented tm-orient" role="radiogroup" aria-label="Layout direction">
-            {directions.map(({ value, label, title, Icon }) => (
-              <button key={value} type="button" role="radio" aria-checked={prefs.orientation === value} className={prefs.orientation === value ? "on" : ""} title={title} onClick={() => setPrefs({ orientation: value })}><Icon /> {label}</button>
-            ))}
-          </div>
+          <SegmentedControl className="tm-orient" ariaLabel="Layout direction" value={prefs.orientation} onValueChange={(orientation) => setPrefs({ orientation })} options={directions} />
         ) : null}
-      </header>
-      {state.stale ? <div className="banner warn tm-banner">Live updates unavailable; values may be stale.</div> : null}
-      {message !== null ? <div className="banner tm-banner" role="status">{message} <button type="button" className="fq-link" onClick={() => setMessage(null)}>Dismiss</button></div> : null}
+        {/* Search stays at the right edge in every view (actions); the view's own controls sit beside the view switcher. */}
+      </PageHeader>
+      {state.stale ? <Banner className="tm-banner" role="status" tone="warning">Live updates paused. The map may be out of date.</Banner> : null}
+      {message !== null ? <Banner className="tm-banner" role="status" actions={<Button variant="link" onClick={() => setMessage(null)}>Dismiss</Button>}>{message}</Banner> : null}
       {dependencyNote !== null ? (
-        <div className="tm-note" role="note">
-          {dependencyNote}
-          {!processOn && intents.openDevelopment !== undefined ? <button type="button" className="fq-link" onClick={() => intents.openDevelopment?.()}>Open Process</button> : null}
-        </div>
+        // Open Process view only where the Process view can turn the process on; an older coordinator has none to open.
+        <Banner className="tm-banner" role="note" actions={devState.phase === "failed" ? <Button variant="link" onClick={() => void dev.refresh()}>Retry</Button>
+          : !processOn && devState.phase === "ready" && intents.openDevelopment !== undefined
+          ? <Button variant="link" onClick={() => intents.openDevelopment?.()}>Open Process view</Button> : null}>{dependencyNote}</Banner>
       ) : null}
-      {view === "devices" && known.phase === "failed" ? <div className="tm-note" role="note">{known.note}, so only devices with tasks are shown.</div> : null}
+      {view === "devices" && known.phase === "failed" ? <Banner className="tm-banner" role="note">{known.note}, so only devices with tasks are shown.</Banner> : null}
       <div className="taskmap-body">
         {project === null ? <div className="pane-empty">Choose a project in the queue.</div>
           : state.phase === "loading" && state.tasks.length === 0 ? <div className="pane-empty">Loading…</div>
           : view === "tree" ? (
             graph.tasks.length === 0 ? <div className="pane-empty">{prefs.scope === "open" ? "No open tasks." : closedState === "loading" ? "Loading…" : "No tasks yet."}</div>
-              : <DependencyTree graph={graph} byKey={byKey} dependencies={dependencies} blocked={blocked} orientation={prefs.orientation} loading={devState.phase === "idle" || devState.phase === "loading"}
+              : <DependencyTree graph={graph} byKey={byKey} dependencies={dependencies} blocked={blocked} orientation={prefs.orientation} loading={!allScope && (devState.phase === "idle" || devState.phase === "loading")}
                 selectedId={selectedId} query={query} onSelect={select} onOpen={open} />
           ) : view === "board" ? (
-            <Board bridge={bridge} model={model} columns={columns} closedState={closedState} blocked={blocked} selectedId={selectedId} now={now} stale={state.stale}
+            <Board bridge={bridge} model={model} columns={columns} closedState={closedState} blocked={blocked} selectedId={selectedId} now={now} stale={state.stale} searching={query.trim() !== ""}
               onSelect={select} onOpen={open} onRetryClosed={() => void model.expandClosed()} onMessage={setMessage} />
           ) : view === "devices" ? (
             <DeviceBoard columns={devices} blocked={blocked} selectedId={selectedId} now={now} filtered={query.trim() !== ""} onSelect={select} onOpen={open}

@@ -29,8 +29,6 @@ const COMMANDS: &[&str] = &[
     "dropped_file_stat",
     "dropped_file_read",
     "dropped_file_write",
-    // KAI-223: Settings › Appearance › Liquid Glass, for the workbench and the compact queue.
-    "window_glass",
 ];
 
 /// KAI-116 (M19): the workbench's canvas commands, added to `COMMANDS` only in

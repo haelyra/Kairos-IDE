@@ -688,7 +688,7 @@ async function agentMessage(argv: string[], ctx: RunContext, env: NodeJS.Process
   }
   const now = ctx.now?.() ?? Date.now();
   const schedule = {
-    action: "resume", task_id: agent["task_id"], agent_id: agentId, title: "Message from QChat", prompt: text,
+    action: "resume", task_id: agent["task_id"], agent_id: agentId, title: "Message from Queue chat", prompt: text,
     fire_at: new Date(now).toISOString(), expires_at: new Date(now + grace * 60_000).toISOString(),
   };
   // KAI-193 L6: another Mac's agent: kairosd sends the message to that Mac, which delivers it.
@@ -831,13 +831,13 @@ async function sessionCreate(argv: string[], ctx: RunContext, env: NodeJS.Proces
   // KAI-130: a QChat turn (kairosd sets KAIROS_QCHAT_CHILD=1) may start an agent of an installed provider, never
   // a command, another binary, or extra provider arguments, which would run outside the turn's permission mode.
   if (env["KAIROS_QCHAT_CHILD"] === "1") {
-    if (provider === undefined || !QCHAT_PROVIDERS.includes(provider)) throw new UsageError(`QChat starts agents only with --provider ${QCHAT_PROVIDERS.join(", ")}; ask the user to launch anything else from Kairos`);
+    if (provider === undefined || !QCHAT_PROVIDERS.includes(provider)) throw new UsageError(`Queue chat starts agents only with --provider ${QCHAT_PROVIDERS.join(", ")}; ask the user to launch anything else from Kairos`);
     // KAI-154: --binary for Codex is ignored (the installed codex on PATH runs; the orchestrator rules name it).
     for (const flag of provider === "codex" ? ["codex-home"] : ["binary", "codex-home"]) {
-      if (args.has(flag)) throw new UsageError(`QChat cannot pass --${flag}; kairosd finds the installed provider`);
+      if (args.has(flag)) throw new UsageError(`Queue chat cannot pass --${flag}; Kairos finds the installed provider`);
     }
-    if (args.has("permissions")) throw new UsageError("QChat cannot override provider permissions; the provider Settings decide them");
-    if (args.rest.length > 0) throw new UsageError("QChat cannot pass provider arguments after --; the provider's Settings decide them");
+    if (args.has("permissions")) throw new UsageError("Queue chat cannot override provider permissions; the provider Settings decide them");
+    if (args.rest.length > 0) throw new UsageError("Queue chat cannot pass provider arguments after --; the provider's Settings decide them");
   }
   let binary = args.value("binary");
   if (env["KAIROS_QCHAT_CHILD"] === "1" && (provider === "codex" || provider === "kimi")) {

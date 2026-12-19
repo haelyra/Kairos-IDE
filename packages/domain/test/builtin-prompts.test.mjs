@@ -85,7 +85,7 @@ test("Gemini instructions name the GEMINI.md runtime folder and carry the shared
   assert.ok(gemini.delivery.includes(GEMINI_CONTEXT_FILE));
   assert.ok(gemini.text.includes(`--include-directories names {{RUNTIME_FOLDER}}/${GEMINI_CONTEXT_FOLDER}`));
   assert.ok(gemini.text.includes("{{KAIROS_LAUNCH_INSTRUCTIONS}}\n\n{{SCOPED_FACTS}}\n\n{{SIGNED_CONTRACT}}"));
-  assert.match(gemini.delivery, /QChat/);
+  assert.match(gemini.delivery, /Queue chat/);
 });
 
 // KAI-148: the Copilot entry shows the strings kairosd sends, not a description of them.

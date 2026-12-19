@@ -20,8 +20,9 @@
 import { formatStateAge } from "@kairos/domain/format-status";
 import type { AgentResolution, QueueAgent, QueueTask, TaskChanges } from "../api/tasks.js";
 import type { RunControl } from "../agent-run.js";
-import type { MenuItem } from "../queue/Menu.js";
+import type { MenuItem } from "../ui/index.js";
 import { isLive } from "./model.js";
+import { plural } from "../format.js";
 
 export type ResolveAction = "done" | "archive" | "cancel-agent" | "complete-task" | "archive-task" | "cancel-task";
 
@@ -188,7 +189,6 @@ export async function runResolve(plan: ResolvePlan, task: QueueTask, agent: Queu
   return { ok: true };
 }
 
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /**
  * KAI-296: `agentItems` lead the agent section (the queue row's Rename agent… and Edit scope…).

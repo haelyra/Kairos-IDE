@@ -40,18 +40,18 @@ test("NoticeList renders title, body, sender, Open for the file, and Dismiss; no
   assert.match(html, /3 merged, 1 held\./);
   assert.match(html, /codex · /, "the sender, joined by joinDisplayParts");
   assert.match(html, />Open REPORT\.md</);
-  // KAI-231: the attached file is a colored pill with a document icon; Dismiss stays a plain link.
-  assert.match(html, /<button type="button" class="fq-notice-file-pill"[^>]*><svg class="fq-icon"[^>]*>.*?<\/svg><span>Open REPORT\.md<\/span><\/button>/);
-  assert.match(html, /<button type="button" class="fq-link">Dismiss</);
+  // The attached file is a link with a document icon, like Dismiss beside it.
+  assert.match(html, /<button data-slot="button" data-variant="link"[^>]*class="[^"]*fq-notice-open"[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg><span class="ui-button-label">Open REPORT\.md<\/span><\/button>/);
+  assert.match(html, /data-variant="link"[^>]*><span class="ui-button-label">Dismiss</);
   assert.match(html, />Dismiss</);
   assert.equal(renderToStaticMarkup(createElement(NoticeList, { bridge, task: taskView(), intents: noop })), "");
 });
 
-test("KAI-231: a notice without a file has no pill", () => {
+test("KAI-231: a notice without a file has no Open link", () => {
   const task = taskView({ attention: [notice("n1", { notice: { title: "T", body: "b", file: null } })] });
   const html = renderToStaticMarkup(createElement(NoticeList, { bridge: new FakeBridge(), task, intents: noop }));
   assert.match(html, />Dismiss</);
-  assert.ok(!html.includes("fq-notice-file-pill"));
+  assert.ok(!html.includes("fq-notice-open"));
 });
 
 test("a clicked notice banner opens its attached file; a notice without a file or another record falls through", async () => {

@@ -4,8 +4,9 @@
 // memory or Settings › Maximum agents. KAI-308: the text names the computer, because an agent launched
 // for a cluster node takes a slot here too.
 // The count comes from ListModel (capacity.get, read on session start and end), never polling.
-import { remoteHost } from "@kairos/domain/host";
 import type { HostSlots } from "../load.js";
+import { Banner } from "../ui/index.js";
+import { remoteHost } from "@kairos/domain/host";
 
 /** From this many free slots or fewer, the count turns amber and the banner shows. */
 export const SLOTS_WARN_MARGIN = 8;
@@ -20,16 +21,17 @@ export function slotsTone(slots: HostSlots): SlotsTone {
 /** What makes room: raising the cap is offered only when the running host would take more. */
 function remedy(slots: HostSlots): string {
   const raise = slots.hostMax !== undefined && slots.max < slots.hostMax;
-  return raise ? "raise Settings › Maximum agents, or turn on Settings › Suspend idle agents" : "or turn on Settings › Suspend idle agents";
+  return raise ? "raise Maximum agents, or turn on Suspend idle agents in Settings" : "or turn on Suspend idle agents in Settings";
 }
 
 /** The banner text, or null while there is room. */
 export function slotsWarning(slots: HostSlots): string | null {
   const tone = slotsTone(slots);
-  if (tone === "full") return `This ${remoteHost()} is full: ${slots.used} of ${slots.max} agent sessions are running on it. New agents cannot start, including ones launched for a cluster node. End agents you no longer need, ${remedy(slots)}.`;
+  if (tone === "full") return `All ${slots.max} agent slots on this ${remoteHost()} are in use. End an agent to start a new one, ${remedy(slots)}.`;
   if (tone === "warn") {
     const left = slots.max - slots.used;
-    return `${left} agent session ${left === 1 ? "slot" : "slots"} left on this ${remoteHost()} (${slots.used} of ${slots.max} in use). At ${slots.max}, new agents cannot start. End agents you no longer need, ${remedy(slots)}.`;
+    return `${left} of ${slots.max} agent slots left on this ${remoteHost()}. End agents you no longer need, ${remedy(slots)}.`;
+
   }
   return null;
 }
@@ -49,5 +51,6 @@ export function SlotsBanner(props: { slots: HostSlots | null | undefined }) {
   if (!props.slots) return null;
   const text = slotsWarning(props.slots);
   if (text === null) return null;
-  return <div className={`banner fq-banner ${slotsTone(props.slots) === "full" ? "bad" : "warn"}`} role="status">{text}</div>;
+  // A full host is a limit, not a failure: warning at both levels; the text says which.
+  return <Banner role="status" tone="warning">{text}</Banner>;
 }

@@ -24,7 +24,6 @@
     "allow-file-drops",
     "allow-dropped-file-stat",
     "allow-dropped-file-read",
-    "allow-dropped-file-write",
-    "allow-window-glass"
+    "allow-dropped-file-write"
   ]
 }

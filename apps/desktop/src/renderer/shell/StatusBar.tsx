@@ -1,5 +1,5 @@
 // KAI-087 stub: the bottom status bar, a thin chrome strip in the HIG
-// pattern. Left slot carries the coordinator state, right slot the work mode.
+// pattern. Left slot carries the coordinator state; the center and right slots are optional.
 // KAI-173: the middle carries the provider usage-limit meters; without it a
 // spacer keeps the two ends apart.
 import type { ReactNode } from "react";

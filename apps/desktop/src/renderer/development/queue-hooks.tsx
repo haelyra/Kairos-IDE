@@ -3,13 +3,14 @@
 // whose menu links the task to a step or marks it outside the process, the
 // "Waits on" line, and the card menu's "Link to step…" and "Dependencies…"
 // sheets. Shown only while the selected project's process is enabled.
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   DEVELOPMENT_PHASES, OUTSIDE_PROCESS_TITLE, PHASE_TITLES, UNPHASED_TITLE, phaseGroup, stepById, stepsIn,
   type DevelopmentPhase, type DevelopmentProcess,
 } from "@kairos/domain/development";
 import type { QueueTask } from "../api/tasks.js";
-import { MenuButton, type MenuItem } from "../queue/Menu.js";
+import { Sheet } from "../queue/Sheet.js";
+import { Button, Checkbox, Field, MenuButton, Select, StatusDot, type MenuItem } from "../ui/index.js";
 import type { DevelopmentModel } from "./model.js";
 import { dependencyMessage, linkOp, openPrerequisites, phaseTone, stepChipLabel } from "./view.js";
 
@@ -44,9 +45,9 @@ export function StepChip(props: { task: QueueTask; development: CardDevelopment;
   const tone = phaseTone(process, group.kind === "phase" ? group.phase : null);
   const link = process.links[key];
   return (
-    <MenuButton className={`fq-badge dev-step-chip tone-${tone}${group.kind === "phase" ? "" : " quiet"}`} ariaLabel={`Development step: ${label}`} disabled={props.disabled === true}
-      title={link?.step != null ? `Step: ${stepById(link.step, link.phase)?.title ?? link.step}. Click to change the phase and step.` : "Click to set the development phase and step"}
-      label={label} items={() => linkMenuItems(process, key, (step) => void dev.mutate(linkOp(key, step), "Linking…"))} />
+    <MenuButton variant="ghost" size="sm" className="dev-step-chip" ariaLabel={`Development step: ${label}${tone === "overdue" ? " (earlier phase)" : ""}`} disabled={props.disabled === true}
+      title={link?.step != null ? `Step: ${stepById(link.step, link.phase)?.title ?? link.step}${tone === "overdue" ? " (an earlier phase than the current one)" : ""}. Click to change the phase and step.` : "Click to set the development phase and step"}
+      label={<>{tone === "current" ? <StatusDot tone="info" /> : tone === "overdue" ? <StatusDot tone="warning" /> : null}<span className="dev-ellipsis">{label}</span></>} items={() => linkMenuItems(process, key, (step) => void dev.mutate(linkOp(key, step), "Linking…"))} />
   );
 }
 
@@ -62,19 +63,15 @@ export function WaitsOnLine(props: { task: QueueTask; development: CardDevelopme
   );
 }
 
-function SheetFrame(props: { title: string; onClose: () => void; children: ReactNode }) {
-  return (
-    <div className="fq-sheet-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
-      <div className="fq-sheet dev-sheet" role="dialog" aria-modal="true" aria-label={props.title} onKeyDown={(e) => { if (e.key === "Escape") props.onClose(); }}>
-        <h2>{props.title}</h2>
-        {props.children}
-      </div>
-    </div>
-  );
-}
+type SheetProps = { task: QueueTask; development: CardDevelopment; onClose: () => void };
 
 /** "Link to step…": pick the phase and step this task serves, or mark it outside the process. */
-export function LinkStepSheet(props: { task: QueueTask; development: CardDevelopment; onClose: () => void }) {
+export function LinkStepSheet(props: SheetProps) {
+  return <Sheet title={`Link ${keyOf(props.task)!} to a step`} onClose={props.onClose}><LinkStepForm {...props} /></Sheet>;
+}
+
+/** The Link to step sheet's contents, separate so tests can render them (the sheet is a portal). */
+export function LinkStepForm(props: SheetProps) {
   const { process, dev } = props.development;
   const key = keyOf(props.task)!;
   const current = process.links[key];
@@ -84,32 +81,46 @@ export function LinkStepSheet(props: { task: QueueTask; development: CardDevelop
     const ok = await dev.mutate(linkOp(key, step), "Linking…");
     if (ok) props.onClose(); else setMessage(dev.current.message);
   };
+  // The phase's steps, then Outside the process (a link with no step), as one list.
+  const rows: { step: string | null; title: string; summary: string }[] = [
+    ...stepsIn(phase).map((step) => ({ step: step.id, title: step.title, summary: step.summary })),
+    { step: null, title: OUTSIDE_PROCESS_TITLE, summary: "For work that serves no step." },
+  ];
   return (
-    <SheetFrame title={`Link ${key} to a step`} onClose={props.onClose}>
-      <p className="muted">{props.task.title}</p>
-      <div className="dev-phase-tabs" role="tablist" aria-label="Phase">
-        {DEVELOPMENT_PHASES.map((p) => <button key={p} type="button" role="tab" aria-selected={p === phase} className={`${p === phase ? "on" : ""}${p === process.currentPhase ? " current" : ""}`} onClick={() => setPhase(p)}>{PHASE_TITLES[p]}</button>)}
-      </div>
-      <div className="dev-sheet-list" role="listbox" aria-label={`${PHASE_TITLES[phase]} steps`}>
-        {stepsIn(phase).map((step) => (
-          <button key={step.id} type="button" role="option" aria-selected={current?.step === step.id} className={`dev-sheet-option${current?.step === step.id ? " on" : ""}`} onClick={() => void choose(step.id)}>
-            <strong>{step.title}</strong><span className="dev-caption">{step.summary}</span>
+    <>
+      <p className="dev-caption">{props.task.title}</p>
+      <Field label="Phase">
+        {(id) => (
+          <Select id={id} value={phase} onChange={(e) => setPhase(e.target.value as DevelopmentPhase)}>
+            {DEVELOPMENT_PHASES.map((p) => <option key={p} value={p}>{p === process.currentPhase ? `${PHASE_TITLES[p]} (current)` : PHASE_TITLES[p]}</option>)}
+          </Select>
+        )}
+      </Field>
+      {/* Each row links the task when picked; the linked one is marked current. Raw buttons, since a row holds a title and a summary. */}
+      <div className="dev-sheet-list" role="group" aria-label={`${PHASE_TITLES[phase]} steps`}>
+        {rows.map((row) => (
+          <button key={row.step ?? "outside"} type="button" aria-current={current !== undefined && current.step === row.step ? "true" : undefined} className="dev-sheet-option" onClick={() => void choose(row.step)}>
+            <strong>{row.title}</strong><span className="dev-caption">{row.summary}</span>
           </button>
         ))}
       </div>
-      {message !== null ? <div className="fq-card-message" role="alert">{message}</div> : null}
-      <div className="fq-row-end">
-        {current !== undefined ? <button type="button" onClick={() => void dev.mutate({ kind: "unlink", task_key: key }, "Unlinking…").then((ok) => { if (ok) props.onClose(); })}>Unlink</button> : null}
-        <button type="button" aria-pressed={current !== undefined && current.step === null} onClick={() => void choose(null)}>{OUTSIDE_PROCESS_TITLE}</button>
+      {message !== null ? <div className="dev-error" role="alert">{message}</div> : null}
+      <div className="dev-sheet-actions">
+        {current !== undefined ? <Button onClick={() => void dev.mutate({ kind: "unlink", task_key: key }, "Unlinking…").then((ok) => { if (ok) props.onClose(); })}>Unlink</Button> : null}
         <span className="spacer" />
-        <button type="button" onClick={props.onClose}>Done</button>
+        <Button onClick={props.onClose}>Done</Button>
       </div>
-    </SheetFrame>
+    </>
   );
 }
 
 /** "Dependencies…": the other open tasks of the project, checked when this one waits on them. */
-export function DependenciesSheet(props: { task: QueueTask; development: CardDevelopment; onClose: () => void }) {
+export function DependenciesSheet(props: SheetProps) {
+  return <Sheet title={`${keyOf(props.task)!} depends on`} onClose={props.onClose}><DependenciesForm {...props} /></Sheet>;
+}
+
+/** The Dependencies sheet's contents, separate so tests can render them. */
+export function DependenciesForm(props: SheetProps) {
   const { process, dev, openTasks } = props.development;
   const key = keyOf(props.task)!;
   const candidates = openTasks.filter((t) => t.task_id !== props.task.task_id && keyOf(t) !== null);
@@ -121,27 +132,21 @@ export function DependenciesSheet(props: { task: QueueTask; development: CardDev
     setMessage(ok ? dependencyMessage(key, other, enabled) : dev.current.message);
   };
   return (
-    <SheetFrame title={`${key} depends on`} onClose={props.onClose}>
-      <p className="muted">{props.task.title}</p>
+    <>
+      <p className="dev-caption">{props.task.title}</p>
       <div className="dev-sheet-list">
-        {candidates.length === 0 ? <p className="muted">No other open tasks</p> : candidates.map((t) => {
+        {candidates.length === 0 ? <p className="dev-caption">No other open tasks</p> : candidates.map((t) => {
           const other = keyOf(t)!;
-          const on = prerequisites.includes(other);
-          return (
-            <label key={t.task_id} className="dev-sheet-check">
-              <input type="checkbox" checked={on} onChange={(e) => void toggle(other, e.target.checked)} />
-              <span className="dev-mono">{other}</span> <span>· {t.title}</span>
-            </label>
-          );
+          return <Checkbox key={t.task_id} checked={prerequisites.includes(other)} onCheckedChange={(on) => void toggle(other, on)} label={<><span className="dev-mono">{other}</span> · {t.title}</>} />;
         })}
       </div>
-      {message !== null ? <div className="fq-card-message" role="status">{message}</div> : null}
-      <div className="fq-row-end"><button type="button" className="primary" onClick={props.onClose}>Done</button></div>
-    </SheetFrame>
+      {message !== null ? <div className="dev-caption" role="status">{message}</div> : null}
+      <div className="dev-sheet-actions"><span className="spacer" /><Button variant="primary" onClick={props.onClose}>Done</Button></div>
+    </>
   );
 }
 
 /** The queue's phase heading between groups in Phase order (Focus Queue PhaseHeading). */
 export function PhaseHeading(props: { title: string; count: number }) {
-  return <div className="dev-phase-heading" role="heading" aria-level={3}><span>{props.title.toUpperCase()}</span><span className="dev-phase-rule" /><span>{props.count}</span></div>;
+  return <div className="dev-phase-heading" role="heading" aria-level={3}><span>{props.title}</span><span className="dev-caption">{props.count}</span></div>;
 }

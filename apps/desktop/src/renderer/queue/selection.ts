@@ -17,6 +17,16 @@ export function publishSelection(next: QueueSelection): void {
   for (const listener of listeners) listener();
 }
 
+let sheetClosedAt = 0;
+
+/**
+ * A New task or project sheet closed. A sheet opened by a shortcut leaves focus nowhere; for a few
+ * seconds the rail gives it to the selected card, which after a launch is the new task once listed.
+ */
+export function noteSheetClosed(): void { sheetClosedAt = Date.now(); }
+
+export function sheetJustClosed(): boolean { return Date.now() - sheetClosedAt < 3000; }
+
 export function currentSelection(): QueueSelection {
   return current;
 }

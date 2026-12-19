@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ListModel } from "../dist/renderer/load.js";
-import { NewAgentSheet, NewTaskSheet } from "../dist/renderer/queue/Sheets.js";
+import { DraftList, NewAgentForm, NewTaskForm, PromptDraftEntry } from "../dist/renderer/queue/Sheets.js";
+import { elementTree } from "./sheet-frame.mjs";
 import { NewAgentButton } from "../dist/renderer/queue/NewAgentButton.js";
 import { QueueRail } from "../dist/renderer/queue/QueueRail.js";
-import { HoverIntent, TASK_DRAFT_AUTOSAVE_MS, TASK_DRAFT_CHANGE_EVENT, TASK_DRAFT_MENU_CLOSE_MS, TASK_DRAFT_STORAGE_KEY, TaskDraftStore, taskDraftMenuPlacement } from "../dist/renderer/queue/task-drafts.js";
+import { HoverIntent, TASK_DRAFT_AUTOSAVE_MS, TASK_DRAFT_CHANGE_EVENT, TASK_DRAFT_MENU_CLOSE_MS, TASK_DRAFT_STORAGE_KEY, TaskDraftStore } from "../dist/renderer/queue/task-drafts.js";
 import { MemoryStorage } from "../dist/renderer/files/drafts.js";
 import { FakeBridge, PROJECT, taskView } from "./fake-bridge.mjs";
 
@@ -109,20 +109,21 @@ test("the actual rail plus and New Agent entries own scoped draft pickers before
     const rail = renderToStaticMarkup(createElement(QueueRail, {
       bridge, model, selectedAgentId: null, intents: { openAgent() {}, openFiles() {}, openDocument() {}, setMode() {} },
     }));
-    assert.match(rail, /fq-draft-entry[^]*aria-label="New task"/);
-    assert.match(rail, /Recovered from the plus/);
-    assert.doesNotMatch(rail, /Recovered from New Agent|Do not show task two|role="dialog"/);
+    // The drafts render in a popover (a portal) on hover; its rows are checked through DraftList.
+    assert.match(rail, /fq-draft-entry[^]*>New task</);
     const agent = renderToStaticMarkup(createElement(NewAgentButton, { bridge, task: taskView(), onLaunched() {} }));
     assert.match(agent, /fq-draft-entry[^]*fq-split-main/);
-    assert.match(agent, /Recovered from New Agent/);
-    assert.doesNotMatch(agent, /Recovered from the plus|Do not show task two|role="dialog"/);
+    // Each entry lists its own scope: the plus the project's task-less drafts, New Agent its task's.
+    const entryDrafts = (taskId) => elementTree(PromptDraftEntry, { projectId: PROJECT.project_id, ...(taskId === undefined ? {} : { taskId }), onChoose() {}, children: null }).props.drafts.map((d) => d.prompt);
+    assert.deepEqual(entryDrafts(), ["Recovered from the plus"]);
+    assert.deepEqual(entryDrafts("t1"), ["Recovered from New Agent"]);
 
-    const taskSheet = (initialDraft) => renderToStaticMarkup(createElement(NewTaskSheet, {
+    const taskSheet = (initialDraft) => renderToStaticMarkup(createElement(NewTaskForm, {
       bridge, model, projectId: PROJECT.project_id, projectName: PROJECT.name, canLaunch: false, initialDraft, onClose() {},
     }));
     assert.match(taskSheet(taskDraft), /<textarea[^>]*>Recovered from the plus<\/textarea>/);
     assert.doesNotMatch(taskSheet(agentDraft), /<textarea[^>]*>Recovered from New Agent/);
-    const agentSheet = (initialDraft) => renderToStaticMarkup(createElement(NewAgentSheet, {
+    const agentSheet = (initialDraft) => renderToStaticMarkup(createElement(NewAgentForm, {
       bridge, task: taskView(), initialDraft, onClose() {}, onLaunched() {}, onPhase() {},
     }));
     assert.match(agentSheet(agentDraft), /<textarea[^>]*>Recovered from New Agent<\/textarea>/);
@@ -141,16 +142,18 @@ test("the Create Task action exposes prompt-only draft rows with restore and eas
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
   try {
     const bridge = new FakeBridge();
-    const html = renderToStaticMarkup(createElement(NewTaskSheet, {
+    const html = renderToStaticMarkup(createElement(NewTaskForm, {
       bridge, model: new ListModel(bridge), projectId: PROJECT.project_id, projectName: PROJECT.name, canLaunch: false, onClose() {},
     }));
-    assert.match(html, /Create Task ⌘↩/);
-    assert.match(html, /class="fq-drafts-trigger"/);
-    assert.match(html, /aria-label="Saved prompt drafts"/);
-    assert.match(html, /Implement draft prompts\nwithout naming them/);
-    assert.match(html, /title="Restore this prompt"/);
-    assert.match(html, /aria-label="Delete draft: Implement draft prompts without naming them"/);
-    assert.doesNotMatch(html, /Draft 1/);
+    assert.match(html, /Create task/);
+    assert.match(html, /class="[^"]*fq-drafts-trigger"[^>]*>(?:<[^>]*>)*Drafts 1</);
+    // The rows render in a popover (a portal), so they are checked on their own.
+    const rows = renderToStaticMarkup(createElement(DraftList, { drafts: drafts.list(PROJECT.project_id), disabled: false, onChoose() {}, onRemove() {} }));
+    assert.match(rows, /aria-label="Saved prompt drafts"/);
+    assert.match(rows, /Implement draft prompts\nwithout naming them/);
+    assert.match(rows, /title="Restore this prompt"/);
+    assert.match(rows, /aria-label="Delete draft: Implement draft prompts without naming them"/);
+    assert.doesNotMatch(rows, /Draft 1/);
   } finally {
     if (previous === undefined) delete globalThis.localStorage;
     else Object.defineProperty(globalThis, "localStorage", previous);
@@ -167,15 +170,15 @@ test("the New Agent sheet exposes the task's own prompt drafts, never the projec
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
   try {
     const bridge = new FakeBridge();
-    const html = renderToStaticMarkup(createElement(NewAgentSheet, {
+    const html = renderToStaticMarkup(createElement(NewAgentForm, {
       bridge, task: taskView(), onClose() {}, onLaunched() {}, onPhase() {},
     }));
-    assert.match(html, /Launch ⌘↩/);
-    assert.match(html, /class="fq-drafts-trigger"/);
-    assert.match(html, /aria-label="Saved prompt drafts"/);
-    assert.match(html, /Review the parser on this task/);
-    assert.doesNotMatch(html, /A New Task draft/);
-    assert.doesNotMatch(html, /Another task&#x27;s agent draft/);
+    assert.match(html, />Launch</);
+    assert.match(html, /class="[^"]*fq-drafts-trigger"[^>]*>(?:<[^>]*>)*Drafts 1</, "one draft: this task's, not the project's or another task's");
+    const rows = renderToStaticMarkup(createElement(DraftList, { drafts: drafts.list(PROJECT.project_id, "t1"), disabled: false, onChoose() {}, onRemove() {} }));
+    assert.match(rows, /Review the parser on this task/);
+    assert.doesNotMatch(rows, /A New Task draft/);
+    assert.doesNotMatch(rows, /Another task&#x27;s agent draft/);
   } finally {
     if (previous === undefined) delete globalThis.localStorage;
     else Object.defineProperty(globalThis, "localStorage", previous);
@@ -191,7 +194,7 @@ test("a restored draft is the prompt, not a row in its own sheet's list, so savi
   try {
     const bridge = new FakeBridge();
     const model = new ListModel(bridge);
-    const sheet = () => renderToStaticMarkup(createElement(NewTaskSheet, {
+    const sheet = () => renderToStaticMarkup(createElement(NewTaskForm, {
       bridge, model, projectId: PROJECT.project_id, projectName: PROJECT.name, canLaunch: false, initialDraft: editing, onClose() {},
     }));
     const alone = sheet();
@@ -199,9 +202,7 @@ test("a restored draft is the prompt, not a row in its own sheet's list, so savi
     assert.doesNotMatch(alone, /fq-drafts-trigger/, "the only draft is the prompt itself: no Drafts button beside Cancel");
     drafts.put(PROJECT.project_id, null, "Another saved draft", 20);
     const withOther = sheet();
-    assert.match(withOther, /class="fq-drafts-trigger"[^]*Drafts <span>1<\/span>/);
-    assert.match(withOther, /fq-draft-restore[^]*Another saved draft/);
-    assert.doesNotMatch(withOther, /fq-draft-restore[^"]*"[^>]*>[^]*?<span>The draft being edited<\/span>/);
+    assert.match(withOther, /class="[^"]*fq-drafts-trigger"[^]*Drafts 1</, "the list holds the other draft only, not the one being edited");
   } finally {
     if (previous === undefined) delete globalThis.localStorage;
     else Object.defineProperty(globalThis, "localStorage", previous);
@@ -233,14 +234,4 @@ test("the drafts stay open while the pointer moves from Create Task to them, and
   assert.equal(intent.open, false, "choosing a draft or Escape closes at once");
   assert.deepEqual(changes, [true, false, true, false]);
   assert.ok(TASK_DRAFT_MENU_CLOSE_MS >= 250, "the grace period is long enough to cross from the button to a draft");
-});
-
-test("the drafts line up below Create Task unless the window has no room there", () => {
-  assert.deepEqual(taskDraftMenuPlacement({ top: 300, bottom: 330 }, 900), { side: "below", maxHeight: 300 });
-  assert.deepEqual(taskDraftMenuPlacement({ top: 600, bottom: 630 }, 830), { side: "below", maxHeight: 188 });
-  assert.equal(taskDraftMenuPlacement({ top: 760, bottom: 790 }, 860).side, "above");
-  const css = readFileSync(new URL("../src/renderer/queue/queue.css", import.meta.url), "utf8");
-  assert.match(css, /\.fq-draft-popover \{\n  position: fixed;/, "fixed, so the scrolling sheet cannot clip it");
-  assert.match(css, /\.fq-draft-popover\.open \.fq-draft-list li \{[^}]*calc\(var\(--i, 0\) \* 35ms\)/, "cards slide out one after another");
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^@]*\.fq-draft-list li/);
 });
