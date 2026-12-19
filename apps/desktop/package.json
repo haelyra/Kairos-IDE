@@ -36,7 +36,9 @@
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "6.0.0",
     "dockview-react": "8.8.3",
+    "lucide-react": "1.89.0",
     "pdfjs-dist": "6.5.438",
+    "radix-ui": "1.8.4",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
