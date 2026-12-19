@@ -57,7 +57,7 @@ async function until(what, check, ms = 15_000) {
 
 /** Closes the pane if open, then opens the agent's row; resolves once the view has a terminal. */
 async function reopen() {
-  await probe({ op: "click", selector: "button[data-command=close-view]" });
+  await probe({ op: "click", selector: ".dv-tab.dv-active-tab .dv-default-tab-action" });
   await sleep(200);
   const clicked = await probe({ op: "click", selector: ".agent-row", text: values.agent });
   if (!clicked.clicked) throw new Error("agent row not found");

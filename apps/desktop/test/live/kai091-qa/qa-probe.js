@@ -230,6 +230,8 @@ function snapshot(cmd) {
     buttons: pick("button, [role=button]").map((b) => norm(b.textContent) || b.getAttribute("aria-label") || b.getAttribute("title") || "").slice(0, 200),
     inputs: pick("input, textarea, select").map((el) => ({ tag: el.tagName.toLowerCase(), type: el.getAttribute("type"), aria: el.getAttribute("aria-label"), placeholder: el.getAttribute("placeholder"), value: String(el.value ?? "").slice(0, 80), options: el instanceof HTMLSelectElement ? [...el.options].map((o) => o.value) : undefined })).slice(0, 60),
     tabs: pick(".dv-tab, [role=tab]").map((t) => ({ text: norm(t.textContent).slice(0, 80), active: t.classList.contains("dv-active-tab") || t.getAttribute("aria-selected") === "true" })),
+    // Every open pane, its tab shown or not (Supervise shows panes without a tab strip).
+    panels: [...document.querySelectorAll(".dv-tab")].map((t) => norm(t.textContent).slice(0, 80)),
     dockview: document.querySelectorAll(".dv-dockview, .dockview-theme-dark, .dockview-theme-light, [class*='dockview-theme']").length,
     headings: pick("h1, h2, h3").map((h) => norm(h.textContent).slice(0, 80)).slice(0, 40),
     editors: editors(),

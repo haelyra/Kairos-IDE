@@ -5,12 +5,14 @@
 // retime call the demo daemon's schedule.* and report.schedule_set handlers.
 import { createElement as h, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { LucideProvider } from "lucide-react";
 import { hostBridge } from "../../../src/renderer/bridge.js";
 import { reportErrorText } from "../../../src/renderer/api/reports.js";
 import { SchedulePage } from "../../../src/renderer/schedule/SchedulePage.js";
 import type { Build, Outcome, Schedule, ScheduleData, ScheduleRun } from "../../../src/renderer/schedule/contract.js";
 import type { ReportRun, ReportSchedule } from "../../../src/renderer/api/reports.js";
 import { uuidv7 } from "../../../src/renderer/uuid.js";
+import { TooltipProvider } from "../../../src/renderer/ui/index.js";
 
 const EMPTY: ScheduleData = { loaded: false, error: null, unsupported: false, schedules: [], runs: [], reportSchedules: [], reportRuns: [] };
 
@@ -71,12 +73,14 @@ export function mountScheduleDemo(): void {
   const div = document.createElement("div");
   host.appendChild(div);
   const root = createRoot(div);
+  // A root of its own, so it gets the providers main.tsx gives the app: icons at 14 px, and tooltips.
+  const render = (props: Parameters<typeof DemoSchedule>[0]) => root.render(h(LucideProvider, { size: 14 }, h(TooltipProvider, null, h(DemoSchedule, props))));
   const close = () => setTimeout(() => { root.unmount(); div.remove(); }, 0);
   void (hostBridge().ksp.call("project.list", { cursor: null, limit: 100 }) as Promise<{ projects: { project_id: string; name: string }[] }>).then((list) => {
     const projects = (list.projects ?? []).map((p) => ({ id: p.project_id, name: p.name }));
-    root.render(h(DemoSchedule, { projects, selectedProjectId: projects[0]?.id ?? null, close }));
+    render({ projects, selectedProjectId: projects[0]?.id ?? null, close });
   }, (error: unknown) => {
     console.error("demo-schedule: project.list failed", error);
-    root.render(h(DemoSchedule, { projects: [], selectedProjectId: null, close }));
+    render({ projects: [], selectedProjectId: null, close });
   });
 }

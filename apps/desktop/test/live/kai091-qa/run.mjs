@@ -199,6 +199,11 @@ async function allTasks(projectId) {
   const r = await kspCall("task.list", { project_id: projectId, cursor: null, limit: 200 });
   return r.ok ? r.body.tasks : [];
 }
+/** Every task in every project: a task made in the All scope goes where kairosd places it. */
+async function tasksEverywhere() {
+  const r = await kspCall("project.list", { cursor: null, limit: 200 });
+  return (await Promise.all((r.body?.projects ?? []).map((p) => allTasks(p.project_id)))).flat();
+}
 async function sessions() {
   const r = await kspCall("session.list", { cursor: null, limit: 200 });
   return r.ok ? r.body.sessions ?? [] : [];
@@ -367,15 +372,53 @@ const passIf = (rec, ok, reason) => { rec.status = ok ? "pass" : "fail"; if (!ok
 const notRun = (rec, reason) => { rec.status = "not-run"; rec.reason = reason; };
 
 const card = (key) => `[data-task-id="${seed.tasks[key]}"]`;
-/** Clicks a work-mode radio and waits for it to be checked. */
+/** Selects a task card: New agent and Files show on the selected card only. */
+async function selectCard(key) {
+  await qa("click", { selector: `${card(key)} .task-title` });
+  await sleep(300);
+}
+const MODE_KEYS = { Supervise: "1", Review: "2", Prototype: "3" };
+/** Picks a work mode with its radio, or with ⌘1–3 when the radio is hidden (Prototype shows only once a canvas exists). */
 async function setMode(label) {
   const r = await qa("click", { selector: "[aria-label='Work mode'] [role=radio]", exact: label });
-  await until(`${label} mode`, async () => (await qa("count", { selector: "[aria-label='Work mode'] [role=radio][aria-checked=true]", exact: label })).count === 1, 5_000).catch(() => null);
+  if (!r.clicked) await qa("key", { key: MODE_KEYS[label], code: `Digit${MODE_KEYS[label]}`, meta: true });
+  const checked = await until(`${label} mode`, async () => (await qa("count", { selector: "[aria-label='Work mode'] [role=radio][aria-checked=true]", exact: label })).count === 1, 5_000).catch(() => false);
   await sleep(500);
-  return r.clicked === true;
+  return checked === true;
 }
-/** Clicks an item in the open fixed-position rail menu (Menu.tsx renders role=menu outside the card). */
-const menuPick = (re) => qa("click", { selector: "[role=menu] [role=menuitemcheckbox], [role=menu] button", re });
+/** Clicks an item in the open fixed-position menu (Menu.tsx renders role=menu outside the card). */
+const menuPick = (re) => qa("click", { selector: "[role=menu] [role^=menuitem], [role=menu] button", re });
+/** The rail's List options menu: which tasks to list (Open tasks, Completed, Archived), their order, views, search. */
+async function railMenu(re) {
+  await qa("click", { selector: "[aria-label='List options']" });
+  await sleep(300);
+  return menuPick(re);
+}
+/** Opens a task card's ⋯ menu. A scripted pointerdown does not open a Radix menu in WKWebView (a real click does), so the trigger gets Enter, as from the keyboard. */
+async function openCardMenu(key) {
+  const trigger = `${card(key)} [aria-label^="Task options for"]`;
+  const open = await qa("click", { selector: trigger });
+  await sleep(250);
+  if ((await qa("count", { selector: "[role=menu]" })).count > 0) return open;
+  return qa("key", { selector: trigger, key: "Enter" });
+}
+/** Opens a task card's ⋯ menu and picks each label in turn (a submenu, then its item). A label is a prefix: Priority and Status also show their value. */
+async function cardMenu(key, ...path) {
+  await selectCard(key);
+  const open = await openCardMenu(key);
+  let pick = { clicked: false };
+  for (const label of path) {
+    await sleep(250);
+    pick = await menuPick(`^${label}`);
+    if (!pick.clicked) {
+      pick = { ...pick, open, menu: (await qa("text", { selector: "[role=menu]" })).texts };
+      await qa("key", { key: "Escape" }); await qa("key", { key: "Escape" });
+      break;
+    }
+  }
+  await sleep(200);
+  return pick;
+}
 
 /** Opens an agent's terminal from its row in the task card (expanding the Agents disclosure when needed). */
 async function openAgent(agentId, taskKey, sessionId) {
@@ -525,7 +568,7 @@ async function dropFlows() {
   await until("gamma's card", async () => (await qa("count", { selector: card("gamma") })).count > 0, 30_000);
 
   await flow("drop-new-task", ["KAI-174 1"], "Files dropped on the New task sheet add their paths to the prompt", async (rec) => {
-    const open = await qa("click", { selector: "[aria-label='New task']" });
+    const open = await qa("click", { selector: "button", exact: "New task" });
     if (!open.clicked) { notRun(rec, "no New task control"); return; }
     const field = "[role=dialog] textarea[aria-label='Task prompt']";
     await until("New task sheet", async () => (await qa("count", { selector: field })).count > 0, 5_000);
@@ -541,6 +584,7 @@ async function dropFlows() {
   });
 
   await flow("drop-new-agent", ["KAI-174 1"], "Files dropped on the New Agent sheet add their paths to the prompt", async (rec) => {
+    await selectCard("gamma");
     const button = { selector: `${card("gamma")} .fq-split-main` };
     let open = await qa("click", button);
     if (!open.clicked) { await qa("click", { selector: `${card("gamma")} .fq-agents-toggle` }); await sleep(300); open = await qa("click", button); }
@@ -559,8 +603,16 @@ async function dropFlows() {
   });
 
   await flow("drop-qchat", ["KAI-174 2"], "A file dropped on Queue chat adds its path to the message", async (rec) => {
-    const open = await qa("click", { selector: "[role=tab]", exact: "QChat" });
-    if (!open.clicked) { notRun(rec, "no QChat tab"); return; }
+    // Queue chat is experimental: Settings › General › Show experimental features, then List options › Queue chat.
+    await qa("key", { key: ",", code: "Comma", meta: true });
+    const toggle = { selector: "[role=switch][aria-checked=false]", re: "^Show experimental features" };
+    await until("Settings", async () => (await qa("count", { selector: "[role=switch]", re: "^Show experimental features" })).count > 0, 5_000).catch(() => null);
+    rec.checks.experimental = await qa("click", toggle);
+    await sleep(300);
+    await qa("key", { key: "Escape" });
+    await sleep(300);
+    const open = await railMenu("^Queue chat$");
+    if (!open.clicked) { notRun(rec, "no Queue chat in the rail's List options menu"); return; }
     const field = ".qchat-composer textarea";
     await until("Queue chat composer", async () => (await qa("count", { selector: field })).count > 0, 10_000);
     await qa("fill", { selector: field, value: "" });
@@ -716,23 +768,30 @@ async function runFlows() {
   await flow("launch", [8], "App window opens against the throwaway kairosd", async (rec) => {
     const snap = await until("rail content", async () => { const s = await qa("snapshot"); return s.text && !/Coordinator starting/.test(s.text) ? s : null; }, 60_000);
     const report = await probe("report");
-    rec.checks = { window: appWindow, locked: screenState().locked, visibility: snap.visibility, csp_violations: report.violations.length, storage_keys_at_first_launch: Object.keys(snap.storage ?? {}), unavailable: /Coordinator unavailable/.test(snap.text), dockview: snap.dockview, tabs: snap.tabs };
+    rec.checks = { window: appWindow, locked: screenState().locked, visibility: snap.visibility, csp_violations: report.violations.length, storage_keys_at_first_launch: Object.keys(snap.storage ?? {}), unavailable: /Kairos service unavailable|Kairos could not load your tasks/.test(snap.text), dockview: snap.dockview, tabs: snap.tabs };
     await shot(rec, "launch");
-    passIf(rec, appWindow !== null && !rec.checks.unavailable && rec.checks.csp_violations === 0, appWindow === null ? "no app window found" : rec.checks.unavailable ? "the app shows Coordinator unavailable" : rec.checks.csp_violations ? `${rec.checks.csp_violations} CSP violations` : "");
+    passIf(rec, appWindow !== null && !rec.checks.unavailable && rec.checks.csp_violations === 0, appWindow === null ? "no app window found" : rec.checks.unavailable ? "the app shows the service unavailable or tasks not loaded" : rec.checks.csp_violations ? `${rec.checks.csp_violations} CSP violations` : "");
   });
 
   await flow("task-list", [1], "Queue rail shows the seeded project, tasks, and agents", async (rec) => {
     const titles = Object.values(seed.titles);
-    const snap = await until("all seeded task titles", async () => { const s = await qa("snapshot"); return titles.every((t) => s.text.includes(t)) ? s : null; }, 30_000).catch(async () => qa("snapshot"));
+    await until("all seeded task titles", async () => { const s = await qa("snapshot"); return titles.every((t) => s.text.includes(t)) ? s : null; }, 30_000).catch(() => null);
+    // The selected card shows its summary and New agent; the List options menu holds the lists and search.
+    await selectCard("alpha");
+    const snap = await qa("snapshot");
+    await qa("click", { selector: "[aria-label='List options']" });
+    await sleep(300);
+    const menu = (await qa("text", { selector: "[role=menu]" })).texts.join("\n");
+    await qa("key", { key: "Escape" });
     const has = (re) => re.test(snap.text) || snap.buttons.some((b) => re.test(b));
     rec.checks = {
       titles: Object.fromEntries(titles.map((t) => [t, snap.text.includes(t)])),
       project_name: snap.text.includes("KAI-091 QA"),
       priority_badge: has(/\b(critical|high|medium|low)\b/i),
       status_badge: has(/\b(backlog|in[- ]progress|qa|resolved|cancelled)\b/i),
-      focus_tab: has(/\bfocus\b/i),
-      completed_tab: has(/\bcompleted\b/i),
-      search: snap.inputs.some((i) => /search|filter/i.test(`${i.aria} ${i.placeholder} ${i.type}`)),
+      focus_tab: /\bopen tasks\b/i.test(menu),
+      completed_tab: /\bcompleted\b/i.test(menu),
+      search: /\bsearch tasks\b/i.test(menu),
       new_agent: has(/new agent|launch/i),
       cards: (await qa("count", { selector: "[data-task-id]" })).count,
       seeded_summary_shown: snap.text.includes("What: a clock agent"),
@@ -742,12 +801,12 @@ async function runFlows() {
     passIf(rec, allTitles, allTitles ? "" : `missing titles: ${titles.filter((t) => !rec.checks.titles[t]).join(", ")}`);
   });
 
-  await flow("fq-cards", [1], "Task cards carry FQ details: priority and status badges, Focus and Completed tabs, search, New Agent", async (rec) => {
+  await flow("fq-cards", [1], "Task cards carry FQ details: priority and status badges, open and completed lists, search, New Agent", async (rec) => {
     const tl = result.flows.find((f) => f.id === "task-list")?.checks ?? {};
     const want = ["priority_badge", "status_badge", "focus_tab", "completed_tab", "search", "new_agent", "seeded_summary_shown"];
     rec.checks = Object.fromEntries(want.map((k) => [k, tl[k] === true]));
     rec.evidence = result.flows.find((f) => f.id === "task-list")?.evidence ?? [];
-    if (!rec.checks.focus_tab && !rec.checks.completed_tab) { notRun(rec, "no Focus or Completed tab (lane 3's queue rail not in this build)"); return; }
+    if (!rec.checks.focus_tab && !rec.checks.completed_tab) { notRun(rec, "no Open tasks or Completed list in the rail's List options menu"); return; }
     const missing = want.filter((k) => !rec.checks[k]);
     passIf(rec, missing.length === 0, missing.length ? `missing: ${missing.join(", ")}` : "");
   });
@@ -933,16 +992,25 @@ async function runFlows() {
 
   await flow("create-task", [2], "Create a task from the New Task sheet", async (rec) => {
     const title = `QA epsilon: created in the app ${stamp.slice(-6)}`;
-    const open = await qa("click", { selector: "[aria-label='New task']" });
+    const open = await qa("click", { selector: "button", exact: "New task" });
     rec.checks.open = open;
     if (!open.clicked) { notRun(rec, "no New Task control"); return; }
-    await until("New Task sheet", async () => (await qa("count", { selector: "[role=dialog] input" })).count > 0, 5_000);
-    rec.checks.title = await qa("fill", { selector: "[role=dialog] input", value: title });
-    rec.checks.summary = await qa("fill", { selector: "[role=dialog] textarea", value: "What: QA task. Why: create flow. How: the sheet." });
-    rec.checks.priority = await qa("click", { selector: "[role=dialog] [role=radio]", exact: "High" });
+    // The sheet asks for a prompt; title, summary and "Start an agent" are under Options, priority is a menu.
+    const prompt = "[role=dialog] textarea[aria-label='Task prompt']";
+    await until("New Task sheet", async () => (await qa("count", { selector: prompt })).count > 0, 5_000);
+    rec.checks.prompt = await qa("fill", { selector: prompt, value: "Check the create flow end to end." });
+    rec.checks.options = await qa("click", { selector: "[role=dialog] button", exact: "Options" });
+    await until("Options", async () => (await qa("count", { selector: "[role=dialog] input", re: "^Title" })).count > 0, 5_000);
+    rec.checks.title = await qa("fill", { selector: "[role=dialog] input", re: "^Title", value: title });
+    rec.checks.summary = await qa("fill", { selector: "[role=dialog] textarea", re: "^Summary", value: "What: QA task. Why: create flow. How: the sheet." });
+    rec.checks.no_agent = await qa("click", { selector: "[role=dialog] [role=switch][aria-checked=true]", re: "^Start an agent" });
+    await qa("click", { selector: "[role=dialog] button", re: "priority$" });
+    await sleep(300);
+    rec.checks.priority = await menuPick("^High$");
+    await sleep(300);
     await shot(rec, "new-task-sheet");
     rec.checks.submit = await qa("click", { selector: "[role=dialog] button[type=submit]" });
-    const made = await until("task in kairosd", async () => (await allTasks(seed.project)).find((t) => t.title === title) ?? null, 10_000).catch(() => null);
+    const made = await until("task in kairosd", async () => (await tasksEverywhere()).find((t) => t.title === title) ?? null, 10_000).catch(() => null);
     const shown = await until("task in the rail", async () => (await qa("snapshot", { chars: 20_000 })).text.includes(title), 10_000).then(() => true, () => false);
     rec.checks.task = made ? { task_id: made.task_id, priority: made.priority, summary: made.summary ?? null } : null;
     rec.checks.shown = shown;
@@ -955,48 +1023,41 @@ async function runFlows() {
   await flow("edit-task", [2], "Edit priority and status; pin, reorder, complete, reopen", async (rec) => {
     const g = seed.tasks.gamma;
     const applied = (name, check, ms = 6_000) => until(name, async () => check(await taskById(g)), ms).then(() => "applied", () => "not applied");
-    rec.checks.priority_open = await qa("click", { selector: `${card("gamma")} [aria-label^="Priority:"]` });
-    if (!rec.checks.priority_open.clicked) { notRun(rec, "no priority badge menu on the task card"); return; }
-    await sleep(200);
-    rec.checks.priority_pick = await menuPick("^Critical$");
+    rec.checks.priority_pick = await cardMenu("gamma", "Priority", "Critical");
+    if (!rec.checks.priority_pick.clicked) { notRun(rec, "no Priority in the task card's ⋯ menu"); return; }
     rec.checks.priority = await applied("priority critical", (t) => t.priority === "critical");
-    await qa("click", { selector: `${card("gamma")} [aria-label^="Status:"]` });
-    await sleep(200);
-    rec.checks.status_pick = await menuPick("^In progress$");
+    rec.checks.status_pick = await cardMenu("gamma", "Status", "In progress");
     rec.checks.status = await applied("status in-progress", (t) => t.status === "in-progress");
-    await qa("click", { selector: `${card("gamma")} [aria-label^="More options for"]` });
-    await sleep(200);
-    rec.checks.pin_pick = await menuPick("^Pin$");
+    rec.checks.pin_pick = await cardMenu("gamma", "Pin to top");
     rec.checks.pin = await applied("pinned", (t) => t.pinned === true);
     await shot(rec, "task-edited");
-    // Reorder an unpinned task: Move down, or Move up when it is already last.
+    // Reorder an unpinned task: Move › Down, or Move › Up when it is already last.
     const a = seed.tasks.alpha;
     const keyBefore = (await taskById(a)).order_key;
-    for (const re of ["^Move down$", "^Move up$"]) {
-      await qa("click", { selector: `${card("alpha")} [aria-label^="More options for"]` });
-      await sleep(200);
-      const pick = await menuPick(re);
-      if (pick.clicked) { rec.checks.reorder_pick = { re, ...pick }; break; }
-      await qa("key", { key: "Escape" });
+    for (const way of ["Down", "Up"]) {
+      const pick = await cardMenu("alpha", "Move", way);
+      if (pick.clicked) { rec.checks.reorder_pick = { way, ...pick }; break; }
     }
     rec.checks.reorder = await until("order_key changed", async () => (await taskById(a)).order_key !== keyBefore, 6_000).then(() => "applied", () => "not applied");
     rec.checks.order_keys = { before: keyBefore, after: (await taskById(a)).order_key };
     // Complete and reopen the task created outside the app (no agents).
     const d = seed.tasks.delta;
     if (d) {
-      rec.checks.complete_click = await qa("click", { selector: `[data-task-id="${d}"] button[aria-label^="Mark "]` });
+      rec.checks.complete_click = await cardMenu("delta", "Mark as complete");
       rec.checks.complete = await until("resolved", async () => (await taskById(d)).status === "resolved", 6_000).then(() => "applied", () => "not applied");
-      rec.checks.completed_tab = await qa("click", { selector: "[role=tab]", re: "^Completed" });
+      rec.checks.completed_tab = await railMenu("^Completed$");
       await sleep(800);
       await shot(rec, "completed-tab");
-      rec.checks.reopen_click = await until("Reopen button", async () => { const c = await qa("click", { selector: `[data-task-id="${d}"] button[aria-label^="Reopen"]` }); return c.clicked ? c : null; }, 6_000).catch(() => ({ clicked: false }));
+      rec.checks.reopen_click = await until("Reopen in the ⋯ menu", async () => { const c = await cardMenu("delta", "Reopen"); return c.clicked ? c : null; }, 6_000).catch(() => ({ clicked: false }));
       rec.checks.reopen = await until("reopened", async () => !["resolved", "cancelled"].includes((await taskById(d)).status), 6_000).then(() => "applied", () => "not applied");
-      await qa("click", { selector: "[role=tab]", re: "^Focus" });
+      await railMenu("^Open tasks$");
       await sleep(500);
     } else rec.checks.complete = rec.checks.reopen = "no delta task (no-polling flow did not run)";
     // Revision race: change the task outside the app while its priority menu is open, then pick.
-    await qa("click", { selector: `${card("gamma")} [aria-label^="Priority:"]` });
-    await sleep(200);
+    await openCardMenu("gamma");
+    await sleep(250);
+    await menuPick("^Priority");
+    await sleep(250);
     const cur = await taskById(g);
     const outside = await kspCall("task.update", { command_id: uuid7(), task_id: g, expected_revision: cur.revision, summary: `changed outside the app ${stamp.slice(-6)}` });
     rec.checks.outside_update = outside.ok ? `ok (revision ${outside.body.task.revision})` : outside.code;
@@ -1025,8 +1086,9 @@ async function runFlows() {
   });
 
   await flow("context", [6], "View Context opens the task folder tree", async (rec) => {
-    rec.checks.open = await qa("click", { selector: `${card("gamma")} button`, re: "View Context" });
-    if (!rec.checks.open.clicked) { notRun(rec, "no View Context control on the task card"); return; }
+    await selectCard("gamma");
+    rec.checks.open = await qa("click", { selector: `${card("gamma")} button`, exact: "Files" });
+    if (!rec.checks.open.clicked) { notRun(rec, "no Files control on the selected task card"); return; }
     const items = await until("task folder entries", async () => { const t = await qa("text", { selector: "[role=treeitem]" }); return t.texts.some((x) => x.includes("plan.md")) ? t.texts : null; }, 10_000).catch(() => null);
     rec.checks.entries = items;
     rec.checks.has = Object.fromEntries(["plan.md", "data.md", "agent-log.md", "evidence"].map((n) => [n, (items ?? []).some((x) => x.includes(n))]));
@@ -1041,7 +1103,7 @@ async function runFlows() {
     const probeRead = await kspCall("file.read", { root, path: "notes.txt" });
     rec.checks.file_read_api = probeRead.ok ? "ok" : probeRead.code;
     if (!probeRead.ok) { notRun(rec, `file.read on the workspace root failed (${probeRead.code})`); return; }
-    await qa("click", { selector: `${card(key)} [aria-label^="More options for"]` });
+    await qa("click", { selector: `${card(key)} [aria-label^="Task options for"]` });
     await sleep(200);
     rec.checks.details = await menuPick("^View details$");
     await sleep(300);
@@ -1108,7 +1170,9 @@ async function runFlows() {
 
   await flow("project", [3], "Create a project and give it a repository", async (rec) => {
     const name = `QA project ${stamp.slice(-6)}`;
-    const open = await qa("click", { selector: "[aria-label='New project']" });
+    await qa("click", { selector: "[title='Switch project']" });
+    await sleep(250);
+    const open = await menuPick("^New project…$");
     rec.checks.open = open;
     if (!open.clicked) { notRun(rec, "no New Project control"); return; }
     await until("New Project sheet", async () => (await qa("count", { selector: "[role=dialog] input" })).count > 0, 5_000);
@@ -1149,7 +1213,7 @@ async function runFlows() {
     await sleep(800);
     const before = await qa("snapshot");
     const terminalBefore = await probe("terminal").catch(() => ({}));
-    rec.checks.before = { tabs: before.tabs, dockview: before.dockview, storage_keys: Object.keys(before.storage ?? {}), terminal_session: terminalBefore.key?.session_id ?? null, editors: before.editors.length, mode: (await qa("text", { selector: "[aria-label='Work mode'] [role=radio][aria-checked=true]" })).texts[0] ?? null };
+    rec.checks.before = { tabs: before.tabs, panels: before.panels, dockview: before.dockview, storage_keys: Object.keys(before.storage ?? {}), terminal_session: terminalBefore.key?.session_id ?? null, editors: before.editors.length, mode: (await qa("text", { selector: "[aria-label='Work mode'] [role=radio][aria-checked=true]" })).texts[0] ?? null };
     await shot(rec, "before-restart");
     await stopApp();
     await launchApp("restart");
@@ -1157,13 +1221,13 @@ async function runFlows() {
     await sleep(3_000);
     const after = await qa("snapshot");
     const terminalAfter = await until("terminal reattached", async () => { const t = await probe("terminal"); return t.ready ? t : null; }, 20_000).catch(() => ({}));
-    rec.checks.after = { tabs: after.tabs, dockview: after.dockview, terminal_session: terminalAfter.key?.session_id ?? null, editors: after.editors.length, mode: (await qa("text", { selector: "[aria-label='Work mode'] [role=radio][aria-checked=true]" })).texts[0] ?? null };
+    rec.checks.after = { tabs: after.tabs, panels: after.panels, dockview: after.dockview, terminal_session: terminalAfter.key?.session_id ?? null, editors: after.editors.length, mode: (await qa("text", { selector: "[aria-label='Work mode'] [role=radio][aria-checked=true]" })).texts[0] ?? null };
     await shot(rec, "after-restart");
     if (!before.dockview) { notRun(rec, "no Dockview workbench in this build"); return; }
-    const names = (tabs) => tabs.map((t) => t.text).sort().join("|");
+    const names = (snap) => [...snap.tabs.map((t) => t.text), ...(snap.panels ?? [])].sort().join("|");
     rec.checks.terminal_reattached = terminalAfter.ready === true;
-    const same = before.tabs.length > 0 && names(before.tabs) === names(after.tabs) && rec.checks.before.mode === rec.checks.after.mode;
-    passIf(rec, same, same ? "" : `panels before [${names(before.tabs)}] (${rec.checks.before.mode}) after [${names(after.tabs)}] (${rec.checks.after.mode})`);
+    const same = names(before) !== "" && names(before) === names(after) && rec.checks.before.mode === rec.checks.after.mode;
+    passIf(rec, same, same ? "" : `panels before [${names(before)}] (${rec.checks.before.mode}) after [${names(after)}] (${rec.checks.after.mode})`);
   });
 }
 

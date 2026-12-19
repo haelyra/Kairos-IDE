@@ -21,9 +21,10 @@ const check = (notices, { open = false } = {}) => ({ eval: `(async () => {
   if (lines.length !== boxes.length) throw new Error(lines.length + " notices over " + boxes.length + " terminals");
   for (const line of lines) {
     const b = line.getBoundingClientRect(), t = line.closest(".terminal-wrap").getBoundingClientRect();
-    if (b.width < t.width - 1 || b.top < t.top - 1 || b.right > t.right + 1 || b.height > ${Object.keys(notices).length} * 24 + 4) throw new Error("the line is not one row across the terminal's top: " + JSON.stringify(b));
+    if (b.width < t.width - 1 || b.top < t.top - 1 || b.right > t.right + 1 || b.height > ${Object.keys(notices).length} * 24 + 4) throw new Error("the line is not one row across the terminal's top: " + JSON.stringify({ line: [b.left, b.top, b.right, b.height], terminal: [t.left, t.top, t.right, t.height] }));
     const button = line.querySelector("button"), at = button.getBoundingClientRect();
-    if (document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2) !== button) throw new Error("More is covered");
+    const top = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+    if (top !== button && !button.contains(top)) throw new Error("More is covered by " + (top === null ? "nothing" : top.tagName + "." + [...top.classList].join(".")));
   }
   if (${open}) {
     lines[0].querySelector("button").click();
@@ -40,7 +41,8 @@ const gone = { eval: `(async () => {
   if (document.querySelector(".agent-notice-lines") !== null) throw new Error("the notice stays after it is over");
 })()` };
 
-const skipTour = { clickText: "Skip" };
+// Screenshots start with the tour dismissed (`tour=0`); this closes it if a scenario shows it anyway.
+const skipTour = { clickAll: ".tour-skip" };
 const phone = { width: 390, query: { layout: "mobile", agent: "working" } };
 export const SCENARIOS = [
   ...["dark", "light"].map((colorScheme) => ({ name: `notices-supervise-${colorScheme}`, colorScheme, steps: [skipTour, { waitFor: ".sv-tile .terminal-container" }, check(WAITING)] })),
@@ -49,7 +51,7 @@ export const SCENARIOS = [
   { name: "notices-phone", ...phone, steps: [{ clickText: "Agent" }, { waitFor: ".m-terminal .terminal-wrap" }, check(WAITING)] },
   { name: "notices-phone-open", ...phone, colorScheme: "light", steps: [{ clickText: "Agent" }, { waitFor: ".m-terminal .terminal-wrap" }, check(HOOKS, { open: true })] },
   // The grid's tiles have room for a few words only.
-  { name: "notices-phone-grid", ...phone, steps: [{ clickText: "Agent" }, { waitFor: ".m-terminal .terminal-wrap" }, { click: ".m-grid-open" }, { waitFor: "[data-testid^='grid-agent-']" }, { eval: `(async () => {
+  { name: "notices-phone-grid", ...phone, steps: [{ clickText: "Agent" }, { waitFor: ".m-terminal .terminal-wrap" }, { click: "[aria-label='All sessions of this task']" }, { waitFor: "[data-testid^='grid-agent-']" }, { eval: `(async () => {
     const { daemon, ids } = window.__kairosDemo;
     for (const id of Object.values(ids.agents)) daemon.setNotices(id, ${JSON.stringify(WAITING)});
     await new Promise((r) => setTimeout(r, 800));

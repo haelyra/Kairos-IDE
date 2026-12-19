@@ -151,7 +151,7 @@ export function createQChatState({ now, iso, uuidv7, tasks, ids = null, replyMs 
     return invalid("conversation must be tab:<id>, project:<id>, or task:<KEY>");
   };
   const requireTab = (scope) => {
-    if (scope.kind === "tab" && !tabs.some((t) => t.id === scope.tab_id)) refuse("E_NOT_FOUND", `QChat has no tab ${scope.tab_id}`);
+    if (scope.kind === "tab" && !tabs.some((t) => t.id === scope.tab_id)) refuse("E_NOT_FOUND", `Queue chat has no tab ${scope.tab_id}`);
   };
   const lastActivity = (c) => c.messages.at(-1)?.at ?? null;
 
@@ -242,11 +242,11 @@ export function createQChatState({ now, iso, uuidv7, tasks, ids = null, replyMs 
       const scope = scopeOf(body.conversation);
       if (replayed(body)) return view(scope.key);
       const text = typeof body.text === "string" ? body.text.trim() : "";
-      if (text === "") invalid("QChat needs a message");
+      if (text === "") invalid("Queue chat needs a message");
       requireTab(scope);
       if (scope.kind === "task" && ![...tasks.values()].some((t) => keyOf(t) === scope.task_key)) refuse("E_NOT_FOUND", `no task ${scope.task_key}`);
       const c = conversation(scope.key);
-      if (c.turn !== null) throw new Refusal("E_BUSY", "QChat is still answering in this conversation; wait, or press Stop", undefined, true);
+      if (c.turn !== null) throw new Refusal("E_BUSY", "Queue chat is still answering in this conversation; wait, or press Stop", undefined, true);
       if (scope.kind === "tab") {
         const tab = tabs.find((t) => t.id === scope.tab_id);
         if (tab.title_is_automatic && !c.messages.some((m) => m.role === "user")) {
@@ -288,7 +288,7 @@ export function createQChatState({ now, iso, uuidv7, tasks, ids = null, replyMs 
     },
     async "qchat.tab.create"(body) {
       if (replayed(body)) return view(activeKey(body));
-      if (tabs.length >= TABS_MAX) invalid(`QChat keeps at most ${TABS_MAX} tabs; close one first`);
+      if (tabs.length >= TABS_MAX) invalid(`Queue chat keeps at most ${TABS_MAX} tabs; close one first`);
       const id = uuidv7().slice(-8).replace(/-/g, "");
       let n = 1;
       while (tabs.some((t) => t.mode === "assistant" && t.title === `Chat ${n}`)) n += 1;
@@ -300,7 +300,7 @@ export function createQChatState({ now, iso, uuidv7, tasks, ids = null, replyMs 
     async "qchat.tab.close"(body) {
       if (replayed(body)) return view(activeKey(body));
       const index = tabs.findIndex((t) => t.id === body.tab_id);
-      if (index < 0) refuse("E_NOT_FOUND", `QChat has no tab ${String(body.tab_id).slice(0, 40)}`);
+      if (index < 0) refuse("E_NOT_FOUND", `Queue chat has no tab ${String(body.tab_id).slice(0, 40)}`);
       if (body.tab_id === ORCHESTRATOR) invalid("The orchestrator tab stays open; Clear Chat erases its transcript");
       const c = conversation(`tab:${body.tab_id}`);
       endTurn(c);
@@ -315,7 +315,7 @@ export function createQChatState({ now, iso, uuidv7, tasks, ids = null, replyMs 
     },
     async "qchat.tab.select"(body) {
       if (replayed(body)) return view(activeKey(body));
-      if (!tabs.some((t) => t.id === body.tab_id)) refuse("E_NOT_FOUND", `QChat has no tab ${String(body.tab_id).slice(0, 40)}`);
+      if (!tabs.some((t) => t.id === body.tab_id)) refuse("E_NOT_FOUND", `Queue chat has no tab ${String(body.tab_id).slice(0, 40)}`);
       if (active !== body.tab_id) { active = body.tab_id; bump(); }
       return view(activeKey(body));
     },
