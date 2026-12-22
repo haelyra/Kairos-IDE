@@ -1,6 +1,6 @@
 // KAI-152: task matching strategies. Before placement creates a task for a launch that names none,
 // kairosd may ask a small model whether the prompt belongs to one of the project's open tasks.
-// Settings › Harness Configs › Task placement agent › Task matching picks the strategy
+// Settings › Automation › Task placement agent › Task matching picks the strategy
 // (`placement.strategy`); each strategy's instructions are a Markdown file in the All project's
 // folder (`<support>/user/task-matching/<id>.md`), editable in Review. A file's front matter sets
 // the strategy's rule (samples, relations that join, votes); its body is the prompt. The confidence a
@@ -106,10 +106,10 @@ export const MATCH_STRATEGIES: readonly MatchStrategy[] = [
     description: "No model matching. A launch joins a task only when it resumes a session, names a task, or has a task key such as KAI-012 in its prompt; anything else creates a new task." },
   { id: "strict", label: "One pick (recommended)", kind: "pick", developmentContext: false,
     rule: { samples: 1, joinOn: ["same"], minVotes: 1, minConfidence: DEFAULT_MATCH_CONFIDENCE }, instructions: STRICT_INSTRUCTIONS,
-    description: "One small call picks an open task or none. On 55 test launches at 0.6: no new work put in an unrelated task, and 8 of 13 follow-ups placed." },
+    description: "One quick check picks the open task a prompt continues, or none. On 55 test launches at 0.6: no new work joined an unrelated task, and 8 of 13 follow-ups were placed." },
   { id: "balanced", label: "Balanced: same task, 2 of 3 agree", kind: "relations", developmentContext: false,
     rule: { samples: 3, joinOn: ["same"], minVotes: 2, minConfidence: 0.6 }, instructions: BALANCED_INSTRUCTIONS,
-    description: "Three parallel calls label the likely tasks same, feature, or related; joins when two agree it is the same task. On the same launches: no unrelated joins, 7 of 13 follow-ups placed." },
+    description: "Three checks run at once, and a prompt joins a task only when two agree it is the same task. On the same launches: no unrelated joins, and 7 of 13 follow-ups placed." },
   { id: "feature", label: "Group by feature", kind: "relations", developmentContext: false,
     rule: { samples: 3, joinOn: ["same", "feature"], minVotes: 2, minConfidence: 0.6 }, instructions: FEATURE_INSTRUCTIONS,
     description: "As Balanced, but also joins a task in the same product feature. On the same launches: all 13 follow-ups placed, but 6 of 42 new launches joined an unrelated task." },

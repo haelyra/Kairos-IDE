@@ -159,9 +159,20 @@ export const FILE_KINDS: ReadonlySet<PanelKind> = new Set<PanelKind>(["diff", "d
 /**
  * The hierarchy's width (Review's Changes list, Prototype's workspace tree) once a file column
  * opens beside it, so the file gets the room. KAI-122 lane B: 240 still shows a path's file name
- * and its folder.
+ * and its folder; 256 also fits Review's three tabs (Changes with its close button, Worktree,
+ * Evidence) in macOS's system font without the overflow menu.
  */
-export const CHANGES_LIST_WIDTH = 240;
+export const CHANGES_LIST_WIDTH = 256;
+/**
+ * The project view's tab group (Main branch, Worktree, Docs, Vault) once the project's plan opens
+ * beside it: four tabs need more than a task's three, or Docs is cut short and Vault goes into the
+ * overflow menu.
+ */
+export const PROJECT_LIST_WIDTH = 320;
+/** How wide a hierarchy panel's column starts beside a file. */
+export function hierarchyWidth(kind: PanelKind): number {
+  return kind === "branch" || kind === "docs" || kind === "vault" ? PROJECT_LIST_WIDTH : CHANGES_LIST_WIDTH;
+}
 /**
  * The least share of the workbench width that file column gets; the right column (evidence and
  * agent terminal) gives it up, down to Dockview's minimum. KAI-122 lane B: 0.55 (KAI-118) left

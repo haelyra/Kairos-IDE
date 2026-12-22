@@ -132,7 +132,7 @@ test("every range is built once, with its days, agents, and step rows", () => {
   assert.deepEqual(week.agentDaily.values[5], [0, 0, 2000, 200]);
 
   // Step rows in Focus Queue's order; optional steps that were never recorded are left out.
-  assert.deepEqual(week.steps.map((r) => r.step.title), ["Agent launch prompt", "Development steward", "Contract generator", "Data placement"]);
+  assert.deepEqual(week.steps.map((r) => r.step.title), ["Agent launch prompt", "Development steward", "Contract generator", "Memory"]);
   const [launch, dev, contracts, placement] = week.steps;
   assert.equal(callsLabel(launch), "2");
   assert.equal(actualLabel(launch), IN_AGENT_TOTALS);
@@ -241,7 +241,7 @@ test("KAI-180: QChat turns get their own rows by mode, and stay out of the app s
   assert.equal(stepKeyFor("qchat_assistant", "provider_usage"), "qchat_assistant");
   const model = buildAnalytics(fullInput({ usage: { state: "full", cells: [...CELLS, ...QCHAT_CELLS], message: null, dataQuality: [] } }));
   const week = model.ranges[7];
-  assert.deepEqual(week.steps.map((r) => r.step.title), ["Agent launch prompt", "Development steward", "Contract generator", "Data placement"], "the app-step table is unchanged");
+  assert.deepEqual(week.steps.map((r) => r.step.title), ["Agent launch prompt", "Development steward", "Contract generator", "Memory"], "the app-step table is unchanged");
   assert.equal(week.stepTotal, 9600, "App model calls leave QChat out");
   assert.deepEqual(week.stepDaily.series.map((s) => s.key), ["development", "contract_generator"]);
 
@@ -264,12 +264,12 @@ test("KAI-180: QChat turns get their own rows by mode, and stay out of the app s
 test("KAI-180: the page shows the QChat section, its tile, and its empty state", () => {
   const render = (model, range) => renderToStaticMarkup(createElement(AnalyticsView, { model, loading: false, range, onRange() {}, onClose() {} }));
   const html = render(buildAnalytics(fullInput({ usage: { state: "full", cells: [...CELLS, ...QCHAT_CELLS], message: null, dataQuality: [] } })), 7);
-  for (const text of ["QChat usage", "Daily QChat usage", "Watcher", "Orchestrator", "App assistant", "QChat · 7d", "100K", "4 turns · watcher 82%",
+  for (const text of ["Queue chat usage", "Daily Queue chat usage", "Watcher", "Orchestrator", "App assistant", "Queue chat · 7d", "100K", "4 turns · watcher 82%",
     "Actual / turn", "Kairos text / turn", "Share", "82%", "18%", "Average prompt per turn", "A stopped turn counts what its provider reported"]) {
     assert.ok(html.includes(text), `renders ${text}`);
   }
   const empty = render(buildAnalytics(fullInput()), 7);
-  assert.ok(empty.includes("No QChat turns in this range."));
+  assert.ok(empty.includes("No Queue chat turns in this range."));
   assert.ok(empty.includes("0 turns"));
   assert.equal(qchatTileDetail([]), "0 turns");
 });

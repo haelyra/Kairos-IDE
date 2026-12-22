@@ -1,10 +1,8 @@
 // KAI-223: keeps the native window see-through or solid in step with Settings › Appearance.
-// Liquid Glass (background-theme.ts, preset "glass") needs a transparent native window only while Opaque
-// backgrounds is off. data-glass-window="on" on <html> tells glass.css the window is transparent,
+// Style › Liquid Glass (surface-style.ts) needs a transparent native window.
+// data-glass-window="on" on <html> tells glass.css the window is transparent,
 // so the window layer turns translucent only after that, and turns opaque before the window
 // does. A failed call leaves the window opaque: the theme still reads, just without the desktop.
-import { appearancePrefs } from "./appearance-prefs.js";
-import { backgroundPrefs, isGlass } from "./background-theme.js";
 import { surfaceStylePrefs } from "./surface-style.js";
 
 export const GLASS_WINDOW_ATTRIBUTE = "data-glass-window";
@@ -57,8 +55,8 @@ export function startGlassWindow(windows: { setGlass?(on: boolean): Promise<void
   try { root = document.documentElement; } catch { /* No document. */ }
   return followGlassWindow({
     setGlass,
-    wanted: () => (surfaceStylePrefs.current === "glass" || isGlass(backgroundPrefs.current)) && !appearancePrefs.current.opaque,
-    stores: [backgroundPrefs, surfaceStylePrefs, appearancePrefs],
+    wanted: () => surfaceStylePrefs.current === "glass",
+    stores: [surfaceStylePrefs],
     root,
   });
 }

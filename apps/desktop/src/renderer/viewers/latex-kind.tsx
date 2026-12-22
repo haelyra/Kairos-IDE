@@ -12,11 +12,14 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { KairosBridge } from "../bridge.js";
 import { compileLatex } from "../api/latex.js";
 import type { FileRoot } from "../workbench/intents.js";
-import { describeResult, LatexCompiles, plural, errorTarget, type LatexShown, type LatexState } from "./latex-model.js";
+import { describeResult, LatexCompiles, errorTarget, type LatexShown, type LatexState } from "./latex-model.js";
 import { PdfCanvas, type PdfSource } from "./PdfView.js";
-import { isMissingService, ServiceNote } from "./service-note.js";
+import { isMissingService } from "../service-version.js";
+import { ServiceNote } from "./service-note.js";
 import { SourceView } from "./SourceView.js";
 import type { FileKind, FileViewProps } from "./view-registry.js";
+import { Banner, Button, Spinner } from "../ui/index.js";
+import { plural } from "../format.js";
 
 /** Optional: the panel lets a view pick another view (lane H's DocumentPanel `selectView`). */
 type LatexViewProps = FileViewProps & { selectView?: (id: string) => void };
@@ -52,7 +55,7 @@ function LatexBar(props: { state: LatexState; recompile: () => void }) {
   const tone = !busy && result !== null && result.status !== "compiled" ? " bad" : "";
   return (
     <div className="viewer-media-bar viewer-latex-bar">
-      <button type="button" onClick={props.recompile} disabled={busy} title="Compile the document again, even when nothing changed">{busy ? "Compiling…" : "Recompile"}</button>
+      <Button size="sm" icon={busy ? <Spinner /> : undefined} onClick={props.recompile} disabled={busy} title="Compile the document again, even when nothing changed">Recompile</Button>
       <span className={`viewer-latex-status muted${tone}`} role="status">{line}</span>
     </div>
   );
@@ -94,7 +97,7 @@ function Unavailable(props: { result: LatexShown }) {
 function Failure(props: { result: LatexShown; onOpenDocument?: ((path: string) => void) | undefined; selectView?: ((id: string) => void) | undefined }) {
   return (
     <div className="viewer-latex-failure">
-      <div className="viewer-doc-notice bad">{props.result.message ?? "LaTeX produced no PDF."}{props.selectView !== undefined ? <> <button type="button" className="link" onClick={() => props.selectView!("log")}>Show the log</button></> : null}</div>
+      <Banner className="viewer-doc-notice" tone="danger">{props.result.message ?? "LaTeX produced no PDF."}{props.selectView !== undefined ? <> <Button variant="link" onClick={() => props.selectView!("log")}>Show the log</Button></> : null}</Banner>
       <LatexErrors result={props.result} onOpenDocument={props.onOpenDocument} />
       {props.result.errors.length === 0 || props.selectView === undefined ? <pre className="viewer-doc-source viewer-latex-log">{props.result.log || "Tectonic printed nothing."}</pre> : null}
     </div>
@@ -127,7 +130,7 @@ export function LatexPdfView(props: LatexViewProps) {
     <div className="viewer-media viewer-latex">
       <LatexBar state={state} recompile={recompile} />
       {state.phase === "error" ? (
-        <div className="pane-empty"><div><p>Could not compile {props.path}</p><p className="muted">{state.message}</p><button type="button" onClick={recompile}>Retry</button></div></div>
+        <div className="pane-empty"><div><p>Could not compile {props.path}</p><p className="muted">{state.message}</p><Button size="sm" onClick={recompile}>Retry</Button></div></div>
       ) : shown === null ? (
         <div className="pane-empty">Compiling {props.path} with Tectonic…</div>
       ) : shown.status === "unavailable" ? (
@@ -149,12 +152,12 @@ export function LatexLogView(props: LatexViewProps) {
     <div className="viewer-media viewer-latex">
       <LatexBar state={state} recompile={recompile} />
       <div className="viewer-latex-log-scroll">
-        {state.phase === "error" ? <div className="viewer-doc-notice bad">Could not compile {props.path}: {state.message}</div> : null}
+        {state.phase === "error" ? <Banner className="viewer-doc-notice" tone="danger">Could not compile {props.path}: {state.message}</Banner> : null}
         {shown === null ? (state.phase === "error" ? null : <div className="pane-empty">Compiling {props.path} with Tectonic…</div>) : (
           <>
-            {shown.status !== "compiled" && shown.message !== null ? <div className="viewer-doc-notice bad">{shown.message}</div> : null}
+            {shown.status !== "compiled" && shown.message !== null ? <Banner className="viewer-doc-notice" tone="danger">{shown.message}</Banner> : null}
             <LatexErrors result={shown} onOpenDocument={props.onOpenDocument} />
-            {shown.log_truncated ? <div className="viewer-doc-notice">The start of the log was cut; this is its end.</div> : null}
+            {shown.log_truncated ? <Banner className="viewer-doc-notice">The start of the log was cut; this is its end.</Banner> : null}
             <pre className="viewer-doc-source viewer-latex-log" aria-label="Tectonic output">{shown.log || (shown.status === "compiled" ? "Tectonic printed nothing." : "No log.")}</pre>
           </>
         )}

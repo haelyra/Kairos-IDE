@@ -79,7 +79,7 @@ async function modelGrid(sessionId, epoch) {
 }
 
 async function openView(agent) {
-  await probe({ op: "click", selector: "button[data-command=close-view]" });
+  await probe({ op: "click", selector: ".dv-tab.dv-active-tab .dv-default-tab-action" });
   await sleep(200);
   const clicked = await probe({ op: "click", selector: `.agent-row[data-agent-id="${agent}"]` });
   if (!clicked.clicked) throw new Error(`agent row ${agent} not found`);
@@ -180,7 +180,7 @@ if (values.phase === "faults") {
   if (values["host-label"]) {
     await openView(tick.agent);
     spawnSync("launchctl", ["kill", "SIGKILL", `${domain}/${values["host-label"]}`]);
-    const shown = await until("Relaunch offered", async () => (await probe({ op: "report" })).buttons.includes("Relaunch (fresh conversation)"), 30_000).catch(() => false);
+    const shown = await until("Relaunch offered", async () => (await probe({ op: "report" })).buttons.includes("Relaunch"), 30_000).catch(() => false);
     await probe({ op: "portlog" });
     const sentBefore = (await probe({ op: "sent" })).sentKinds;
     await probe({ op: "click", selector: ".pane button", text: "Relaunch" });

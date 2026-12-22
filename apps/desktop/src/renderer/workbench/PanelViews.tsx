@@ -1,8 +1,9 @@
 // The workbench panel kinds as React components (M14 panel registry). Each
 // receives HostPanelProps from WorkbenchHost; none imports Dockview.
-import { useCallback, useEffect, useSyncExternalStore, type ComponentType } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import { useBridge } from "../bridge.js";
+import { errorCode, goneRootText } from "../api/files.js";
 import { AgentPane } from "../AgentPane.js";
 import { DocsPanel, EditorPanel, FileTreePanel } from "../files/index.js";
 import { DocumentPanel, EvidencePanel, LibraryPanel } from "../viewers/index.js";
@@ -13,22 +14,24 @@ import { MODE_LABELS } from "./modes.js";
 import type { HostPanelProps } from "./panel-props.js";
 import { defaultTitle, isMarkdownPath, type PanelKind, type PanelParams } from "./panels.js";
 import { useWorkbenchServices } from "./services.js";
-import { namedAgentTitle } from "../commands/palette-model.js";
+import { agentDisplayTitle } from "../queue/agent-labels.js";
+import type { AgentView } from "@kairos/ksp/ksp";
 import { taskHandle } from "../queue/queue-view.js";
 import type { ListState } from "../load.js";
 import { SupervisePanel } from "../supervise/SupervisePanel.js";
 import { DevelopmentPanel } from "../development/ProcessView.js"; // KAI-110 lane 4
 import { GuidelinePanel, ProjectMapPanel } from "../development/panels.js";
 import { CanvasAgentColumn, CanvasPanel, type CanvasAgentColumnArgs } from "../canvas/index.js";
+import { Button } from "../ui/index.js";
 import { VaultManagerPanel, VaultPanel, vaultStoreFor } from "../vault/index.js"; // KAI-298
 
 type Props<K extends PanelParams["kind"]> = HostPanelProps<Extract<PanelParams, { kind: K }>>;
 
-/** A readable agent tab title from the loaded list: task title plus provider. */
-export function agentTitle(model: { current: { tasks: { title: string; agents?: { agent_id: string; provider: string }[] }[] } }, agentId: string): string | null {
+/** An agent's tab title from the loaded list, as the queue names it (agentDisplayTitle); null when the list lacks it. */
+export function agentTitle(model: { current: { tasks: { title: string; agents?: AgentView[] }[] } }, agentId: string): string | null {
   for (const task of model.current.tasks) {
     const agent = task.agents?.find((a) => a.agent_id === agentId);
-    if (agent !== undefined) return joinDisplayParts([task.title, agent.provider]);
+    if (agent !== undefined) return agentDisplayTitle(agent, { title: task.title, agentCount: task.agents!.length });
   }
   return null;
 }
@@ -56,13 +59,13 @@ function AgentPanel(props: Props<"agent">) {
   const handle = useCallback((h: TerminalViewHandle | null) => onTerminalHandle(agentId, h), [agentId, onTerminalHandle]);
   useEffect(() => () => onTerminalHandle(agentId, null), [agentId, onTerminalHandle]);
   useEffect(() => model.subscribe(() => {
-    const title = namedAgentTitle(model.current, agentId) ?? agentTitle(model, agentId); // KAI-091 lane 10: the agent's own title first
+    const title = agentTitle(model, agentId);
     if (title !== null) controller.setTitle(props.panelId, title);
   }), [model, controller, agentId, props.panelId]);
   // "Close view" detaches: the panel closes and the session keeps running (M14 decision C).
   return (
     <div className="wb-fill wb-agent">
-      <AgentPane bridge={bridge} agentId={agentId} loads={model} visible={props.visible} active={props.active} onTerminalHandle={handle} onClose={() => controller.closePanel(props.panelId)} />
+      <AgentPane bridge={bridge} agentId={agentId} loads={model} visible={props.visible} active={props.active} onTerminalHandle={handle} />
     </div>
   );
 }
@@ -177,7 +180,7 @@ export function WelcomePanel() {
         <li><strong>{MODE_LABELS.prototype}</strong>: the agent's mockup canvas beside its workspace files; the canvas's side column is the agent's terminal.</li>
       </ul>
       <p className="muted">Drag tabs to rearrange. The layout is kept until you reset it or switch modes.</p>
-      <button type="button" onClick={() => controller.resetLayout()}>Reset layout</button>
+      <Button onClick={() => controller.resetLayout()}>Reset layout</Button>
     </div>
   );
 }
@@ -190,23 +193,39 @@ function PlaceholderPanel(props: Props<"placeholder">) {
   const shownTaskId = useSyncExternalStore(useCallback((notify: () => void) => controller.subscribe(() => notify()), [controller]), () => controller.current.shownTaskId, () => controller.current.shownTaskId);
   const label = useTaskLabel(shownTaskId);
   if (props.params.slot === "preview") return <div className="wb-fill"><CanvasPanel visible={props.visible} renderAgentColumn={renderAgentColumn} /></div>;
-  if (props.params.slot === "diff" && shownTaskId !== null) return <AgentlessTaskNote label={label ?? "This task"} />;
+  if (props.params.slot === "diff" && shownTaskId !== null) return label !== null ? <AgentlessTaskNote label={label} /> : <UnlistedTaskNote taskId={shownTaskId} />;
   return (
     <div className="wb-placeholder" role="note">
-      <div className="wb-placeholder-tag">Placeholder</div>
       <h3>{defaultTitle(props.params)}</h3>
       <p>Pick an agent in the queue, then switch to Review again to see its changed files and diffs.</p>
     </div>
   );
 }
 
+/**
+ * A task Review shows that the list does not hold (a closed one, or one a restored layout names
+ * after it was deleted): asks the service once, and says so when the task is gone.
+ */
+function UnlistedTaskNote(props: { taskId: string }) {
+  const bridge = useBridge();
+  const [gone, setGone] = useState<{ taskId: string; gone: boolean } | null>(null);
+  useEffect(() => {
+    let live = true;
+    bridge.ksp.call("task.get", { task_id: props.taskId }).then(
+      () => { if (live) setGone({ taskId: props.taskId, gone: false }); },
+      (error: unknown) => { if (live) setGone({ taskId: props.taskId, gone: errorCode(error) === "E_NOT_FOUND" }); });
+    return () => { live = false; };
+  }, [bridge, props.taskId]);
+  if (gone?.taskId === props.taskId && gone.gone) return <div className="wb-placeholder" role="note"><p>{goneRootText("task")}</p></div>;
+  return <AgentlessTaskNote label="This task" />;
+}
+
 /** KAI-179: Review's Changes slot for a task with no agent: nothing to diff, and where its files are. */
 export function AgentlessTaskNote(props: { label: string }) {
   return (
     <div className="wb-placeholder" role="note">
-      <h3>No agent on {props.label} yet</h3>
-      <p>{props.label} has no agent, so it has no worktree or changes to review. Its task context (plan.md, data.md, evidence) is in the Evidence tab.</p>
-      <p className="muted">Start an agent on the task from the queue to review its changes here.</p>
+      <h3>No changes yet</h3>
+      <p>{props.label} has no agent, so nothing has changed. Its task files are in the Evidence tab.</p>
     </div>
   );
 }

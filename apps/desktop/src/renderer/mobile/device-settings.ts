@@ -12,6 +12,7 @@ import { onForceDomChange, readForceDom, writeForceDom } from "../terminal-rende
 import {
   applyAppearanceSnapshot, defaultAppearanceStores, readAppearanceSnapshot, separateThemePrefs, snapshotFromSettings, snapshotToSettingsPatch,
 } from "../theme/appearance-sync.js";
+import { browserStorage, readStoredJson, writeStored, type KeyValueStore } from "../storage.js";
 import { uuidv7 } from "../uuid.js";
 import { controlOf } from "./device-access.js";
 import { onTerminalPrefs, saveTerminalPrefs, terminalPrefsSnapshot, type LineBreaks } from "./preferences.js";
@@ -28,7 +29,7 @@ export interface DeviceSettingsPort {
   subscribe(listener: () => void): () => void;
 }
 
-/** The phone's real stores. `appearance.*` is its own only while Separate theme is on. */
+/** The phone's real stores. `appearance.*` is its own only while Separate appearance is on. */
 export const phoneSettingsPort: DeviceSettingsPort = {
   read() {
     const terminal = terminalPrefsSnapshot();
@@ -67,29 +68,23 @@ export const phoneSettingsPort: DeviceSettingsPort = {
     const offs = [
       onTerminalPrefs(listener), separateThemePrefs.subscribe(listener),
       stores.appearance.subscribe(listener), stores.background.subscribe(listener), stores.highlight.subscribe(listener),
-      stores.density.subscribe(listener), stores.view.subscribe(listener),
+      stores.view.subscribe(listener),
       () => forceDom.dispose(), () => terminal.dispose(),
     ];
     return () => { for (const off of offs) off(); };
   },
 };
 
-type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
-function browserStorage(): Storage | null {
-  try { return globalThis.localStorage ?? null; } catch { return null; }
-}
-
-function readUnreported(storage: Storage | null): Map<DeviceSettingKey, number> {
-  try {
-    const raw = JSON.parse(storage?.getItem(UNREPORTED_KEY) ?? "{}") as Record<string, unknown>;
-    return new Map(Object.entries(raw).flatMap(([key, at]): [DeviceSettingKey, number][] => (isDeviceSettingKey(key) && typeof at === "number" ? [[key, at]] : [])));
-  } catch { return new Map(); }
+function readUnreported(storage: KeyValueStore | null): Map<DeviceSettingKey, number> {
+  const raw = readStoredJson(UNREPORTED_KEY, storage);
+  if (raw === null || typeof raw !== "object") return new Map();
+  return new Map(Object.entries(raw).flatMap(([key, at]): [DeviceSettingKey, number][] => (isDeviceSettingKey(key) && typeof at === "number" ? [[key, at]] : [])));
 }
 
 export class DeviceSettingsReporter {
   readonly #bridge: KairosBridge;
   readonly #port: DeviceSettingsPort;
-  readonly #storage: Storage | null;
+  readonly #storage: KeyValueStore | null;
   readonly #now: () => number;
   readonly #delayMs: number;
   readonly #unreported: Map<DeviceSettingKey, number>;
@@ -103,7 +98,7 @@ export class DeviceSettingsReporter {
   #timer: ReturnType<typeof setTimeout> | null = null;
   readonly #offs: (() => void)[] = [];
 
-  constructor(options: { bridge: KairosBridge; port?: DeviceSettingsPort; storage?: Storage | null; now?: () => number; delayMs?: number }) {
+  constructor(options: { bridge: KairosBridge; port?: DeviceSettingsPort; storage?: KeyValueStore | null; now?: () => number; delayMs?: number }) {
     this.#bridge = options.bridge;
     this.#port = options.port ?? phoneSettingsPort;
     this.#storage = options.storage === undefined ? browserStorage() : options.storage;
@@ -141,10 +136,8 @@ export class DeviceSettingsReporter {
   }
 
   #saveUnreported(): void {
-    try {
-      if (this.#unreported.size === 0) this.#storage?.removeItem(UNREPORTED_KEY);
-      else this.#storage?.setItem(UNREPORTED_KEY, JSON.stringify(Object.fromEntries(this.#unreported)));
-    } catch { /* Lost only if the app also closes before the next report. */ }
+    // A failed write (storage full) is lost only if the app also closes before the next report.
+    writeStored(UNREPORTED_KEY, this.#unreported.size === 0 ? null : JSON.stringify(Object.fromEntries(this.#unreported)), this.#storage);
   }
 
   #onLocalChange(): void {
@@ -154,7 +147,7 @@ export class DeviceSettingsReporter {
     this.#last = next;
     let changed = false;
     for (const key of Object.keys(next) as DeviceSettingKey[]) {
-      // A setting that just appeared (Separate theme turned on) was not itself changed here.
+      // A setting that just appeared (Separate appearance turned on) was not itself changed here.
       if (!(key in before) || sameSettingValue(before[key], next[key])) continue;
       this.#unreported.set(key, this.#now());
       changed = true;

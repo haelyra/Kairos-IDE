@@ -124,7 +124,7 @@ test("after a retarget the next file opens beside the new list at the lane B siz
   await settle();
   assert.deepEqual(fits.slice(fitCount), [["changes:a2", "diff:a2:src/c.ts", CHANGES_LIST_WIDTH, FILE_COLUMN_SHARE]]);
   assert.notEqual(groupOf(surface, "diff:a2:src/c.ts"), groupOf(surface, "changes:a2"));
-  assert.equal(CHANGES_LIST_WIDTH, 240);
+  assert.equal(CHANGES_LIST_WIDTH, 256);
   assert.equal(FILE_COLUMN_SHARE, 0.65);
   // A project-wide file left open keeps its column (and its sizes): the next file joins it as a tab.
   const kept = await reviewWithFiles();

@@ -1,41 +1,41 @@
-/* KAI-223: Settings › Appearance › Background › Liquid Glass.
-   One tinted layer on <body> (--fq-window, background-theme.ts) over a transparent native window;
-   every base container is clear so that layer shows once. glass-window.ts sets data-glass-window
-   once the window is transparent; until then (the browser, a failed call) the layer is solid.
-   Opaque backgrounds (Advanced) turns all of this off.
+/* KAI-223/KAI-325: Settings › Appearance › Style › Liquid Glass.
+   One tinted layer on <body> (--glass-window, background-theme.ts) over a transparent native window;
+   every container that paints the window color is clear, so that layer shows once. The panel, cards,
+   and wells are white or black steps over it (background-theme.ts's glassTokens). glass-window.ts sets
+   data-glass-window once the native window is transparent; until then (a browser, a failed call) the
+   body stays solid in the window color.
 
-   Keep it cheap: no backdrop-filter, filter, text-shadow, or gradient here. A window-sized blur
-   re-renders with every terminal write. What covers text is solid instead. */
+   Keep it cheap: no backdrop-filter, filter, text shadow, or gradient here. A window-sized blur
+   re-renders with every terminal write. What covers scrolling text is solid instead. */
 
-:root:is([data-background="glass"], [data-style="glass"])[data-glass-window="on"]:not([data-opaque="on"]) { background: transparent; }
-:root:is([data-background="glass"], [data-style="glass"])[data-glass-window="on"]:not([data-opaque="on"]) body { background: var(--fq-window); }
+:root[data-style="glass"][data-glass-window="on"] { background: transparent; }
+:root[data-style="glass"][data-glass-window="on"] body { background: var(--glass-window); }
 
-/* Base containers let the window layer through. */
-:root:is([data-background="glass"], [data-style="glass"]):not([data-opaque="on"]) :is(
-  .shell, .shell-content, .review-changes, .review-diff, .files-editor, .files-tree-panel, .dev-full, .viewer-doc-panel, .sv,
+/* Containers that paint the window color let the window layer through. --color-bg itself stays
+   opaque: rings and glyphs use it as ink. */
+:root[data-style="glass"] :is(
+  .shell, .shell-content, .sv, .chat, .vault, .viewer-doc-panel, .dev-full, .review-changes, .review-diff, .files-editor, .files-tree-panel,
   .review-merge .cm-editor, .review-merge .cm-gutters, .files-editor-cm .cm-editor, .files-editor-cm .cm-gutters,
   .settings-page, .analytics-page, .schedule-page, .taskmap-page, .remote-sheet
 ) {
   background: transparent;
 }
-:root:is([data-background="glass"], [data-style="glass"]):not([data-opaque="on"]) .dockview-theme-kairos {
+:root[data-style="glass"] .dockview-theme-kairos {
   --dv-group-view-background-color: transparent;
-  --dv-activegroup-visiblepanel-tab-background-color: var(--fq-surface-2);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--fq-surface-2);
   --dv-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--color-surface-2);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--color-surface-2);
 }
 
-/* Pages over the workbench are clear too, so what they cover is not drawn. */
-:root:is([data-background="glass"], [data-style="glass"]):not([data-opaque="on"]) .shell-content:has(
+/* A page over the workbench is clear too, so what it covers is not drawn through it. */
+:root[data-style="glass"] .shell-content:has(
   > :is(.settings-page, .analytics-page, .schedule-page, .taskmap-page, .remote-sheet)
 ) > :not(.settings-page, .analytics-page, .schedule-page, .taskmap-page, .remote-sheet) {
   visibility: hidden;
 }
 
-/* Floating panels and sticky bars cover text, so they are solid. */
-:root:is([data-background="glass"], [data-style="glass"]):not([data-opaque="on"]) :is(
-  .fq-menu, .fq-sheet, .cmd-palette, .usage-details, .tour-card, .tour-callout, .tour-arrow, .analytics-tooltip, .sch-popover,
-  .rail-footer, .sch-ruler-row
-) {
-  background: var(--fq-glass-float);
+/* Sticky bars cover the text that scrolls under them, so they are solid. Menus, popovers, and
+   dialogs are already: they paint --color-raised, which glass leaves solid. */
+:root[data-style="glass"] :is(.rail-footer, .queue-rail > .fq-project-header, .sch-ruler-row, .sch-head, .tm-unlinked) {
+  background: var(--glass-solid);
 }

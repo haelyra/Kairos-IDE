@@ -1,58 +1,50 @@
-/* KAI-127 lane 2: Settings › General (GeneralTab.tsx) and its Notifications card
-   (queue/NotificationSettings.tsx). Colors and radii are --fq-* tokens only. */
-.general-subheading { margin: 4px 0 0; font-size: 12px; font-weight: 650; color: var(--fq-text-muted); }
+/* KAI-127 lane 2: Settings › General (GeneralTab.tsx) and its Notifications section
+   (queue/NotificationSettings.tsx). Layout only. */
+.general-subheading { margin: var(--space-1) 0 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-muted); }
 
-.general-info { display: grid; gap: 4px; margin: 0; }
-.general-info > div { display: grid; grid-template-columns: 150px 1fr; gap: 12px; font-size: 13px; }
-.general-info dt { color: var(--fq-text-muted); }
+.general-info { display: grid; gap: var(--space-1); margin: 0; }
+.general-info > div { display: grid; grid-template-columns: 150px 1fr; gap: var(--space-3); font-size: var(--text-sm); }
+.general-info dt { color: var(--color-text-muted); }
 .general-info dd { margin: 0; min-width: 0; overflow-wrap: anywhere; user-select: text; }
 
-.general-code {
-  font-family: var(--fq-mono); font-size: 11.5px;
-  overflow-wrap: anywhere; user-select: all;
-}
-.general-path { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--fq-border); }
-.general-path-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
-.general-path > .general-code { padding: 5px 8px; background: var(--fq-surface-sunken); border-radius: var(--fq-radius-sm); }
+.general-code { font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; user-select: all; }
+/* A command to paste in Terminal: one line on its own, selected whole with one click. */
+.general-command { display: block; width: fit-content; max-width: 100%; margin-top: var(--space-1); padding: var(--space-1) var(--space-2); overflow-x: auto; white-space: nowrap; border-radius: var(--radius-sm); background: var(--color-sunken); color: var(--color-text); font-family: var(--font-mono); font-size: var(--text-sm); user-select: all; }
+.general-path { display: flex; flex-direction: column; gap: var(--space-1); }
+.general-path-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 
-.general-project-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.general-project-head select { min-width: 0; max-width: 60%; }
-.general-project-facts { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fq-text-muted); }
+.general-project { max-width: 320px; }
+.general-project-facts { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); color: var(--color-text-muted); }
 .general-project-folder { overflow-wrap: anywhere; }
-.general-active { color: var(--fq-accent-text); }
 
-.general-shortcut-group { display: flex; flex-direction: column; gap: 8px; }
-.general-kbd {
-  padding: 2px 8px; white-space: nowrap;
-  font: 600 12px/1.4 var(--fq-font); color: var(--fq-text);
-  background: var(--fq-surface-2); border: 1px solid var(--fq-border-strong); border-radius: var(--fq-radius-sm);
-}
+.general-shortcut-group { display: flex; flex-direction: column; gap: var(--space-2); }
 
-.general-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.general-field > span { font-size: 12px; font-weight: 650; }
-.general-field input, .general-field select { width: 100%; box-sizing: border-box; }
-.general-notify-grid { width: 100%; border-collapse: collapse; font-size: 13px; }
-.general-notify-grid th, .general-notify-grid td { padding: 6px 4px; border-bottom: 1px solid var(--fq-border); text-align: center; font-weight: normal; }
-.general-notify-grid thead th { font-size: 12px; color: var(--fq-text-muted); }
+/* A Field in the grid may shrink; its select fills the cell. */
+.general-field { min-width: 0; }
+.general-field > [data-slot="select"] { width: 100%; }
+.general-notify-grid { width: 100%; border-collapse: collapse; font-size: var(--text-base); }
+.general-notify-grid th, .general-notify-grid td { padding: var(--space-1-5) var(--space-1); border-bottom: 1px solid var(--color-rule); text-align: center; font-weight: var(--weight-regular); }
+.general-notify-grid thead th { font-size: var(--text-sm); color: var(--color-text-muted); white-space: nowrap; }
 .general-notify-grid th[scope="row"], .general-notify-grid thead th:first-child { text-align: left; }
-.general-notify-grid th[scope="row"] > span { display: block; margin-bottom: 2px; }
-.general-notify-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.general-notify-grid th[scope="row"] > span { display: block; margin-bottom: var(--space-0-5); }
+/* Each checkbox centers under its column header and on the event's title line, not on the title and caption together. */
+.general-notify-grid td { vertical-align: top; }
+.general-notify-grid td > [data-slot="checkbox"] { justify-content: center; align-items: center; height: calc(var(--text-base) * var(--leading-normal)); }
+.general-notify-grid td [data-slot="checkbox"] > [role="checkbox"] { margin-top: 0; }
+/* On a phone the channel columns are only as wide as their longest word, so the events get the room. */
+@media (max-width: 640px) {
+  .general-notify-grid thead th:not(:first-child) { width: 1px; white-space: normal; vertical-align: bottom; }
+}
+.general-notify-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-2); }
 
-/* KAI-340: project archive & deletion controls, dialogs, and archived list. */
-.general-lifecycle-row { padding-top: 8px; border-top: 1px solid var(--fq-border); }
-.general-danger-text { color: var(--fq-danger, #c62828); }
-.general-danger-btn { background: var(--fq-danger, #c62828); color: #fff; border-color: var(--fq-danger, #c62828); }
-.general-lifecycle-dialog { max-width: 520px; width: calc(100vw - 32px); }
-.general-lifecycle-body { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
-.general-lifecycle-note { margin: 0; color: var(--fq-text-muted); }
-.general-lifecycle-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
-.general-lifecycle-safe { margin: 0; padding: 8px 10px; background: var(--fq-surface-sunken); border-radius: var(--fq-radius-sm); font-size: 12.5px; }
-.general-lifecycle-warn { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--fq-warning, #b26a00); border-radius: var(--fq-radius-sm); font-size: 12.5px; }
-.general-lifecycle-scope { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 8px 10px; border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm); }
-.general-lifecycle-scope label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
-.general-lifecycle-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
-.general-archived { padding-top: 10px; border-top: 1px solid var(--fq-border); font-size: 13px; }
-.general-archived summary { cursor: pointer; font-weight: 600; }
-.general-archived-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.general-archived-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; background: var(--fq-surface-sunken); border-radius: var(--fq-radius-sm); }
-.general-archived-meta { font-size: 12px; color: var(--fq-text-muted); }
+/* KAI-340: the Archive and Delete dialogs, and the archived projects. */
+.general-lifecycle { display: flex; flex-direction: column; gap: var(--space-3); }
+.general-lifecycle p, .general-lifecycle ul { margin: 0; }
+.general-lifecycle ul { padding-left: var(--space-5); }
+.general-lifecycle-error { color: var(--color-danger); }
+.general-lifecycle-scope { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+/* Empty, it takes no room but stays a live region. */
+.general-lifecycle-note:empty { position: absolute; }
+.general-archived { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-2); }
+.general-archived-prefix { display: flex; align-items: center; gap: var(--space-2); }
+.general-archived-prefix > input { width: 12ch; }

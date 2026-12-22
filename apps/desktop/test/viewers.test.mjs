@@ -170,7 +170,8 @@ test("the document panel shows its toolbar with the Rendered/Source toggle and E
   const bridge = new FakeBridge();
   const out = renderToStaticMarkup(createElement(BridgeContext.Provider, { value: bridge }, createElement(DocumentPanel, { root: { kind: "task", task_id: "t1" }, path: "plan.md", visible: true })));
   assert.match(out, /Task \/<\/span> plan.md/);
-  assert.match(out, /aria-pressed="true"[^>]*>Rendered</);
+  assert.match(out, /aria-label="Markdown view"/);
+  assert.match(out, /aria-checked="true"[^>]*><span class="ui-segmented-label">Rendered</);
   assert.match(out, />Source</);
   assert.match(out, />Edit</);
   assert.match(out, /Loading plan.md/);
@@ -179,22 +180,34 @@ test("the document panel shows its toolbar with the Rendered/Source toggle and E
 test("composition helpers: coordinator line and agent-to-task lookup", () => {
   const base = { phase: "ready", loadId: "l", generation: 1, subscriptionActive: true, projects: [], selectedProjectId: null, closedTasks: null, hostRecords: [], stale: false, error: null };
   const tasks = [taskView({ task_id: "t1", agents: [agentView({ agent_id: "a1" })] }), taskView({ task_id: "t2", title: "Two", agents: [] })];
-  assert.equal(coordinatorLine({ ...base, tasks }), "Coordinator ready · 2 open tasks · live");
-  assert.equal(coordinatorLine({ ...base, tasks: tasks.slice(0, 1), subscriptionActive: false, stale: true }), "Coordinator ready · 1 open task · polling after changes · stale");
-  assert.equal(coordinatorLine({ ...base, tasks, phase: "loading" }), "Coordinator ready · loading tasks…");
-  assert.match(coordinatorLine({ ...base, tasks, phase: "failed", error: "boom" }), /list failed: boom/);
+  assert.equal(coordinatorLine({ ...base, tasks }), "Kairos service ready · 2 open tasks · live");
+  assert.equal(coordinatorLine({ ...base, tasks: tasks.slice(0, 1), subscriptionActive: false, stale: true }), "Kairos service ready · 1 open task · polling after changes · stale");
+  assert.equal(coordinatorLine({ ...base, tasks, phase: "loading" }), "Kairos service ready · loading tasks…");
+  assert.match(coordinatorLine({ ...base, tasks, phase: "failed", error: "boom" }), /Could not load tasks: boom/);
   assert.equal(taskForAgent({ ...base, tasks }, "a1"), "t1");
   assert.equal(taskForAgent({ ...base, tasks }, "zz"), null);
-  assert.equal(agentTitle({ current: { tasks } }, "a1"), "Task one · codex");
+  assert.equal(agentTitle({ current: { tasks } }, "a1"), "Task one", "a lone untitled agent takes its task's title, as in the queue");
   assert.equal(agentTitle({ current: { tasks } }, "zz"), null);
 });
 
-test("the mode switcher marks the current mode and offers Reset layout", () => {
-  const out = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "review", onMode: () => {}, onReset: () => {} }));
-  assert.match(out, /role="radio" aria-checked="false">Supervise</);
-  assert.match(out, /role="radio" aria-checked="true">Review</);
-  assert.match(out, /role="radio" aria-checked="false">Prototype</);
-  assert.match(out, />Reset layout</);
+test("the mode switcher marks the current mode; Reset layout lives in the View menu", () => {
+  const out = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "review", onMode: () => {}, prototype: true }));
+  assert.match(out, /role="radiogroup"[^>]*aria-label="Work mode"/);
+  assert.match(out, /role="radio" aria-checked="false"[^>]*><span class="ui-segmented-label">Supervise</);
+  assert.match(out, /role="radio" aria-checked="true"[^>]*><span class="ui-segmented-label">Review</);
+  assert.match(out, /role="radio" aria-checked="false"[^>]*><span class="ui-segmented-label">Prototype</);
+  const waiting = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "review", onMode: () => {}, badges: { prototype: 2 }, prototype: true }));
+  assert.match(waiting, /><span class="ui-segmented-label">Prototype<\/span><span class="ui-segmented-count ui-tone-warning" aria-hidden="true">2<\/span><span data-slot="visually-hidden" class="ui-visually-hidden">2 waiting on you<\/span>/, "waiting canvases use the needs-you tone, read as a sentence");
+  assert.doesNotMatch(out, />Reset layout<|Process/);
+});
+
+test("the Prototype tab shows only while it is the mode or a canvas exists", () => {
+  const none = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "supervise", onMode: () => {} }));
+  assert.match(none, />Supervise</);
+  assert.match(none, />Review</);
+  assert.doesNotMatch(none, /Prototype/, "no canvas and another mode: two tabs");
+  const current = renderToStaticMarkup(createElement(ModeSwitcher, { mode: "prototype", onMode: () => {} }));
+  assert.match(current, /role="radio" aria-checked="true"[^>]*><span class="ui-segmented-label">Prototype</, "a mockup that opened Prototype keeps its tab");
 });
 
 test("the registry has a component for every panel kind; placeholders are labeled", () => {
@@ -204,7 +217,7 @@ test("the registry has a component for every panel kind; placeholders are labele
   const services = { model: new ListModel(bridge), controller, onTerminalHandle: () => {} };
   const render = (kind, params) => renderToStaticMarkup(createElement(BridgeContext.Provider, { value: bridge },
     createElement(WorkbenchServicesContext.Provider, { value: services }, createElement(PANEL_COMPONENTS[kind], { panelId: "x", params, visible: true, active: true }))));
-  assert.match(render("placeholder", { kind: "placeholder", slot: "diff" }), /Placeholder<\/div><h3>Diff<\/h3>/);
+  assert.match(render("placeholder", { kind: "placeholder", slot: "diff" }), /<div class="wb-placeholder" role="note"><h3>Changes<\/h3>/);
   // KAI-116 / KAI-334: the preview slot is the M19 canvas panel with its compact single toolbar.
   assert.match(render("placeholder", { kind: "placeholder", slot: "preview" }), /class="cv-panel".*class="cv-toolbar cv-edit-bar"/);
   assert.match(render("welcome", { kind: "welcome" }), /Pick an agent in the queue/);
@@ -231,7 +244,7 @@ test("the workbench mounts the Dockview host in the content slot", async () => {
   // App still gates on the daemon first (the workbench mounts only when ready).
   const bridge = new FakeBridge();
   bridge.daemonStatus = { state: "starting", remediation: null };
-  assert.match(renderToStaticMarkup(createElement(App, { bridge })), /Coordinator starting/);
+  assert.match(renderToStaticMarkup(createElement(App, { bridge })), /Kairos service starting/);
   await settle();
 });
 
@@ -273,6 +286,22 @@ test("a document that does not exist yet opens once it is written", async () => 
   assert.equal(d.model.current.read.disk_revision, "sha256:new");
   assert.equal(d.calls.read, 2);
   d.model.dispose();
+});
+
+test("a document under a deleted agent or task says so instead of waiting for the file", async () => {
+  const gone = (kind) => Object.assign(new Error("no such root"), { code: "E_NOT_FOUND", details: { root_kind: kind } });
+  for (const [kind, word] of [["workspace", "agent"], ["task", "task"]]) {
+    const d = docSetup({ reads: [gone(kind)], stats: [] });
+    d.model.load();
+    await settle();
+    assert.deepEqual(d.model.current, { phase: "missing", gone: word });
+    d.model.dispose();
+  }
+  const file = docSetup({ reads: [Object.assign(new Error("\"plan.md\" does not exist"), { code: "E_NOT_FOUND", details: { path: "plan.md" } })], stats: [] });
+  file.model.load();
+  await settle();
+  assert.deepEqual(file.model.current, { phase: "missing" }, "a missing file under a live root still waits for it");
+  file.model.dispose();
 });
 
 test("a refused read keeps polling and recovers; a hidden document does not poll", async () => {

@@ -1,18 +1,19 @@
-// KAI-161: Desktop <-> Mobile Appearance sync.
-// Syncs Settings > Appearance (theme, accent colors, opaque backgrounds, background preset/custom
-// colors/glass opacity, highlight color, terminal theme/colors/font/size/lineHeight/cursor, task
-// appearance, and capacity panel) through kairosd's settings.json (settings.get, settings.update,
-// and live settings.changed push events).
+// KAI-161: Mac <-> phone Appearance sync.
+// Syncs Settings › Appearance (the theme, the background and its glass opacity, the highlight color,
+// the queue's task notices and capacity panel, and the terminal's theme, colors, font, size, line
+// height, and cursor) through kairosd's settings.json
+// (settings.get, settings.update, and live settings.changed events).
 //
-// On mobile (iPhone / Android / ?layout=mobile), appearance follows the Mac automatically unless
-// the per-device checkbox "Separate theme on this device" is ticked. While ticked, edits stay
-// local to this device and incoming Mac appearance changes are ignored (asynchronous); unticking
-// saves the phone's own theme snapshot for later and immediately re-syncs with the Mac.
+// On a phone (iPhone, or ?layout=mobile), appearance follows the Mac unless "Separate appearance
+// on this phone" is on. While it is on, edits stay on the phone and the Mac's changes are ignored;
+// turning it off saves the phone's own appearance for later and syncs with the Mac again at once.
+// kairosd's schema also has keys for options the app no longer offers (accent, opaque, task layout);
+// the app neither reads nor writes them. Style (Standard or Liquid Glass) stays on each device.
 import { useSyncExternalStore } from "react";
 import { loadCoreSettings, saveCoreSettings, type CoreSettings } from "../api/core-agents.js";
 import type { KairosBridge } from "../bridge.js";
-import { DEFAULT_DENSITY_PREFS, densityPrefs, parseMode, type CardMode, type DensityStore } from "../queue/density-prefs.js";
-import { DEFAULT_VIEW_PREFS, viewPrefs, type ViewPrefsStore, type ViewStyle } from "../shell/view-prefs.js";
+import { browserStorage, type KeyValueStore } from "../storage.js";
+import { DEFAULT_VIEW_PREFS, viewPrefs, type ViewPrefsStore } from "../shell/view-prefs.js";
 import {
   DEFAULT_APPEARANCE as DEFAULT_TERMINAL_APPEARANCE,
   normalizeAppearance as normalizeTerminalAppearance,
@@ -24,30 +25,15 @@ import {
 import {
   DEFAULT_APPEARANCE_PREFS,
   appearancePrefs,
-  parseAccent,
   parseTheme,
   THEME_KEY as DESKTOP_THEME_KEY,
-  type AccentStyle,
   type AppearanceStore,
   type ThemeChoice,
 } from "./appearance-prefs.js";
 import {
-  DEFAULT_BACKGROUND,
-  backgroundPrefs,
-  glassOpacityOf,
-  parseBackground,
-  sameBackground,
-  type BackgroundChoice,
-  type BackgroundStore,
+  DEFAULT_BACKGROUND, backgroundPrefs, glassOpacityOf, normalizeBackground, sameBackground, type BackgroundChoice, type BackgroundStore,
 } from "./background-theme.js";
-import {
-  DEFAULT_HIGHLIGHT,
-  highlightPrefs,
-  parseHighlight,
-  sameHighlight,
-  type HighlightChoice,
-  type HighlightStore,
-} from "./highlight-color.js";
+import { DEFAULT_HIGHLIGHT, highlightPrefs, normalizeHighlight, sameHighlight, type HighlightChoice, type HighlightStore } from "./highlight-color.js";
 
 export const SEPARATE_THEME_KEY = "kairos.mobile.separateTheme";
 export const SEPARATE_THEME_SNAPSHOT_KEY = "kairos.mobile.separateTheme.snapshot";
@@ -56,38 +42,20 @@ const LEGACY_MOBILE_THEME_KEY = "kairos.theme";
 
 export interface AppearanceSnapshot {
   theme: ThemeChoice;
-  accent: AccentStyle;
-  opaque: boolean;
   background: BackgroundChoice;
   highlight: HighlightChoice;
   terminal: TerminalAppearance;
-  viewStyle: ViewStyle;
-  taskLayout: CardMode;
-  taskView: CardMode;
-  supervisePanes: CardMode;
   taskNotices: boolean;
   capacityPanel: boolean;
 }
 
 export const DEFAULT_APPEARANCE_SNAPSHOT: AppearanceSnapshot = {
   theme: DEFAULT_APPEARANCE_PREFS.theme,
-  accent: DEFAULT_APPEARANCE_PREFS.accent,
-  opaque: DEFAULT_APPEARANCE_PREFS.opaque,
   background: DEFAULT_BACKGROUND,
   highlight: DEFAULT_HIGHLIGHT,
   terminal: DEFAULT_TERMINAL_APPEARANCE,
-  viewStyle: DEFAULT_VIEW_PREFS.viewStyle,
-  taskLayout: DEFAULT_DENSITY_PREFS.layout,
-  taskView: DEFAULT_DENSITY_PREFS.view,
-  supervisePanes: DEFAULT_VIEW_PREFS.supervisePanes,
   taskNotices: DEFAULT_VIEW_PREFS.taskNotices,
   capacityPanel: DEFAULT_VIEW_PREFS.capacityPanel,
-};
-
-export type StorageLike = {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
 };
 
 export interface TerminalAppearancePort {
@@ -100,7 +68,6 @@ export interface AppearanceStores {
   appearance: Pick<AppearanceStore, "current" | "subscribe" | "update">;
   background: Pick<BackgroundStore, "current" | "subscribe" | "update">;
   highlight: Pick<HighlightStore, "current" | "subscribe" | "update">;
-  density: Pick<DensityStore, "current" | "subscribe" | "update">;
   view: Pick<ViewPrefsStore, "current" | "subscribe" | "update">;
   terminal: TerminalAppearancePort;
 }
@@ -112,22 +79,11 @@ const defaultTerminalPort: TerminalAppearancePort = {
 };
 
 export function defaultAppearanceStores(): AppearanceStores {
-  return {
-    appearance: appearancePrefs,
-    background: backgroundPrefs,
-    highlight: highlightPrefs,
-    density: densityPrefs,
-    view: viewPrefs,
-    terminal: defaultTerminalPort,
-  };
+  return { appearance: appearancePrefs, background: backgroundPrefs, highlight: highlightPrefs, view: viewPrefs, terminal: defaultTerminalPort };
 }
 
-function browserStorage(): StorageLike | null {
-  try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
-}
-
-/** One-time migration from mobile's pre-KAI-161 `kairos.theme` key to the shared `kairos.appearance` key. */
-export function migrateLegacyMobileTheme(storage: StorageLike | null = browserStorage()): void {
+/** One-time migration from the phone's pre-KAI-161 `kairos.theme` key to the shared `kairos.appearance` key. */
+export function migrateLegacyMobileTheme(storage: KeyValueStore | null = browserStorage()): void {
   if (storage === null) return;
   try {
     if (storage.getItem(DESKTOP_THEME_KEY) !== null) return;
@@ -135,8 +91,6 @@ export function migrateLegacyMobileTheme(storage: StorageLike | null = browserSt
     if (legacy === "dark" || legacy === "light") storage.setItem(DESKTOP_THEME_KEY, legacy);
   } catch { /* Best effort; defaults apply. */ }
 }
-
-const parseViewStyle = (raw: unknown): ViewStyle => (raw === "minimal" || raw === "maximal" ? raw : "custom");
 
 export function sameTerminalAppearance(a: TerminalAppearance, b: TerminalAppearance): boolean {
   return a.theme === b.theme
@@ -153,81 +107,54 @@ export function sameTerminalAppearance(a: TerminalAppearance, b: TerminalAppeara
 }
 
 export function sameAppearanceSnapshot(a: AppearanceSnapshot, b: AppearanceSnapshot): boolean {
-  return a.theme === b.theme
-    && a.accent === b.accent
-    && a.opaque === b.opaque
-    && sameBackground(a.background, b.background)
-    && sameHighlight(a.highlight, b.highlight)
-    && sameTerminalAppearance(a.terminal, b.terminal)
-    && a.viewStyle === b.viewStyle
-    && a.taskLayout === b.taskLayout
-    && a.taskView === b.taskView
-    && a.supervisePanes === b.supervisePanes
-    && a.taskNotices === b.taskNotices
-    && a.capacityPanel === b.capacityPanel;
+  return SNAPSHOT_KEYS.every((key) => SAME[key](a, b));
 }
 
 export function readAppearanceSnapshot(stores: AppearanceStores = defaultAppearanceStores()): AppearanceSnapshot {
-  const a = stores.appearance.current;
-  const d = stores.density.current;
   const v = stores.view.current;
   return {
-    theme: a.theme,
-    accent: a.accent,
-    opaque: a.opaque,
+    theme: stores.appearance.current.theme,
     background: stores.background.current,
     highlight: stores.highlight.current,
     terminal: stores.terminal.read(),
-    viewStyle: v.viewStyle,
-    taskLayout: d.layout,
-    taskView: d.view,
-    supervisePanes: v.supervisePanes,
     taskNotices: v.taskNotices,
     capacityPanel: v.capacityPanel,
   };
 }
 
 export function applyAppearanceSnapshot(snapshot: AppearanceSnapshot, stores: AppearanceStores = defaultAppearanceStores()): void {
-  stores.appearance.update({ theme: snapshot.theme, accent: snapshot.accent, opaque: snapshot.opaque });
-  stores.background.update({
-    preset: snapshot.background.preset,
-    custom: { dark: snapshot.background.custom.dark, light: snapshot.background.custom.light },
-    glassOpacity: glassOpacityOf(snapshot.background),
-  });
-  stores.highlight.update({
-    preset: snapshot.highlight.preset,
-    ...(snapshot.highlight.custom !== null ? { custom: snapshot.highlight.custom } : {}),
-  });
-  if (snapshot.highlight.preset !== "custom" && snapshot.highlight.custom === null && stores.highlight.current.custom !== null) {
-    // Clearing custom when reset to Blue.
-    stores.highlight.update({ preset: snapshot.highlight.preset });
-  }
+  stores.appearance.update({ theme: snapshot.theme });
+  const b = snapshot.background;
+  stores.background.update({ preset: b.preset, custom: { dark: b.custom.dark, light: b.custom.light }, glassOpacity: glassOpacityOf(b) });
+  // A preset keeps the custom color for later, so a reset to a preset passes the custom color too.
+  const h = snapshot.highlight;
+  stores.highlight.update({ preset: h.preset, ...(h.custom !== null ? { custom: h.custom } : {}) });
   stores.terminal.write(snapshot.terminal);
-  stores.density.update({ layout: snapshot.taskLayout, view: snapshot.taskView });
-  stores.view.update({
-    viewStyle: snapshot.viewStyle,
-    supervisePanes: snapshot.supervisePanes,
-    taskNotices: snapshot.taskNotices,
-    capacityPanel: snapshot.capacityPanel,
-  });
+  stores.view.update({ taskNotices: snapshot.taskNotices, capacityPanel: snapshot.capacityPanel });
+}
+
+/** The snapshot in kairosd's settings; a missing key reads as its default. */
+function snapshotFrom(raw: { theme: unknown; background: unknown; highlight: unknown; terminal: unknown; taskNotices: unknown; capacityPanel: unknown }): AppearanceSnapshot {
+  return {
+    theme: parseTheme(typeof raw.theme === "string" ? raw.theme : undefined),
+    background: raw.background == null ? DEFAULT_BACKGROUND : normalizeBackground(raw.background),
+    highlight: raw.highlight == null ? DEFAULT_HIGHLIGHT : normalizeHighlight(raw.highlight),
+    terminal: raw.terminal == null ? DEFAULT_TERMINAL_APPEARANCE : normalizeTerminalAppearance(raw.terminal),
+    taskNotices: raw.taskNotices !== false,
+    capacityPanel: raw.capacityPanel === true,
+  };
 }
 
 export function snapshotFromSettings(settings: Partial<CoreSettings> | null | undefined): AppearanceSnapshot {
   if (settings == null) return DEFAULT_APPEARANCE_SNAPSHOT;
-  return {
-    theme: parseTheme(settings["appearance.theme"]),
-    accent: parseAccent(settings["appearance.accent"]),
-    opaque: settings["appearance.opaque"] === true,
-    background: settings["appearance.background"] == null ? DEFAULT_BACKGROUND : parseBackground(JSON.stringify(settings["appearance.background"])),
-    highlight: settings["appearance.highlight"] == null ? DEFAULT_HIGHLIGHT : parseHighlight(JSON.stringify(settings["appearance.highlight"])),
-    terminal: settings["appearance.terminal"] == null ? DEFAULT_TERMINAL_APPEARANCE : normalizeTerminalAppearance(settings["appearance.terminal"]),
-    viewStyle: parseViewStyle(settings["appearance.view_style"]),
-    taskLayout: parseMode(settings["appearance.task_layout"]),
-    taskView: parseMode(settings["appearance.task_view"]),
-    supervisePanes: parseMode(settings["appearance.supervise_panes"]),
-    taskNotices: settings["appearance.task_notices"] !== false,
-    capacityPanel: settings["appearance.capacity_panel"] === true,
-  };
+  return snapshotFrom({
+    theme: settings["appearance.theme"],
+    background: settings["appearance.background"],
+    highlight: settings["appearance.highlight"],
+    terminal: settings["appearance.terminal"],
+    taskNotices: settings["appearance.task_notices"],
+    capacityPanel: settings["appearance.capacity_panel"],
+  });
 }
 
 const isDefaultBackground = (c: BackgroundChoice) => sameBackground(c, DEFAULT_BACKGROUND);
@@ -244,8 +171,6 @@ export function supportsSyncedAppearance(settings: Partial<CoreSettings> | null 
 export function snapshotToSettingsPatch(next: AppearanceSnapshot, previous?: AppearanceSnapshot | null): Partial<CoreSettings> {
   const patch: Partial<CoreSettings> = {};
   if (previous == null || next.theme !== previous.theme) patch["appearance.theme"] = next.theme;
-  if (previous == null || next.accent !== previous.accent) patch["appearance.accent"] = next.accent;
-  if (previous == null || next.opaque !== previous.opaque) patch["appearance.opaque"] = next.opaque;
   if (previous == null || !sameBackground(next.background, previous.background)) {
     patch["appearance.background"] = isDefaultBackground(next.background) ? null : next.background;
   }
@@ -255,13 +180,26 @@ export function snapshotToSettingsPatch(next: AppearanceSnapshot, previous?: App
   if (previous == null || !sameTerminalAppearance(next.terminal, previous.terminal)) {
     patch["appearance.terminal"] = isDefaultTerminal(next.terminal) ? null : next.terminal;
   }
-  if (previous == null || next.viewStyle !== previous.viewStyle) patch["appearance.view_style"] = next.viewStyle;
-  if (previous == null || next.taskLayout !== previous.taskLayout) patch["appearance.task_layout"] = next.taskLayout;
-  if (previous == null || next.taskView !== previous.taskView) patch["appearance.task_view"] = next.taskView;
-  if (previous == null || next.supervisePanes !== previous.supervisePanes) patch["appearance.supervise_panes"] = next.supervisePanes;
   if (previous == null || next.taskNotices !== previous.taskNotices) patch["appearance.task_notices"] = next.taskNotices;
   if (previous == null || next.capacityPanel !== previous.capacityPanel) patch["appearance.capacity_panel"] = next.capacityPanel;
   return patch;
+}
+
+type SnapshotKey = keyof AppearanceSnapshot;
+const SAME: { [K in SnapshotKey]: (a: AppearanceSnapshot, b: AppearanceSnapshot) => boolean } = {
+  theme: (a, b) => a.theme === b.theme,
+  background: (a, b) => sameBackground(a.background, b.background),
+  highlight: (a, b) => sameHighlight(a.highlight, b.highlight),
+  terminal: (a, b) => sameTerminalAppearance(a.terminal, b.terminal),
+  taskNotices: (a, b) => a.taskNotices === b.taskNotices,
+  capacityPanel: (a, b) => a.capacityPanel === b.capacityPanel,
+};
+const SNAPSHOT_KEYS = Object.keys(SAME) as SnapshotKey[];
+
+/** `onto`, with every setting that differs between `mine` and `base` taken from `mine`. */
+function rebaseSnapshot(mine: AppearanceSnapshot, base: AppearanceSnapshot, onto: AppearanceSnapshot): AppearanceSnapshot {
+  const kept = SNAPSHOT_KEYS.filter((key) => !SAME[key](mine, base)).map((key) => [key, mine[key]]);
+  return { ...onto, ...Object.fromEntries(kept) as Partial<AppearanceSnapshot> };
 }
 
 export function parseSnapshotJson(raw: string | null | undefined): AppearanceSnapshot | null {
@@ -269,20 +207,7 @@ export function parseSnapshotJson(raw: string | null | undefined): AppearanceSna
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    return {
-      theme: parseTheme(parsed["theme"] as string | undefined),
-      accent: parseAccent(parsed["accent"] as string | undefined),
-      opaque: parsed["opaque"] === true,
-      background: parsed["background"] == null ? DEFAULT_BACKGROUND : parseBackground(JSON.stringify(parsed["background"])),
-      highlight: parsed["highlight"] == null ? DEFAULT_HIGHLIGHT : parseHighlight(JSON.stringify(parsed["highlight"])),
-      terminal: parsed["terminal"] == null ? DEFAULT_TERMINAL_APPEARANCE : normalizeTerminalAppearance(parsed["terminal"]),
-      viewStyle: parseViewStyle(parsed["viewStyle"]),
-      taskLayout: parseMode(parsed["taskLayout"] as string | undefined),
-      taskView: parseMode(parsed["taskView"] as string | undefined),
-      supervisePanes: parseMode(parsed["supervisePanes"] as string | undefined),
-      taskNotices: parsed["taskNotices"] !== false,
-      capacityPanel: parsed["capacityPanel"] === true,
-    };
+    return snapshotFrom({ theme: parsed["theme"], background: parsed["background"], highlight: parsed["highlight"], terminal: parsed["terminal"], taskNotices: parsed["taskNotices"], capacityPanel: parsed["capacityPanel"] });
   } catch {
     return null;
   }
@@ -292,8 +217,8 @@ export function parseSnapshotJson(raw: string | null | undefined): AppearanceSna
 export class SeparateThemeStore {
   #current: boolean;
   readonly #listeners = new Set<() => void>();
-  readonly #storage: StorageLike | null;
-  constructor(storage: StorageLike | null) {
+  readonly #storage: KeyValueStore | null;
+  constructor(storage: KeyValueStore | null) {
     this.#storage = storage;
     let raw: string | null = null;
     try { raw = storage?.getItem(SEPARATE_THEME_KEY) ?? null; } catch { raw = null; }
@@ -336,7 +261,7 @@ export interface AppearanceSyncOptions {
   bridge: KairosBridge;
   role: "desktop" | "mobile";
   stores?: AppearanceStores;
-  storage?: StorageLike | null;
+  storage?: KeyValueStore | null;
   separateStore?: SeparateThemeStore;
   /** Whether this client may write settings.update to kairosd (desktop: true; mobile: operate access). */
   canWrite?: () => boolean;
@@ -352,15 +277,18 @@ export class AppearanceSyncController {
   readonly #bridge: KairosBridge;
   readonly #role: "desktop" | "mobile";
   readonly #stores: AppearanceStores;
-  readonly #storage: StorageLike | null;
+  readonly #storage: KeyValueStore | null;
   readonly #separate: SeparateThemeStore;
   readonly #canWrite: () => boolean;
   readonly #debounceMs: number;
   #applyingRemote = false;
   #disposed = false;
   #supported = true;
+  /** What kairosd holds, counting a push on its way as arrived. */
   #lastServer: AppearanceSnapshot | null = null;
   #pushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The push on its way to kairosd: what it sends, over what kairosd held before. One at a time. */
+  #inFlight: { sent: AppearanceSnapshot; base: AppearanceSnapshot | null } | null = null;
   #unsubs: (() => void)[] = [];
 
   constructor(options: AppearanceSyncOptions) {
@@ -384,7 +312,6 @@ export class AppearanceSyncController {
     this.#unsubs.push(this.#stores.appearance.subscribe(onLocal));
     this.#unsubs.push(this.#stores.background.subscribe(onLocal));
     this.#unsubs.push(this.#stores.highlight.subscribe(onLocal));
-    this.#unsubs.push(this.#stores.density.subscribe(onLocal));
     this.#unsubs.push(this.#stores.view.subscribe(onLocal));
     const termSub = this.#stores.terminal.subscribe(onLocal);
     this.#unsubs.push(() => termSub.dispose());
@@ -468,7 +395,11 @@ export class AppearanceSyncController {
       return;
     }
     this.#supported = true;
-    const remote = snapshotFromSettings(settings);
+    // An event sent before the push on its way arrived still has the old values of what that push changes.
+    const flying = this.#inFlight;
+    const reported = snapshotFromSettings(settings);
+    const remote = flying === null ? reported : rebaseSnapshot(flying.sent, flying.base ?? reported, reported);
+    const before = this.#lastServer;
     this.#lastServer = remote;
 
     // On desktop's very first boot after upgrading to KAI-161, if kairosd has all defaults
@@ -486,9 +417,13 @@ export class AppearanceSyncController {
     }
     if (initial && this.#role === "desktop") this.#markSyncedOnce();
 
-    if (this.separate) return; // Mobile with separate theme ignores Mac appearance updates.
+    if (this.separate) return; // A phone with Separate appearance on ignores Mac appearance updates.
     const current = readAppearanceSnapshot(this.#stores);
-    if (!sameAppearanceSnapshot(current, remote)) this.#applyQuietly(remote);
+    // A local change that waits to be pushed is newer than anything kairosd sends now (such as the
+    // echo of an earlier push), so it stays; every other setting follows kairosd.
+    const waiting = this.#pushTimer !== null || flying !== null;
+    const next = waiting && before !== null ? rebaseSnapshot(current, before, remote) : remote;
+    if (!sameAppearanceSnapshot(current, next)) this.#applyQuietly(next);
   }
 
   #onSeparateToggled(separate: boolean): void {
@@ -500,7 +435,7 @@ export class AppearanceSyncController {
       if (this.#pushTimer !== null) { clearTimeout(this.#pushTimer); this.#pushTimer = null; }
       return;
     }
-    // Turning OFF: remember the phone's separate theme for later, then re-sync from Mac.
+    // Turning OFF: remember the phone's own appearance for later, then re-sync from Mac.
     this.#saveSeparateSnapshot(readAppearanceSnapshot(this.#stores));
     if (this.#lastServer !== null) this.#applyQuietly(this.#lastServer);
     void this.pull(false);
@@ -534,17 +469,20 @@ export class AppearanceSyncController {
 
   async #pushNow(): Promise<void> {
     if (this.#disposed || this.separate || !this.#supported || !this.#canWrite()) return;
+    if (this.#inFlight !== null) return; // It pushes what changed since, once it lands.
     const local = readAppearanceSnapshot(this.#stores);
     const patch = snapshotToSettingsPatch(local, this.#lastServer);
     if (Object.keys(patch).length === 0) return;
+    this.#inFlight = { sent: local, base: this.#lastServer };
     this.#lastServer = local;
     try {
-      const view = await saveCoreSettings(this.#bridge, patch);
-      if (!this.#disposed && supportsSyncedAppearance(view.settings)) {
-        this.#lastServer = snapshotFromSettings(view.settings);
-      }
+      await saveCoreSettings(this.#bridge, patch);
     } catch {
       // Older daemon or read-only phone: leave local applied; next pull will reconcile.
+    } finally {
+      this.#inFlight = null;
     }
+    // A change made while it was on its way.
+    if (this.#pushTimer === null) await this.#pushNow();
   }
 }

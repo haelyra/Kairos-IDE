@@ -14,10 +14,11 @@ import { BUSY_MESSAGE, changedFields, runTaskUpdate } from "../dist/renderer/que
 import { updateFailureMessage } from "../dist/renderer/queue/queue-view.js";
 import { profileLaunch, launchFailureMessage, LAUNCH_PROFILES, rememberedProfile } from "../dist/renderer/launch-options.js";
 import { createTaskBody, updateTaskBody, addRepositoryBody, createProjectBody } from "../dist/renderer/api/tasks.js";
-import { NewTaskSheet, NewProjectSheet, setUpProject } from "../dist/renderer/queue/Sheets.js";
-import { nextEnabled } from "../dist/renderer/queue/Menu.js";
+import { NewAgentForm, NewTaskForm, NewTaskSheet, NewProjectSheet, RepositoryForm, RepositorySheet, setUpProject } from "../dist/renderer/queue/Sheets.js";
+import { ProjectWizard } from "../dist/renderer/queue/ProjectWizard.js";
 import { keyBetween, orderKeyFor, SHARED_KEY_MESSAGE } from "../dist/renderer/queue/order-key.js";
 import { FakeBridge, PROJECT, agentView, statusView, taskView } from "./fake-bridge.mjs";
+import { agentChipItems, menuSection, sheetDialog } from "./sheet-frame.mjs";
 
 const noIntents = { openAgent() {}, openDocument() {}, openFiles() {}, setMode() {} };
 const settle = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,23 +50,33 @@ const TASKS = () => [
   taskView({ task_id: "t3", key: "HAB-3", title: "Weekly chart", order_key: "c0", status: "qa", priority: "low", pinned: true, agents: [] }),
 ];
 
-test("the header shows the project, its active-task count, and a live connection with age", async () => {
+test("the header is one row: the project menu, New task, the View menu and Settings; a live connection shows nothing", async () => {
   const { html } = await rendered(TASKS());
-  assert.match(html, /Kairos/);
-  assert.match(html, /3 active tasks/);
-  assert.match(html, /Live · synced just now/);
-  assert.match(html, /aria-label="New project"/);
+  // The project menu holds the other projects, Add repository and New project….
+  assert.match(html, /aria-label="Project: Kairos. Switch project"[^>]*aria-haspopup="menu"/);
+  const header = html.slice(html.indexOf('class="fq-project-header"'), html.indexOf('class="fq-list"'));
+  assert.ok(header.indexOf("Switch project") < header.indexOf(">New task<") && header.indexOf(">New task<") < header.indexOf('aria-label="List options"'), "project, then New task, then List options");
+  assert.match(header, /aria-label="List options"[^>]*aria-haspopup="menu"/);
+  assert.doesNotMatch(html, /fq-connection/, "live is the normal state and shows nothing");
+  assert.doesNotMatch(html, /Live · synced/);
 });
 
-test("the tab row has +, Focus N, and Completed, with no collapse button; search and sort sit below", async () => {
+test("a connection that is not live says so in the header", async () => {
+  const { ProjectHeader } = await import("../dist/renderer/queue/ProjectHeader.js");
+  const state = { phase: "ready", projects: [], selectedProjectId: null, syncedAt: Date.now(), subscriptionActive: false, hostSlots: null };
+  const html = renderToStaticMarkup(createElement(ProjectHeader, { state, onSelectProject() {}, onNewProject() {} }));
+  assert.match(html, /class="fq-connection tone-degraded"[^>]*>[\s\S]*?Not live · synced/);
+  const down = renderToStaticMarkup(createElement(ProjectHeader, { state: { ...state, phase: "failed", error: "refused" }, onSelectProject() {}, onNewProject() {} }));
+  assert.match(down, /tone-down[\s\S]*?Tasks not loaded/);
+});
+
+test("the rail has no tab row, sort button or search field until asked; the list, its order and views are in the List options menu", async () => {
   const { html } = await rendered(TASKS());
-  assert.match(html, /aria-label="New task"/);
-  assert.match(html, />Focus 3</);
-  assert.match(html, />Completed</, "Completed counts only once loaded, on demand");
+  assert.doesNotMatch(html, /role="radiogroup"/, "no Focus/Completed switch");
   assert.doesNotMatch(html, /Collapse queue/, "KAI-231: the toolbar's sidebar toggle hides the rail");
-  assert.match(html, /aria-label="Search tasks by title, key, or summary"/);
-  assert.match(html, /aria-label="Sort: Queue order"/);
-  assert.match(html, /Pinned first · then queue order/);
+  assert.doesNotMatch(html, /aria-label="Search tasks by title, key, or summary"/, "search opens with ⌘F or the View menu");
+  assert.doesNotMatch(html, /aria-label="Sort:/);
+  assert.doesNotMatch(html, /fq-list-heading/, "open tasks are the default list and need no heading");
 });
 
 /** An element whose ancestors (itself included) are the given simple selectors. */
@@ -92,7 +103,7 @@ test("ArrowUp on Focus scrolls the queue to its top only when nothing else owns 
     assert.equal(runs({}, { target: inside(owner, ".queue-rail") }), false, `target in ${owner}`);
     assert.equal(runs({}, { active: inside(owner, ".queue-rail") }), false, `focus in ${owner}`);
   }
-  for (const owner of [".terminal-wrap", ".cm-editor", "input", "textarea", "select", "[role='menu']", ".context-menu", "[aria-modal='true']", ".qchat",
+  for (const owner of [".terminal-wrap", ".cm-editor", "input", "textarea", "select", "[role='menu']", "[data-radix-popper-content-wrapper]", "[aria-modal='true']", ".qchat",
     ".settings-page", ".schedule-page", ".taskmap-page", ".remote-sheet", ".shell-inspector", ".shell-main"]) assert.ok(ARROW_UP_OWNERS.split(", ").includes(owner), owner);
   assert.equal(runs({}, { active: inside(".somewhere-else") }), false, "focus outside the rail");
 });
@@ -102,41 +113,42 @@ test("cards render in queue order (pinned first), with key, priority, status, su
   const order = [...html.matchAll(/data-task-id="(t\d)"/g)].map((m) => m[1]);
   assert.deepEqual(order, ["t3", "t2", "t1"]);
   assert.match(html, /HAB-1/);
-  assert.match(html, /aria-label="Priority: high"/);
-  assert.match(html, /aria-label="Status: In progress"/);
-  assert.match(html, />In progress</);
-  assert.match(html, />QA</);
+  assert.match(html, /class="fq-meta-item">High</, "a priority above the default is a word");
+  assert.doesNotMatch(html, />Medium</, "the default priority is not shown");
+  // The circle shows the status only; completing a task is a menu action, never a stray click.
+  assert.match(html, /<span class="task-glyph fq-check" data-status="in-progress" role="img" aria-label="In progress" title="In progress">/);
+  assert.doesNotMatch(html, /Click to mark complete|<button[^>]*class="fq-check/);
+  assert.doesNotMatch(html, />QA</, "the task status word is not on the card");
   assert.match(html, /What: a daily nudge/);
   assert.doesNotMatch(html, /View Plan/, "KAI-112: the plan heads the context tree, not the card");
-  assert.match(html, /View Context/);
-  assert.match(html, /aria-label="Mark HAB-1 complete"/);
-  assert.match(html, /aria-label="More options for HAB-1"/);
-  assert.match(html, /Task details/);
+  assert.match(html, /title="Open this task&#x27;s plan, log and evidence"[^>]*>.*?>Files</, "the selected card opens its files");
+  assert.match(html, /aria-label="Task options for HAB-1"/);
   assert.match(html, /draggable="true"/, "queue order without a search allows drag-to-reorder");
 });
 
-test("the agents section counts agents and done, renders rows by ID, and offers New Agent", async () => {
+test("a card lists its agents by ID and offers New agent", async () => {
   const { html } = await rendered(TASKS());
-  assert.match(html, /Agents \(1\)/);
-  assert.match(html, /0\/1 done/);
-  assert.match(html, /Agents \(0\)/);
-  assert.match(html, /No active agents/);
-  assert.match(html, /class="agent-row fq-agent selected needs-attention"/);
-  assert.match(html, /data-agent-id="a1"/);
+  assert.match(html, /data-agent-id="a1" class="agent-row fq-agent tone-needs-you selected needs-attention"/);
+  assert.equal(html.match(/class="fq-agents"/g)?.length, 1, "a card without agents has no agents list");
   assert.match(html, /needs approval · \d+ [a-z]+</);
   assert.doesNotMatch(html, /1 · needs approval/, "KAI-231: the state and its age, with no count");
-  assert.match(html, /New Agent/);
-  assert.match(html, /title="Start an agent on this task with a prompt"/, "KAI-099: New Agent opens a prompt sheet, as Focus Queue's card does");
+  assert.equal(html.match(/>New agent</g)?.length, 1, "only the selected card offers New agent, with agents or without");
+  assert.match(html, /title="Start an? [^"]+ agent on this task with a prompt"/, "KAI-099: New agent opens a prompt sheet, as Focus Queue's card does");
   // Attention styles the card but never selects or reorders it (M16 section 6):
   // with no agent open, the card needing attention is not selected.
   const unselected = await rendered(TASKS(), undefined, null);
   assert.match(unselected.html, /class="task fq-card needs-attention" data-task-id="t1"/);
 });
 
+test("a pinned task's card says why it stays at the top; the others carry no mark", async () => {
+  const { html } = await rendered(TASKS().map((task, i) => ({ ...task, pinned: i === 0 })));
+  assert.equal(html.match(/role="img" aria-label="Pinned to the top"/g)?.length, 1);
+  assert.doesNotMatch((await rendered(TASKS().map((task) => ({ ...task, pinned: false })))).html, /Pinned to the top/);
+});
+
 test("an empty project and an empty install show their next step", async () => {
   const empty = await rendered([]);
   assert.match(empty.html, /No open tasks in Kairos/);
-  assert.match(empty.html, /0 active tasks/);
   const none = await rendered([], { projects: [] });
   assert.match(none.html, /No projects yet/);
   assert.match(none.html, /No project/);
@@ -144,8 +156,8 @@ test("an empty project and an empty install show their next step", async () => {
 
 test("connection state: live, snapshot-only, reconnecting, and unavailable", () => {
   const base = { phase: "ready", subscriptionActive: true, syncedAt: 0, error: null };
-  assert.equal(connectionState(base, 120_000).text, "Live · synced 2m ago");
-  assert.equal(connectionState({ ...base, subscriptionActive: false }, 5_000).text, "Snapshot only · synced 5s ago");
+  assert.equal(connectionState(base, 120_000).text, "Live · synced 2 min ago");
+  assert.equal(connectionState({ ...base, subscriptionActive: false }, 5_000).text, "Not live · synced 5 s ago");
   assert.equal(connectionState({ ...base, phase: "loading" }, 0).text, "Reconnecting…");
   assert.equal(connectionState({ ...base, phase: "loading", syncedAt: null }, 0).text, "Connecting…");
   assert.equal(connectionState({ ...base, phase: "failed", error: "x" }, 0).tone, "down");
@@ -205,7 +217,7 @@ test("E_REVISION_CONFLICT re-reads the task, tells the user, and never retries w
 
 test("failure messages: closed, refused by the allowlist, and other errors", () => {
   assert.match(updateFailureMessage("E_TASK_CLOSED: closed").text, /Reopen it from Completed/);
-  assert.match(updateFailureMessage("E_IPC_DENIED: task.update").text, /does not accept this change yet/);
+  assert.equal(updateFailureMessage("E_IPC_DENIED: task.update").text, "This change needs the updated Kairos service.");
   assert.equal(updateFailureMessage("E_INVALID_ARGUMENT: bad").text, "E_INVALID_ARGUMENT: bad");
 });
 
@@ -228,42 +240,71 @@ test("request bodies match the KAI-091 contract", () => {
   assert.deepEqual(addRepositoryBody("c4", "p1", "/repo"), { command_id: "c4", project_id: "p1", path: "/repo", integration_ref: "refs/heads/main" });
 });
 
-test("the New Task sheet is Focus Queue's: a required prompt, optional title, summary and priority, and the launch options; New Project defaults its ref", () => {
+test("the New Task sheet is a composer: the prompt, the agent and priority menus, and Options with title, summary and the launch options", async () => {
   const bridge = new FakeBridge();
   const model = new ListModel(bridge);
-  const task = renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model, projectId: "p1", projectName: "Kairos", onClose() {} }));
-  assert.match(task, /New task in Kairos/);
-  assert.match(task, /aria-label="Task prompt"/);
-  assert.match(task, /Leave blank for a prompt-derived title/);
+  const props = { bridge, model, projectId: "p1", projectName: "Kairos", onClose() {} };
+  const frame = NewTaskSheet(props);
+  assert.equal(frame.props.title, "New task in Kairos");
+  assert.equal(frame.props.children.type, NewTaskForm);
+  assert.equal(sheetDialog(frame).props.size, "lg");
+  const closed = renderToStaticMarkup(createElement(NewTaskForm, props));
+  assert.match(closed, /aria-label="Task prompt"/);
+  assert.match(closed, /placeholder="Fix the flaky login test\. Done when it passes 20 runs in a row\."/, "the placeholder is an example that says what done means");
+  assert.match(closed, /aria-label="Agent: Codex · [^"]+"/);
+  assert.match(closed, /aria-label="Auto priority"/, "priority defaults to Auto");
+  assert.match(closed, /aria-expanded="false"><span class="ui-button-label">Options</);
+  assert.doesNotMatch(closed, /fq-composer-options/, "Options starts closed");
+  assert.match(closed, /<button data-slot="button" data-variant="primary"[^>]*type="submit"[^>]*aria-disabled="true"[^>]*><span class="ui-button-label">Launch</, "Launch waits for a prompt");
+  const task = renderToStaticMarkup(createElement(NewTaskForm, { ...props, defaultOptionsOpen: true }));
+  assert.match(task, /Left blank, Kairos names the task from the prompt/);
   assert.match(task, /What: the task in a sentence. Why: why it matters. How: how it gets done./);
-  assert.match(task, /aria-checked="true" class="on priority-auto"/, "priority defaults to Automatic");
-  assert.match(task, /Launch an agent now/);
-  assert.match(task, /Kairos routes it/);
-  for (const label of ["Codex", "Claude", "Kimi", "Shell"]) assert.match(task, new RegExp(`role="radio"[^>]*>${label}<`));
-  assert.match(task, /aria-label="Model"/);
-  assert.match(task, /aria-label="Effort"/);
-  assert.match(task, /Start the agent with this prompt/);
-  assert.match(task, /Launch ⌘↩/);
+  assert.match(task, /role="switch" aria-checked="true"[\s\S]*?class="ui-check-label">Start an agent</);
+  const chip = await agentChipItems(bridge);
+  const agents = menuSection(chip.items, "Agent").map((label) => label.replace(" ✓", ""));
+  for (const label of ["Codex", "Claude", "Kimi", "Shell"]) assert.ok(agents.includes(label), label);
+  assert.ok(menuSection(chip.items, "Model").length > 0, "Model");
+  assert.ok(menuSection(chip.items, "Effort").length > 0, "Effort");
+  assert.ok(chip.items.some((item) => item.label === "Start the agent with this prompt"));
   // KAI-110 lane 3: New project is Focus Queue's wizard (apps/desktop/test/project-wizard.test.mjs covers its steps).
-  const project = renderToStaticMarkup(createElement(NewProjectSheet, { bridge, model, onClose() {} }));
-  assert.match(project, /class="fq-sheet wide pw-wizard"/);
-  assert.match(project, /What is your project called\?/);
+  assert.equal(NewProjectSheet({ bridge, model, onClose() {} }).type, ProjectWizard);
 });
 
-test("New Agent's sheet has the same launch options as New Task, without routing", async () => {
-  const { NewAgentSheet, NewTaskSheet: Task } = await import("../dist/renderer/queue/Sheets.js");
+test("New Agent's prompt hint follows the agent: an example prompt, or for Shell that the shell never sees it", (t) => {
+  const store = new Map();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) } });
+  t.after(() => (before === undefined ? delete globalThis.localStorage : Object.defineProperty(globalThis, "localStorage", before)));
+  const form = () => renderToStaticMarkup(createElement(NewAgentForm, { bridge: new FakeBridge(), task: taskView(), onClose() {}, onLaunched() {} }));
+  store.set("kairos.launch.profile", "codex");
+  assert.match(form(), /placeholder="Review the diff for missed edge cases and list them\."/);
+  store.set("kairos.launch.profile", "shell");
+  assert.match(form(), /placeholder="What this shell is for\. It names the agent and is not sent to the shell\."/);
+});
+
+test("New Agent's sheet has the same agent menu and launch options as New Task, without routing or a schedule", async () => {
+  const { NewAgentSheet } = await import("../dist/renderer/queue/Sheets.js");
   const bridge = new FakeBridge();
-  const agent = renderToStaticMarkup(createElement(NewAgentSheet, { bridge, task: taskView({ task_id: "t1", title: "Login" }), onClose() {}, onLaunched() {} }));
-  const task = renderToStaticMarkup(createElement(Task, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {} }));
-  assert.match(agent, /New agent on Login/);
+  const agentProps = { bridge, task: taskView({ task_id: "t1", title: "Login" }), onClose() {}, onLaunched() {}, defaultOptionsOpen: true };
+  const frame = NewAgentSheet(agentProps);
+  assert.equal(frame.props.title, "New agent on Login");
+  assert.equal(frame.props.children.type, NewAgentForm);
+  const agent = renderToStaticMarkup(createElement(NewAgentForm, agentProps));
+  const task = renderToStaticMarkup(createElement(NewTaskForm, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, defaultOptionsOpen: true }));
   assert.match(agent, /aria-label="Agent prompt"/);
-  assert.doesNotMatch(agent, /Kairos routes it/);
-  const fields = (html) => html.slice(html.indexOf('class="fq-launch-fields"'), html.indexOf('<div class="fq-row-end">'));
-  // KAI-128: New Task alone carries Focus Queue's Start and Repeat (TaskCreatorView); the rest is the same block.
-  const schedule = /<div class="fq-launch-fields fq-schedule-fields">.*?<\/small><\/div>/;
-  assert.match(task, /aria-label="Start"/);
+  assert.doesNotMatch(agent, /Continue KAI-012/);
+  assert.doesNotMatch(agent, /priority/i, "an agent joins its task as it is");
+  const chip = (html) => html.match(/aria-label="Agent: [^"]+"/)?.[0];
+  assert.ok(chip(agent));
+  assert.equal(chip(agent), chip(task), "one shared agent menu");
+  // KAI-128: New Task alone carries Focus Queue's Start and Repeat (TaskCreatorView); Device and Advanced features are shared.
+  assert.match(task, /<label class="ui-field-label" for="[^"]+">Start<\/label><input[^>]*type="datetime-local"/);
   assert.doesNotMatch(agent, /fq-schedule-fields/);
-  assert.equal(fields(agent), fields(task).replace(schedule, ""), "one shared launch-options block");
+  const block = (html, start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+  const start = '<div class="fq-launch-fields fq-device-box">', end = "</small></div>";
+  assert.ok(agent.includes(start), start);
+  assert.equal(block(agent, start, end), block(task, start, end), "the same Device box");
+  for (const html of [agent, task]) assert.match(html, /class="fq-advanced"[\s\S]*?Save facts from this prompt[\s\S]*?Live agent status/, "the same per-launch switches");
 });
 
 test("a degraded load renders the snapshot-only state and the stale banner", async () => {
@@ -272,21 +313,17 @@ test("a degraded load renders the snapshot-only state and the stale banner", asy
   const model = new ListModel(bridge);
   await model.load();
   const html = renderToStaticMarkup(createElement(QueueRail, { bridge, model, intents: noIntents, selectedAgentId: null }));
-  assert.match(html, /Snapshot only · synced/);
-  assert.match(html, /Live updates unavailable; snapshot values may be stale/);
+  assert.match(html, /Not live · synced/);
+  assert.match(html, /Live updates paused. The list may be out of date/);
   assert.match(html, /Retry updates/);
 });
 
-test("the toolbar toggles are drawn icon buttons with tooltips, not text stubs", async () => {
+test("the toolbar's queue toggle is an icon button with a fixed name and a pressed state", async () => {
   const { ShellToolbar } = await import("../dist/renderer/shell/ShellToolbar.js");
-  const html = renderToStaticMarkup(createElement(ShellToolbar, { title: "Supervise", sidebarVisible: true, onToggleSidebar() {}, inspectorVisible: false, onToggleInspector() {} }));
-  assert.match(html, /aria-label="Hide queue"/);
-  assert.match(html, /title="Hide the task queue"/);
-  assert.match(html, /aria-label="Show inspector"/);
-  assert.equal((html.match(/<svg/g) ?? []).length, 2);
+  const html = renderToStaticMarkup(createElement(ShellToolbar, { sidebarVisible: true, onToggleSidebar() {} }));
+  assert.match(html, /aria-label="Task queue" aria-pressed="true"/);
+  assert.equal((html.match(/<svg/g) ?? []).length, 1);
   assert.doesNotMatch(html, />Sidebar</);
-  assert.doesNotMatch(html, />Inspector</);
-  assert.match(html, /Supervise/);
 });
 
 test("the Inspector shows the rail's selected task, and a hint without one", async () => {
@@ -302,13 +339,16 @@ test("the Inspector shows the rail's selected task, and a hint without one", asy
   assert.match(html, />In progress</);
   assert.match(html, /What: a daily nudge/);
   assert.doesNotMatch(html, /View Plan/);
-  assert.match(html, /View Context/);
+  assert.match(html, />Files</);
   assert.match(html, /0\/1 done/);
   assert.match(html, /needs approval · \d+ [a-z]+</);
-  assert.match(html, /0193|t1/);
+  assert.doesNotMatch(html, /Task ID|Revision/, "identifiers and revisions are diagnostics, not shown");
   publishSelection({ model, taskId: "gone" });
   assert.match(renderToStaticMarkup(createElement(Inspector)), /no longer in this project/);
   publishSelection({ model: null, taskId: null });
+  // With the rail closed nothing is published; the open agent's task shows.
+  assert.match(renderToStaticMarkup(createElement(Inspector, { agentTask: { model, taskId: "t1" } })), /Streak reminders/);
+  assert.match(renderToStaticMarkup(createElement(Inspector, { agentTask: { model, taskId: null } })), /Select a task to see its details here/);
 });
 
 test("the open agent's task renders as the selected card", async () => {
@@ -378,26 +418,19 @@ test("project setup: a failed repository step keeps the new project, and a retry
 
 test("Add repository opens the sheet for an existing project without a name field", () => {
   const bridge = new FakeBridge();
-  const html = renderToStaticMarkup(createElement(NewProjectSheet, { bridge, model: new ListModel(bridge), existing: { project_id: "p1", name: "Kairos" }, onClose() {} }));
-  assert.match(html, /Add a repository to Kairos/);
+  const props = { bridge, model: new ListModel(bridge), existing: { project_id: "p1", name: "Kairos" }, onClose() {} };
+  const sheet = NewProjectSheet(props);
+  assert.equal(sheet.type, RepositorySheet);
+  assert.equal(RepositorySheet(props).props.title, "Add a repository to Kairos");
+  const html = renderToStaticMarkup(createElement(RepositoryForm, props));
   assert.doesNotMatch(html, /placeholder="Project name"/);
-  assert.match(html, />Add Repository</);
+  assert.match(html, />Add repository</);
 });
 
 test("equal neighbor keys give a clear message", () => {
   assert.throws(() => keyBetween("k", "k"), { message: SHARED_KEY_MESSAGE });
   const tasks = [{ task_id: "a", order_key: "k" }, { task_id: "b", order_key: "k" }, { task_id: "c", order_key: "z" }];
   assert.throws(() => orderKeyFor(tasks, "c", { kind: "after", targetId: "a" }), { message: SHARED_KEY_MESSAGE });
-});
-
-test("menu arrow keys skip disabled items and wrap", () => {
-  const enabled = [true, false, true, true];
-  assert.equal(nextEnabled(enabled, -1, 1), 0);
-  assert.equal(nextEnabled(enabled, 0, 1), 2);
-  assert.equal(nextEnabled(enabled, 3, 1), 0);
-  assert.equal(nextEnabled(enabled, 0, -1), 3);
-  assert.equal(nextEnabled(enabled, 2, -1), 0);
-  assert.equal(nextEnabled([false, false], 0, 1), -1);
 });
 
 test("a conflicted save reports the server's revision, and the edit resumes from it", async () => {
@@ -446,18 +479,23 @@ test("New Agent sends a name and description only when filled", async () => {
   assert.deepEqual(agentNaming(" Docs pass ", "Write the README"), { title: "Docs pass", description: "Write the README" });
   assert.equal(agentNaming("x".repeat(100), "").title.length, 80);
   assert.equal(sessionCreateBody("c", "t1", "codex", {}, dims, agentNaming("Docs", "")).title, "Docs");
-  const html = renderToStaticMarkup(createElement((await import("../dist/renderer/queue/NewAgentButton.js")).NewAgentButton, { bridge: new FakeBridge(), task: taskView(), onLaunched() {}, defaultOpen: true }));
-  assert.match(html, /aria-label="Agent name \(optional\)"/);
-  assert.match(html, /maxLength="80"/);
-  assert.match(html, /aria-label="Agent description \(optional\)"/);
+  const html = renderToStaticMarkup(createElement(NewAgentForm, { bridge: new FakeBridge(), task: taskView(), onClose() {}, onLaunched() {}, onPhase() {}, defaultOptionsOpen: true }));
+  assert.match(html, /<label[^>]*for="([^"]+)"[^>]*>Name<\/label>[\s\S]*?<input[^>]*id="\1"[^>]*maxLength="80"/, "Name is a labelled field");
+  assert.match(html, /<label[^>]*for="([^"]+)"[^>]*>Scope<\/label>[\s\S]*?<input[^>]*id="\1"/, "Scope is a labelled field");
+  assert.match(html, /Left blank, Kairos names it from the prompt/);
 });
 
 test("agent rows show the title and description and offer rename in their menu", async () => {
   const tasks = TASKS();
   tasks[0].agents[0] = { ...tasks[0].agents[0], title: "Schedule reminders", description: "Writes the scheduler", revision: 1 };
-  const { html } = await rendered(tasks);
-  assert.match(html, />Schedule reminders</);
-  assert.match(html, /Writes the scheduler/);
-  assert.match(html, /aria-label="More options for agent Schedule reminders"/);
-  assert.match(html, /title="Double-click to rename"/);
+  const { html, bridge, model } = await rendered(tasks);
+  // A card's rows are compact: the title, renamed by double-click, and the status line.
+  // The agent's CLI and model and its own scope are in the name's tooltip, not lines of their own.
+  assert.match(html, /class="agent-title" title="Schedule reminders\n[^"\n]+\nWrites the scheduler\nDouble-click to rename">Schedule reminders</);
+  // The full row (Supervise, the agent list) adds the description and the ⋯ menu.
+  const { AgentRow } = await import("../dist/renderer/queue/AgentRow.js");
+  const row = renderToStaticMarkup(createElement(AgentRow, { bridge, model, agent: tasks[0].agents[0], selected: false, onOpen() {} }));
+  assert.match(row, />Schedule reminders</);
+  assert.match(row, /Writes the scheduler/);
+  assert.match(row, /aria-label="Agent options for Schedule reminders"/);
 });

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { addedLines, additionsOnly, collapsedRuns, describeError, diffKind, diffNotice, groupChanges, invisibleChangeNotice, rangeLabel, splitPath, totals } from "../dist/renderer/review/changes-model.js";
+import { addedLines, additionsOnly, collapsedRuns, describeError, diffKind, diffNotice, groupChanges, invisibleChangeNotice, rangeLabel, renameParts, splitPath, totals } from "../dist/renderer/review/changes-model.js";
 import { ChangesPanel, ChangesView, DiffPanel, DiffView, listChanges, readDiff } from "../dist/renderer/review/index.js";
 import { WorkbenchController, editParams, reviewEditStorageKey } from "../dist/renderer/workbench/controller.js";
 import { takeEditorViewRequest } from "../dist/renderer/files/view-requests.js";
@@ -50,10 +50,12 @@ test("errors read as one actionable sentence per daemon code and reason", () => 
   assert.match(describeError({ code: "E_NOT_FOUND", details: { reason: "no_base" } }), /no base commit/);
   assert.match(describeError({ code: "E_NOT_FOUND", details: { reason: "base_missing" } }), /no longer in the repository/);
   assert.match(describeError({ code: "E_NOT_FOUND", details: { reason: "no_workspace" } }), /no workspace yet/);
+  // A layout restored after its agent was deleted: kairosd's file.diff names no reason, only the workspace root.
+  assert.equal(describeError({ code: "E_NOT_FOUND", message: "no agent with that agent_id", details: { root_kind: "workspace" } }), "This agent no longer exists. Pick an agent in the queue.");
   assert.match(describeError({ code: "E_WORKSPACE_UNAVAILABLE" }), /not available/);
   assert.match(describeError({ code: "E_GIT_FAILED", details: { error_class: "timeout" } }), /took too long/);
   assert.match(describeError({ code: "E_GIT_FAILED", message: "git diff exited 128" }), /exited 128/);
-  assert.match(describeError({ code: "E_IPC_DENIED" }), /does not allow file\.diff/);
+  assert.match(describeError({ code: "E_IPC_DENIED" }), /Diffs need the updated Kairos service/);
   assert.equal(describeError({ message: "boom" }), "boom");
 });
 
@@ -83,20 +85,22 @@ test("the file.diff wrappers send a workspace root, and old_path only for a rena
   ]);
 });
 
-test("ChangesView renders groups, status letters, +/- counts, the range, and the selected row", () => {
+test("ChangesView renders groups, +/- counts, the range, and the selected row", () => {
   const html = renderToStaticMarkup(createElement(ChangesView, { title: "Changes · Fix login", state: { phase: "ready", list: LIST, refreshing: false, refreshError: null }, selected: "README.md", editing: false, onEditFiles: noop, onOpen: noop, onRefresh: noop }));
   assert.match(html, /role="region" aria-label="Changes · Fix login"/, "the owner names the list for assistive tech");
   assert.doesNotMatch(html, /review-title/, "KAI-221: no title text; the header is the Edit files toggle");
-  assert.match(html, /<button type="button" class="review-button review-edit-files" aria-pressed="false"[^>]*>.*Edit files<\/button>/);
+  assert.match(html, /<button data-slot="button"[^>]*class="[^"]*review-edit-files" aria-pressed="false"[^>]*>.*Edit files<\/span><\/button>/);
   assert.match(html, /1a2b3c4 → 5d6e7f8 \+ working tree/);
-  assert.match(html, /6 files changed/);
-  assert.match(html, /<span class="review-add">\+12<\/span><span class="review-del">−7<\/span>/);
+  assert.match(html, /<span>6 files<\/span>/);
+  assert.match(html, /<span class="ui-diff-add">\+12<\/span><span class="ui-diff-del">−7<\/span><\/span><span data-slot="visually-hidden" class="ui-visually-hidden">12 added, 7 removed<\/span>/, "signs on screen, words for screen readers");
+  // A zero side is left out: an added file says "+N", never "−0".
+  assert.doesNotMatch(html, /−0</);
   const groups = [...html.matchAll(/aria-label="(\w+) files"/g)].map((m) => m[1]);
   assert.deepEqual(groups, ["Modified", "Added", "Renamed", "Deleted"]);
-  assert.match(html, /aria-label="Modified">M</);
-  assert.match(html, /aria-label="Deleted">D</);
-  assert.match(html, /from src\/old\.ts/);
-  assert.match(html, /<span class="review-tag">bin<\/span>/, "binary files show a tag, not counts");
+  assert.doesNotMatch(html, /review-letter/, "the group headings name the status; rows carry no letter");
+  assert.match(html, /from old\.ts/);
+  assert.match(html, /<span data-slot="diff-counts" class="ui-diff-counts ui-diff-binary">binary<\/span>/, "binary files say so in plain text, not counts");
+  assert.doesNotMatch(html, /data-slot="badge"/);
   assert.match(html, /class="review-row status-modified selected" aria-current="true" title="README.md"/);
   assert.match(html, /aria-label="Refresh changes"/);
   assert.doesNotMatch(html, /review-notice/);
@@ -107,7 +111,9 @@ test("ChangesView shows loading, errors, empty, truncated, and uncounted notices
   assert.match(render({ phase: "loading" }), /Loading changes…/);
   assert.match(render({ phase: "loading" }), /aria-busy="true"/);
   assert.match(render({ phase: "error", message: "No base." }), /role="alert">No base\./);
-  assert.match(render({ phase: "ready", list: { ...LIST, files: [] }, refreshing: false, refreshError: null }), /No changes against the base commit/);
+  const empty = render({ phase: "ready", list: { ...LIST, files: [] }, refreshing: false, refreshError: null });
+  assert.match(empty, /No changes against the base commit/);
+  assert.doesNotMatch(empty, /review-summary/, "the empty message alone, no zero summary");
   const truncated = render({ phase: "ready", list: { ...LIST, truncated: true, counts_truncated: true }, refreshing: false, refreshError: null });
   assert.match(truncated, /Showing the first 6 changed files/);
   assert.match(truncated, /too many bytes to count/);
@@ -118,15 +124,18 @@ test("DiffView renders the header, layout toggle, Edit, and notices instead of t
   const ready = (file) => ({ phase: "ready", file: { path: "src/new.ts", binary: false, too_large: false, ...file }, refreshing: false });
   const render = (props) => renderToStaticMarkup(createElement(DiffView, { path: "src/new.ts", oldPath: null, layout: "split", onLayout: noop, onRefresh: noop, onEdit: noop, ...props }));
   const split = render({ oldPath: "src/old.ts", state: ready({ base_text: "a\n", work_text: "b\n" }) });
-  assert.match(split, /review-kind kind-renamed">renamed</);
-  assert.match(split, /src\/old\.ts<\/span> → src\/new\.ts/);
-  assert.match(split, /aria-pressed="true" title="Side by side"/);
-  assert.match(split, /aria-pressed="false" title="Unified"/);
+  assert.match(split, /review-kind" data-kind="renamed">Renamed</);
+  assert.match(split, /<span class="review-title-dir"><bdi>src\/<\/bdi><\/span><span class="review-title-from">old\.ts<\/span><span class="review-title-arrow">→<\/span><span class="review-title-name">new\.ts<\/span>/);
+  assert.match(split, /aria-label="Diff layout"/);
+  assert.match(split, /role="radio" aria-checked="true"[^>]*><span class="ui-segmented-label">Side by side</);
+  assert.match(split, /role="radio" aria-checked="false"[^>]*><span class="ui-segmented-label">Unified</);
   assert.match(split, /<span>Base<\/span><span>Worktree<\/span>/);
-  assert.match(split, /title="Edit the worktree file[^"]*">.*Edit<\/button>/, "KAI-221: Edit replaced Open file");
+  assert.match(split, />Edit<\/span><\/button>/, "KAI-221: Edit replaced Open file");
   assert.doesNotMatch(split, /Open file/);
   assert.match(split, /class="review-merge review-merge-split"/, "the merge host mounts for texts");
   const unified = render({ layout: "unified", state: ready({ base_text: "a\n", work_text: "b\n" }) });
+  // The folders and the file name are separate spans, so only the folders give way in a narrow panel.
+  assert.match(unified, /<span class="review-title-dir"><bdi>src\/<\/bdi><\/span><span class="review-title-name">new\.ts<\/span>/);
   assert.match(unified, /review-merge-unified/);
   assert.doesNotMatch(unified, /review-sides/);
   const binary = render({ state: ready({ base_text: null, work_text: null, binary: true }) });
@@ -135,8 +144,8 @@ test("DiffView renders the header, layout toggle, Edit, and notices instead of t
   const large = render({ state: ready({ base_text: null, work_text: null, too_large: true }) });
   assert.match(large, /too large to diff here/);
   const deleted = render({ onEdit: null, state: ready({ base_text: "a\n", work_text: null }) });
-  assert.match(deleted, /kind-deleted/);
-  assert.match(deleted, /<button type="button" class="review-button" disabled="" title="The file was deleted in the worktree"/);
+  assert.match(deleted, /data-kind="deleted"/);
+  assert.doesNotMatch(deleted, />Edit</, "a deleted file has no Edit button, rather than a disabled one");
   assert.match(deleted, /Worktree \(deleted\)/);
   assert.match(render({ state: ready({ base_text: "same", work_text: "same" }) }), /No differences against the base commit/);
   assert.match(render({ state: { phase: "error", message: "Git failed." } }), /role="alert">Git failed\./);
@@ -269,8 +278,8 @@ test("an additions-only diff shows the worktree alone in either stored layout: n
       assert.doesNotMatch(out, /review-sides|>Base</, why);
       assert.match(out, /review-merge-added/, why);
       assert.doesNotMatch(out, /review-merge-(split|unified)/, `${why}: no merge view, whose character diff can draw base lines`);
-      assert.match(out, /aria-label="Side by side"[^>]*disabled|disabled[^>]*aria-label="Side by side"/, why);
-      assert.doesNotMatch(out, /aria-pressed="true"/, `${why}: neither layout reads as chosen`);
+      assert.doesNotMatch(out, /Diff layout|Side by side/, `${why}: the worktree shows alone, so no layout is offered`);
+      assert.doesNotMatch(out, /aria-checked="true"/, `${why}: neither layout reads as chosen`);
     }
   }
   assert.match(html(files.added, "split"), /New file · 1 line</);
@@ -291,7 +300,7 @@ test("a file with any deletion or edit still shows base against worktree in the 
     assert.doesNotMatch(split, /review-merge-added|review-added-note/);
     const unified = html(file, "unified");
     assert.match(unified, /review-merge-unified/);
-    assert.match(unified, /aria-label="Unified"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*aria-label="Unified"/);
+    assert.match(unified, /aria-checked="true"[^>]*><span class="ui-segmented-label">Unified</);
   }
 });
 
@@ -337,7 +346,7 @@ test("review nit: line-ending and BOM changes the view cannot draw get a sentenc
   assert.equal(diffKind({ base_text: "a\n", work_text: "a\r\n" }, null), "unchanged");
   const html = renderToStaticMarkup(createElement(DiffView, { path: "a.txt", oldPath: null, layout: "split", onLayout: noop, onRefresh: noop, onEdit: noop,
     state: { phase: "ready", file: { path: "a.txt", binary: false, too_large: false, ...crlfOnly }, refreshing: false } }));
-  assert.match(html, /kind-modified/);
+  assert.match(html, /data-kind="modified"/);
   assert.match(html, /Only line endings \(CRLF and LF\) changed/);
   assert.doesNotMatch(html, /No differences against the base commit/);
 });
@@ -345,8 +354,8 @@ test("review nit: line-ending and BOM changes the view cannot draw get a sentenc
 test("KAI-221: Edit files is a pressed toggle while on, and disabled where files cannot open editable", () => {
   const ready = { phase: "ready", list: LIST, refreshing: false, refreshError: null };
   const render = (props) => renderToStaticMarkup(createElement(ChangesView, { title: "Changes", state: ready, selected: null, onOpen: noop, onRefresh: noop, ...props }));
-  assert.match(render({ editing: true, onEditFiles: noop }), /class="review-button review-edit-files on" aria-pressed="true"/);
-  assert.match(render({ editing: false, onEditFiles: null }), /class="review-button review-edit-files" aria-pressed="false" disabled=""/);
+  assert.match(render({ editing: true, onEditFiles: noop }), /class="[^"]*review-edit-files" aria-pressed="true"/);
+  assert.match(render({ editing: false, onEditFiles: null }), /class="[^"]*review-edit-files" disabled="" aria-pressed="false"/);
 });
 
 test("KAI-221: editFile swaps an open diff for the editable file in its tab and turns Edit files on, saved per window", async () => {
@@ -403,3 +412,17 @@ test("KAI-221: an edited worktree mockup stays in Review", async () => {
   controller.dispose();
 });
 
+
+test("a rename splits at the folders both paths share, so both names stay whole", () => {
+  assert.deepEqual(renameParts("services/kairosd/src/daemon.ts", "services/kairosd/src/main.ts"), { dir: "services/kairosd/src/", from: "daemon.ts", to: "main.ts" });
+  assert.deepEqual(renameParts("a/b/x.ts", "a/c/x.ts"), { dir: "a/", from: "b/x.ts", to: "c/x.ts" });
+  assert.deepEqual(renameParts("x.ts", "y.ts"), { dir: "", from: "x.ts", to: "y.ts" });
+});
+
+test("a binary file's diff says so in a plain note, with no guessed change badge and no layout to choose", () => {
+  const file = { binary: true, too_large: false, base_text: null, work_text: null };
+  const html = renderToStaticMarkup(createElement(DiffView, { path: "icon.png", oldPath: null, state: { phase: "ready", file, refreshing: false }, layout: "split", onLayout: noop, onRefresh: noop, onEdit: noop }));
+  assert.match(html, /<div class="review-notice" role="status">Binary file\./);
+  assert.doesNotMatch(html, /Unchanged|review-kind/, "the texts cannot say how a binary file changed");
+  assert.doesNotMatch(html, /aria-label="Diff layout"/);
+});

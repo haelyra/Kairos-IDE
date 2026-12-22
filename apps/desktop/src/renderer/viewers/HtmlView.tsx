@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { readWholeFile } from "../api/files.js";
 import type { FileViewProps } from "./view-registry.js";
+import { Banner } from "../ui/index.js";
 
 /** Whole-file reads for rendering stop here; a larger page renders its first part. */
 export const HTML_RENDER_MAX_BYTES = 2 * 1024 * 1024;
@@ -34,7 +35,7 @@ export function HtmlView(props: FileViewProps) {
     return () => { live = false; };
   }, [needsWhole, props.bridge, props.root, props.path, read.disk_revision]);
   if (read.tier === "binary" || read.text === null) {
-    return <div className="viewer-doc-notice">This file is binary or not UTF-8 ({read.bytes} bytes), so it cannot render as HTML.</div>;
+    return <Banner className="viewer-doc-notice">This file is binary or not UTF-8 ({read.bytes} bytes), so it cannot render as HTML.</Banner>;
   }
   const text = whole !== null && whole.revision === read.disk_revision ? whole.text : read.text;
   const partial = read.truncated && text === read.text;
@@ -43,7 +44,7 @@ export function HtmlView(props: FileViewProps) {
       <div className="viewer-media-bar">
         <span className="muted">Sandboxed: scripts, forms, and network loads are off.</span>
       </div>
-      {partial && !needsWhole ? <div className="viewer-doc-notice">Rendering the first part of a large file ({read.bytes} bytes on disk).</div> : null}
+      {partial && !needsWhole ? <Banner className="viewer-doc-notice">Rendering the first part of a large file ({read.bytes} bytes on disk).</Banner> : null}
       <HtmlFrame html={text} title={props.path} />
     </div>
   );

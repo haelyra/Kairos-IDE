@@ -6,8 +6,9 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { launchOptions, splitCommand, LAUNCH_DEFAULTS } from "../dist/renderer/launch-options.js";
-import { LaunchButton } from "../dist/renderer/Sidebar.js";
+import { NewAgentForm, sendsPrompt } from "../dist/renderer/queue/Sheets.js";
 import { FakeBridge, taskView } from "./fake-bridge.mjs";
+import { agentChipItems, chipMenu, menuSection } from "./sheet-frame.mjs";
 
 test("splitCommand splits on whitespace, groups double quotes, honors backslash, and runs no shell", () => {
   assert.deepEqual(splitCommand("/bin/zsh -f"), ["/bin/zsh", "-f"]);
@@ -34,12 +35,13 @@ test("codex: blank means the installed CLI (kairosd resolves it, KAI-099); a typ
   assert.equal(launchOptions("codex", "bin/codex").ok, false);
 });
 
-test("Launch shows no binary or command field (KAI-099): model and effort are dropdowns", () => {
-  const html = renderToStaticMarkup(createElement(LaunchButton, { bridge: new FakeBridge(), task: taskView({ task_id: "t1" }), onLaunched: () => {} }));
+test("Launch shows no binary or command field (KAI-099): model and effort are menu choices", async () => {
+  const bridge = new FakeBridge();
+  const html = renderToStaticMarkup(createElement(NewAgentForm, { bridge, task: taskView({ task_id: "t1" }), onClose() {}, onLaunched() {}, onPhase() {}, defaultOptionsOpen: true }));
   assert.doesNotMatch(html, /binary \(absolute path\)|Command \(generic adapter\)/);
-  assert.match(html, /<select aria-label="Model"/);
-  assert.match(html, /<option value="gpt-6.1-sol">GPT-6.1 Sol<\/option>/);
-  assert.match(html, /<select aria-label="Effort"/);
+  const { items } = await agentChipItems(bridge);
+  assert.ok(menuSection(items, "Model").some((label) => label.startsWith("GPT-6.1 Sol")));
+  assert.ok(menuSection(items, "Effort").length > 0);
 });
 
 // KAI-099: the sheets' launch plans for Codex, Claude, Kimi, and Shell. No binary or command is sent.
@@ -107,9 +109,8 @@ test("a launch's permission mode is never remembered: the next launch starts at 
   }
 });
 
-test("Settings › Agent permissions and the launch Permissions dropdown render with each provider's default", async () => {
+test("Settings › Agent permissions and the agent menu's Permissions render with each provider's default", async () => {
   // KAI-127: the Permissions card moved to Settings › Agent Configs with Focus Queue's title.
-  const { AgentLaunchFields } = await import("../dist/renderer/queue/Sheets.js");
   const { AgentPermissionSettings } = await import("../dist/renderer/settings/agents-permissions.js");
   const html = renderToStaticMarkup(createElement(AgentPermissionSettings, { settings: { "permissions.codex": "auto", "permissions.kimi": "bypass" }, disabled: false, change: () => {} }));
   assert.match(html, /<h3>Permissions<\/h3>/);
@@ -117,21 +118,18 @@ test("Settings › Agent permissions and the launch Permissions dropdown render 
   assert.match(html, /aria-label="Codex permissions"[^>]*>(?:(?!<\/select>).)*<option value="auto" selected="">Never ask \(sandboxed\)<\/option>/s);
   assert.match(html, /aria-label="Claude permissions"[^>]*>(?:(?!<\/select>).)*<option value="ask" selected="">Manual<\/option>/s, "a missing key reads as Always ask");
   const choices = { profile: "kimi", choices: { model: "", effort: "", includePrompt: true, permissions: "" }, choose() {}, setChoices() {}, plan() {}, remember() {} };
-  const fields = renderToStaticMarkup(createElement(AgentLaunchFields, { choices, permissionDefaults: { claude: "ask", codex: "ask", kimi: "bypass" } }));
-  assert.match(fields, /<select aria-label="Permissions"/);
-  assert.match(fields, /<option value="" selected="">Default \(Never Ask\)<\/option>/);
-  assert.match(fields, /<small class="fq-hint"[^>]*>Kairos sandboxing: not available yet</);
-  const shell = renderToStaticMarkup(createElement(AgentLaunchFields, { choices: { ...choices, profile: "shell" } }));
-  assert.doesNotMatch(shell, /aria-label="Permissions"/, "Shell has no permission modes");
+  const menu = await chipMenu(choices, { claude: "ask", codex: "ask", kimi: "bypass" });
+  assert.equal(menuSection(menu.items, "Permissions")[0], "Default (Never Ask) ✓");
+  const shell = await chipMenu({ ...choices, profile: "shell" });
+  assert.deepEqual(menuSection(shell.items, "Permissions"), [], "Shell has no permission modes");
 });
 
 
 test("Settings and launch sheets offer each provider's own choices and terminology", async () => {
   const { validChoices } = await import("../dist/renderer/launch-options.js");
   const { AgentPermissionSettings } = await import("../dist/renderer/settings/agents-permissions.js");
-  const { AgentLaunchFields } = await import("../dist/renderer/queue/Sheets.js");
   const settings = renderToStaticMarkup(createElement(AgentPermissionSettings, { settings: {}, disabled: false, change() {} }));
-  const select = (html, label) => html.match(new RegExp(`<select aria-label="${label}"[^>]*>(.*?)</select>`, "s"))[1];
+  const select = (html, label) => html.match(new RegExp(`<select[^>]*aria-label="${label}"[^>]*>(.*?)</select>`, "s"))[1];
   const claude = select(settings, "Claude permissions");
   assert.doesNotMatch(claude, /YOLO/);
   for (const mode of ["acceptEdits", "plan", "dontAsk"]) assert.ok(claude.includes(`value="${mode}"`));
@@ -145,11 +143,21 @@ test("Settings and launch sheets offer each provider's own choices and terminolo
   assert.doesNotMatch(codex, /Always ask|acceptEdits|dontAsk/);
   for (const profile of ["claude", "codex", "kimi"]) {
     const choices = { profile, choices: { model: "", effort: "", includePrompt: true, permissions: "" }, choose() {}, setChoices() {}, plan() {}, remember() {} };
-    const fields = renderToStaticMarkup(createElement(AgentLaunchFields, { choices, permissionDefaults: { claude: "auto", codex: "auto", kimi: "auto" } }));
-    const options = select(fields, "Permissions");
-    assert.equal((options.match(/<option/g) ?? []).length, profile === "claude" ? 7 : 4);
-    if (profile === "claude") assert.doesNotMatch(options, /YOLO/);
+    const options = menuSection((await chipMenu(choices, { claude: "auto", codex: "auto", kimi: "auto" })).items, "Permissions");
+    assert.equal(options.length, profile === "claude" ? 7 : 4, profile);
+    if (profile === "claude") assert.doesNotMatch(options.join("\n"), /YOLO/);
   }
   assert.equal(validChoices("kimi", { permissions: "acceptEdits" }).permissions, "");
   assert.equal(validChoices("codex", { permissions: "dontAsk" }).permissions, "");
+});
+
+test("Cmd+Return sends a prompt; Return, Shift+Return and an IME's Return add a line", () => {
+  const key = (over = {}) => ({ key: "Enter", shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, nativeEvent: {}, ...over });
+  assert.equal(sendsPrompt(key()), false, "Return adds a line");
+  assert.equal(sendsPrompt(key({ shiftKey: true })), false, "Shift+Return adds a line");
+  assert.equal(sendsPrompt(key({ metaKey: true })), true, "Cmd+Return sends");
+  assert.equal(sendsPrompt(key({ ctrlKey: true })), true, "Ctrl+Return sends");
+  assert.equal(sendsPrompt(key({ metaKey: true, nativeEvent: { isComposing: true } })), false, "composing");
+  assert.equal(sendsPrompt(key({ metaKey: true, nativeEvent: { keyCode: 229 } })), false, "WKWebView's committing Return");
+  assert.equal(sendsPrompt(key({ key: "a", metaKey: true })), false);
 });

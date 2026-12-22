@@ -29,16 +29,18 @@
 // drops the editor's unsent edits. Like the desktop queue, ended canvases
 // leave the list.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { presenceLabel, summarizeEdit } from "@kairos/domain/canvas";
+import { presenceLabel } from "@kairos/domain/canvas";
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import type { KairosBridge } from "../bridge.js";
+import { isMissingService } from "../service-version.js";
 import {
   DraftAutosaver, canvasFrame, getCanvas, getDraft, listCanvases, putDraft, readCanvas, readDraft, restoreFromDraft, sendCanvas, watchCanvas,
   type CanvasDraft, type CanvasSessionView, type CanvasSummary,
 } from "../canvas/model.js";
 import type { CanvasSession } from "./draft-sources.js";
-import { SelectionInspector, type CanvasSelection } from "../canvas/SelectionInspector.js";
-import { Empty, Segmented } from "./common.js";
+import { PendingEdits, SelectionInspector, type CanvasSelection } from "../canvas/SelectionInspector.js";
+import { Empty } from "./common.js";
+import { Badge, Button, SegmentedControl, Select, TextArea } from "../ui/index.js";
 import { usePreviewNavigation } from "./preview-navigation.js";
 import { remoteHost } from "@kairos/domain/host";
 
@@ -167,7 +169,7 @@ export function PrototypeScreen(props: { sessions: CanvasSession[]; actionsEnabl
   const [selection, setSelection] = useState<Selection>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // KAI-150: in landscape on a phone the editor takes the whole screen; "Tabs" brings the shell's bars back.
+  // KAI-150: in landscape on a phone the editor takes the whole screen; pressing Full screen again brings the shell's bars back.
   const [full, setFull] = useState(true);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const bridge = props.bridge;
@@ -231,7 +233,7 @@ export function PrototypeScreen(props: { sessions: CanvasSession[]; actionsEnabl
     if (bridge === undefined || ref === null || typeof props.gatewayOrigin !== "string") return;
     const path = (await canvasFrame(bridge, ref)).path;
     const src = frameUrl(props.gatewayOrigin, path);
-    if (src === null) throw new Error("kairosd answered an unexpected canvas frame path");
+    if (src === null) throw new Error("The Kairos service answered an unexpected canvas frame path");
     restoreOnReady.current = edits !== null && edits.length > 0 ? edits : null;
     setEditor((e) => ({ ...e, ready: false }));
     setFrame((f) => ({ key: ref.key, src, load: (f?.load ?? 0) + 1 }));
@@ -431,15 +433,12 @@ export function PrototypeScreen(props: { sessions: CanvasSession[]; actionsEnabl
         <>
           <div className="m-proto-head">
             {rows.length > 1 ? (
-              <label className="m-proto-pick">
-                <span className="m-task-title">{shown.label}</span>
-                <select aria-label={`Prototype: ${shown.label}`} value={shown.key} onChange={(e) => setKey(e.target.value)}>
-                  {rows.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
-                </select>
-              </label>
+              <Select className="m-proto-pick" aria-label={`Prototype: ${shown.label}`} value={shown.key} onChange={(e) => setKey(e.target.value)}>
+                {rows.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+              </Select>
             ) : <span className="m-task-title">{shown.label}</span>}
-            <span className="badge">{session !== null ? presenceLabel(session.presence, session.agent_name ?? "Agent") : shown.state}</span>
-            <button className="m-proto-chrome" aria-pressed={!full} onClick={() => setFull((f) => !f)}>{full ? "Tabs" : "Full screen"}</button>
+            <Badge className="m-proto-presence">{session !== null ? presenceLabel(session.presence, session.agent_name ?? "Agent") : shown.state}</Badge>
+            <Button size="sm" className="m-proto-chrome" aria-pressed={full} onClick={() => setFull((f) => !f)}>Full screen</Button>
           </div>
           <div className="m-proto-rotate muted" role="note">Turn your phone sideways for the full editor.</div>
           <div className="m-proto-stage" ref={stageRef} tabIndex={0} role="region" aria-label="Prototype preview">
@@ -453,42 +452,37 @@ export function PrototypeScreen(props: { sessions: CanvasSession[]; actionsEnabl
           </div>
           <div className="m-proto-side">
             {errorRow}
-            <Segmented label="Viewport" value={viewport} onChange={setViewport} options={[{ value: "phone", label: "Phone" }, { value: "desktop", label: `Desktop ${DESKTOP_WIDTH}` }]} />
+            <SegmentedControl ariaLabel="Viewport" value={viewport} onValueChange={setViewport} options={[{ value: "phone", label: "Phone" }, { value: "desktop", label: `Desktop ${DESKTOP_WIDTH}` }]} />
             <div className="m-preview-zoom" role="group" aria-label="Preview zoom">
-              <button aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>−</button>
+              <Button aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>−</Button>
               <output aria-label="Zoom level">{Math.round(viewScale * 100)}%</output>
-              <button aria-label="Zoom in" onClick={() => zoomBy(1.25)}>+</button>
-              <button onClick={fit}>Fit</button>
+              <Button aria-label="Zoom in" onClick={() => zoomBy(1.25)}>+</Button>
+              <Button onClick={fit}>Fit</Button>
             </div>
             {editable && !ended ? (
               <div className="m-edit-bar" role="toolbar" aria-label="Edit the mockup">
-                <button aria-pressed={editor.mode === "edit"} disabled={!editor.ready} onClick={() => setMode(editor.mode === "edit" ? "interact" : "edit")}>{editor.mode === "edit" ? "Editing" : "Interacting"}</button>
-                <button disabled={!editor.canUndo} onClick={() => command({ type: "uc:undo" })}>Undo</button>
-                <button disabled={!editor.canRedo} onClick={() => command({ type: "uc:redo" })}>Redo</button>
-                <button disabled={selection === null} onClick={() => command({ type: "uc:remove" })}>Remove</button>
-                <button disabled={editor.edits.length === 0} onClick={() => command({ type: "uc:reset" })}>Reset</button>
+                <Button aria-pressed={editor.mode === "edit"} disabled={!editor.ready} onClick={() => setMode(editor.mode === "edit" ? "interact" : "edit")}>Edit</Button>
+                <Button disabled={!editor.canUndo} onClick={() => command({ type: "uc:undo" })}>Undo</Button>
+                <Button disabled={!editor.canRedo} onClick={() => command({ type: "uc:redo" })}>Redo</Button>
+                <Button disabled={selection === null} onClick={() => command({ type: "uc:remove" })}>Remove</Button>
+                <Button disabled={editor.edits.length === 0} onClick={() => command({ type: "uc:reset" })}>Reset</Button>
               </div>
             ) : null}
             {editable && !ended ? (
               <div className="muted m-edit-status">{editor.status !== "" ? editor.status : selection !== null ? `${selection.tag} ${selection.selector}` : editor.ready ? "Pinch to zoom. Swipe unselected space to scroll; drag selected items to move." : "Loading the canvas…"}</div>
             ) : null}
             {editable && !ended ? <SelectionInspector selection={selection} command={command} disabled={!editor.ready || editor.mode !== "edit"} /> : null}
-            {editor.edits.length > 0 ? (
-              <details className="m-canvas-edits">
-                <summary>{editor.edits.length} edit{editor.edits.length === 1 ? "" : "s"} not yet sent</summary>
-                <ul>{editor.edits.map((edit, i) => <li key={i}>{summarizeEdit(edit)}</li>)}</ul>
-              </details>
-            ) : null}
+            <PendingEdits edits={editor.edits} className="m-canvas-edits" />
             {session !== null && session.chat.length > 0 ? (
               <ol className="m-canvas-chat">{session.chat.slice(-6).map((c, i) => <li key={i} className={c.role}>{c.role === "agent" ? session.agent_name ?? "Agent" : "You"}: {c.text}</li>)}</ol>
             ) : null}
             {ended ? <div className="muted">Session ended.</div> : (
               <div className="m-composer">
-                <textarea aria-label="Comment for the agent" placeholder={selection !== null ? `About ${selection.tag} ${selection.selector}…` : "Comment on this mockup…"} value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+                <TextArea aria-label="Comment for the agent" placeholder={selection !== null ? `About ${selection.tag} ${selection.selector}…` : "Make the header sticky"} value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
                 <div className="m-actions">
-                  <button disabled={!live || busy !== null || note.trim() === ""} onClick={() => void send("Send", "chat")}>Send</button>
-                  {editable ? <button disabled={busy !== null || !editor.ready || editor.edits.length === 0} onClick={() => void send("Apply edits", "edits")}>Apply edits</button> : null}
-                  <button className="primary" disabled={!live || busy !== null || (editable && !editor.ready)} onClick={() => void send("Save and Finish", "finish")}>Save and Finish</button>
+                  <Button disabled={!live || busy !== null || note.trim() === ""} onClick={() => void send("Send", "chat")}>Send</Button>
+                  {editable ? <Button disabled={busy !== null || !editor.ready || editor.edits.length === 0} onClick={() => void send("Apply edits", "edits")}>Apply edits</Button> : null}
+                  <Button variant="primary" disabled={!live || busy !== null || (editable && !editor.ready)} onClick={() => void send("Save and Finish", "finish")}>Save and Finish</Button>
                 </div>
                 {busy !== null ? <div className="muted">{busy}…</div> : null}
                 {!props.actionsEnabled ? <div className="muted">Demo data: sending is off.</div>
@@ -510,7 +504,8 @@ function hostOf(url: string): string {
 export function unavailable(e: unknown): string {
   const code = (e as { code?: unknown }).code;
   const text = e instanceof Error ? e.message : String(e);
-  if (code === "E_ROLE_FORBIDDEN") return `Your ${remoteHost()}'s Kairos does not offer canvases to the phone yet. Update Kairos on the ${remoteHost()}, then reopen Prototype.`;
+  // An older Mac service also refuses canvases to a phone outright (E_ROLE_FORBIDDEN).
+  if (isMissingService(e) || code === "E_ROLE_FORBIDDEN") return `Prototype needs the updated Kairos service on the ${remoteHost()}.`;
   if (code === "E_ACCESS_LEVEL") return `${text}. Raise this phone's access on the ${remoteHost()} under Remote access.`;
   // A canvas outside this phone's project scope reads as not found (services/kairosd/src/remote/scope.ts).
   if (code === "E_NOT_FOUND") return `${text}. The canvas may have closed, or its project is outside this phone's scope.`;

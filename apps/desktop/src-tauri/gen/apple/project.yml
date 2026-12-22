@@ -2,7 +2,7 @@ name: kairos-desktop
 options:
   bundleIdPrefix: io.github.haelyra.kairos
   deploymentTarget:
-    iOS: 17.0
+    iOS: 17.5
 fileGroups: [../../src]
 configs:
   debug: debug

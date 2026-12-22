@@ -1,311 +1,233 @@
-// KAI-340: confirmation dialogs for Archive and Delete, plus the Archived Projects list in
-// Settings › General › Projects.
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+// KAI-340: Settings › General › Projects: the Archive and Delete dialogs, and the archived projects.
+// Each dialog says only what applies to this project, so a line about agents or a vault means there are some.
+import { useEffect, useState, type FormEvent } from "react";
+import { remoteHost } from "@kairos/domain/host";
 import type { KairosBridge } from "../../bridge.js";
 import {
-  archiveProject,
-  deleteProject,
-  formatBytes,
-  lifecycleErrorMessage,
-  previewProjectLifecycle,
-  ProjectLifecycleApiError,
-  restoreProject,
-  type ArchivedProjectItem,
-  type ProjectLifecyclePreview,
+  archiveProject, deleteProject, lifecycleErrorMessage, previewProjectLifecycle, ProjectLifecycleApiError, restoreProject,
+  type ArchivedProjectItem, type ProjectLifecyclePreview,
 } from "../../api/project-lifecycle.js";
+import { formatBytes, plural } from "../../format.js";
+import { Button, Dialog, Disclosure, Field, SegmentedControl, TextInput } from "../../ui/index.js";
+import { SettingCaption, SettingRow } from "../primitives.js";
+import { useFocusAfterEdit } from "../../ui/focus-return.js";
 
-function DialogShell(props: { title: string; onClose: () => void; children: React.ReactNode }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") props.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props]);
+/** What happened, for the line under the project; `workspace` is a folder whose files stayed on disk. */
+export type LifecycleNote = { text: string; workspace: string | null };
 
-  return createPortal(
-    <div className="fq-sheet-backdrop" role="presentation" onClick={props.onClose}>
-      <div className="fq-sheet general-lifecycle-dialog" role="dialog" aria-modal="true" aria-label={props.title} onClick={(e) => e.stopPropagation()}>
-        <div className="fq-sheet-head">
-          <h3>{props.title}</h3>
-          <button type="button" aria-label="Close dialog" onClick={props.onClose}>Close</button>
-        </div>
-        <div className="general-lifecycle-body">{props.children}</div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
+const stops = (preview: ProjectLifecyclePreview): string[] => {
+  const agents = preview.running_agents.length, launches = preview.pending_schedules.length;
+  return [
+    ...(agents > 0 ? [`${plural(agents, "running agent")} ${agents === 1 ? "stops" : "stop"}.`] : []),
+    ...(launches > 0 ? [`${plural(launches, "scheduled launch", "scheduled launches")} ${launches === 1 ? "is" : "are"} cancelled.`] : []),
+  ];
+};
 
-export function ArchiveProjectDialog(props: {
-  bridge: KairosBridge;
-  projectId: string;
-  projectName: string;
-  onClose: () => void;
-  onArchived: (info: { message: string; preservedWorkspace: string | null }) => void;
-}) {
-  const { bridge, projectId, projectName } = props;
-  const [preview, setPreview] = useState<ProjectLifecyclePreview | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+const kept = (preview: ProjectLifecyclePreview): string =>
+  `Your repositories and worktrees stay as they are${preview.preserved.project_folder === null ? "" : `, and so does the project folder, ${preview.preserved.project_folder}`}.`;
 
-  useEffect(() => {
-    let live = true;
-    previewProjectLifecycle(bridge, projectId, "archive")
-      .then((res) => { if (live) setPreview(res); })
-      .catch((err: unknown) => { if (live) setError(lifecycleErrorMessage(err)); });
-    return () => { live = false; };
-  }, [bridge, projectId]);
-
-  const confirm = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await archiveProject(bridge, projectId);
-      const freed = preview !== null ? formatBytes(preview.bytes.total_removable) : formatBytes(res.archive_bytes);
-      props.onArchived({
-        message: `Archived "${res.name}" (${formatBytes(res.archive_bytes)} cold storage, ${freed} moved out of active data).`,
-        preservedWorkspace: res.preserved_workspace_path,
-      });
-    } catch (err) {
-      setError(lifecycleErrorMessage(err));
-      setBusy(false);
-    }
+/** The Archive dialog's sentences: what is put away, what stops, what stays. */
+export function archiveFacts(preview: ProjectLifecyclePreview): { lead: string; changes: string[]; kept: string } {
+  const peers = preview.sync.peer_count;
+  return {
+    lead: `Its ${plural(preview.counts.tasks, "task")} and their sessions, files and recordings (${formatBytes(preview.bytes.total_removable)}) are packed away. You can restore them here later.`,
+    changes: [...stops(preview), ...(peers > 0 ? [`It is archived on your ${peers === 1 ? "paired device" : `${peers} paired devices`} too.`] : [])],
+    kept: `${kept(preview)}${preview.vault.exists ? " Its vault stays too, encrypted." : ""}`,
   };
+}
 
+/** The Delete dialog's sentences. An archived project has only its archive left to delete. */
+export function deleteFacts(preview: ProjectLifecyclePreview, archived: boolean): { lead: string; changes: string[]; kept: string } {
+  const secrets = preview.vault.entry_count;
+  return {
+    lead: archived ? `Its archive (${formatBytes(preview.bytes.archive_bundle)}) is deleted. This cannot be undone.`
+      : `Its ${plural(preview.counts.tasks, "task")} and their sessions, files and recordings (${formatBytes(preview.bytes.total_removable)}) are deleted. This cannot be undone.`,
+    changes: [
+      ...(archived ? [] : stops(preview)),
+      ...(preview.vault.exists ? [`Its vault is deleted, with ${secrets === 0 ? "no secrets in it" : plural(secrets, "secret")}.`] : []),
+      ...(preview.backups_enabled ? ["Daily backups keep a copy until they rotate out."] : []),
+    ],
+    kept: kept(preview),
+  };
+}
+
+/** The facts as text, with the workspace whose files stay. Separate from the dialogs so tests can render it. */
+export function LifecycleFacts(props: { facts: { lead: string; changes: string[]; kept: string }; workspace: string | null }) {
+  const { lead, changes, kept: stays } = props.facts;
   return (
-    <DialogShell title={`Archive "${projectName}"`} onClose={props.onClose}>
-      {preview === null && error === null ? <p className="general-lifecycle-note">Inspecting project data…</p> : null}
-      {error !== null ? <div className="fq-card-message" role="alert">{error}</div> : null}
-      {preview !== null ? (
-        <>
-          <p className="general-lifecycle-note">
-            Archiving hides this project from menus and stops all background activity, condensing its tasks,
-            sessions, exclusive artifacts, and recordings into cold storage for later recall.
-          </p>
-          <ul className="general-lifecycle-list">
-            <li><strong>{preview.running_agents.length}</strong> running agent{preview.running_agents.length === 1 ? "" : "s"} will be stopped</li>
-            <li><strong>{preview.pending_schedules.length}</strong> pending schedule{preview.pending_schedules.length === 1 ? "" : "s"} will be cancelled</li>
-            <li><strong>{preview.counts.tasks}</strong> task{preview.counts.tasks === 1 ? "" : "s"}, <strong>{preview.counts.sessions}</strong> session{preview.counts.sessions === 1 ? "" : "s"}, <strong>{formatBytes(preview.bytes.total_removable)}</strong> condensed into cold storage</li>
-            {preview.sync.peer_count > 0 ? <li>Syncs to <strong>{preview.sync.peer_count}</strong> paired device{preview.sync.peer_count === 1 ? "" : "s"}</li> : null}
-          </ul>
-          <p className="general-lifecycle-safe">
-            Your GitHub repositories, local clones, linked worktrees, and user-chosen project folder are never touched.
-            {preview.vault.exists ? ` Your encrypted vault (${preview.vault.entry_count} entr${preview.vault.entry_count === 1 ? "y" : "ies"}) stays encrypted in place and is never placed in the archive.` : ""}
-          </p>
-          {preview.preserved.fallback_workspace_non_empty && preview.preserved.fallback_workspace_path !== null ? (
-            <div className="general-lifecycle-warn">
-              Fallback workspace contains files and will be preserved: <code className="general-code">{preview.preserved.fallback_workspace_path}</code>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-      <div className="general-lifecycle-actions">
-        <button type="button" onClick={props.onClose} disabled={busy}>Cancel</button>
-        <button type="button" className="fq-primary" onClick={() => void confirm()} disabled={busy || preview === null}>
-          {busy ? "Archiving…" : "Archive project"}
-        </button>
-      </div>
-    </DialogShell>
+    <>
+      <p>{lead}</p>
+      {changes.length > 0 ? <ul>{changes.map((line) => <li key={line}>{line}</li>)}</ul> : null}
+      <p>{stays}</p>
+      {props.workspace !== null ? <p>The files in its workspace stay too: <code className="general-code">{props.workspace}</code></p> : null}
+    </>
   );
 }
 
-export function DeleteProjectDialog(props: {
-  bridge: KairosBridge;
-  projectId: string;
-  projectName: string;
-  archived?: boolean;
-  onClose: () => void;
-  onSwitchToArchive?: () => void;
-  onDeleted: (info: { message: string; preservedWorkspace: string | null }) => void;
-  onCopyPath?: (path: string) => void;
-}) {
+const workspaceOf = (preview: ProjectLifecyclePreview): string | null =>
+  preview.preserved.fallback_workspace_non_empty ? preview.preserved.fallback_workspace_path : null;
+
+type Loaded = { preview: ProjectLifecyclePreview | null; error: string | null };
+
+function usePreview(bridge: KairosBridge, projectId: string, action: "archive" | "delete"): Loaded {
+  const [loaded, setLoaded] = useState<Loaded>({ preview: null, error: null });
+  useEffect(() => {
+    const run = { live: true };
+    previewProjectLifecycle(bridge, projectId, action)
+      .then((preview) => { if (run.live) setLoaded({ preview, error: null }); })
+      .catch((error: unknown) => { if (run.live) setLoaded({ preview: null, error: lifecycleErrorMessage(error) }); });
+    return () => { run.live = false; };
+  }, [bridge, projectId, action]);
+  return loaded;
+}
+
+type DialogProps = { bridge: KairosBridge; projectId: string; projectName: string; onClose: () => void; onDone: (note: LifecycleNote) => void };
+
+export function ArchiveProjectDialog(props: DialogProps) {
   const { bridge, projectId, projectName } = props;
-  const [preview, setPreview] = useState<ProjectLifecyclePreview | null>(null);
+  const { preview, error } = usePreview(bridge, projectId, "archive");
+  const [failed, setFailed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const archive = () => {
+    setBusy(true);
+    setFailed(null);
+    archiveProject(bridge, projectId)
+      .then((done) => props.onDone({ text: `Archived ${done.name}. Restore it from Archived projects.`, workspace: done.preserved_workspace_path }))
+      .catch((why: unknown) => { setFailed(lifecycleErrorMessage(why)); setBusy(false); });
+  };
+  return (
+    // It stays open while it works, so the result has somewhere to show.
+    <Dialog title={`Archive ${projectName}?`} onClose={() => { if (!busy) props.onClose(); }} footer={
+      <>
+        <Button onClick={props.onClose} disabled={busy}>Cancel</Button>
+        <Button variant="primary" onClick={archive} disabled={busy || preview === null}>{busy ? "Archiving…" : "Archive project"}</Button>
+      </>}>
+      <div className="general-lifecycle">
+        {preview !== null ? <LifecycleFacts facts={archiveFacts(preview)} workspace={workspaceOf(preview)} /> : error === null ? <p>Checking what the project holds…</p> : null}
+        {failed ?? error ? <p role="alert" className="general-lifecycle-error">{failed ?? error}</p> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+const DELETE_FORM = "delete-project-form";
+
+export function DeleteProjectDialog(props: DialogProps & { archived: boolean; onArchiveInstead?: () => void }) {
+  const { bridge, projectId, projectName } = props;
+  const { preview, error } = usePreview(bridge, projectId, "delete");
   const [scope, setScope] = useState<"local" | "everywhere">("local");
-  const [confirmText, setConfirmText] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    previewProjectLifecycle(bridge, projectId, "delete")
-      .then((res) => { if (live) setPreview(res); })
-      .catch((err: unknown) => { if (live) setError(lifecycleErrorMessage(err)); });
-    return () => { live = false; };
-  }, [bridge, projectId]);
-
-  const matches = confirmText === projectName;
-  const confirm = async () => {
-    if (!matches) return;
+  const ready = preview !== null && typed === projectName && !busy;
+  const remove = (event: FormEvent) => {
+    event.preventDefault();
+    if (!ready) return;
     setBusy(true);
-    setError(null);
-    try {
-      const res = await deleteProject(bridge, projectId, scope, confirmText);
-      const vaultNote = res.vault_deleted ? " Vault file removed." : "";
-      props.onDeleted({
-        message: `Deleted "${res.name}" (${scope === "everywhere" ? "everywhere" : "on this device"}).${vaultNote}`,
-        preservedWorkspace: res.preserved_workspace_path,
-      });
-    } catch (err) {
-      setError(lifecycleErrorMessage(err));
-      setBusy(false);
-    }
+    setFailed(null);
+    deleteProject(bridge, projectId, scope, typed)
+      .then((done) => props.onDone({ text: `Deleted ${done.name}${scope === "everywhere" ? " from all your devices" : ""}.`, workspace: done.preserved_workspace_path }))
+      .catch((why: unknown) => { setFailed(lifecycleErrorMessage(why)); setBusy(false); });
   };
-
   return (
-    <DialogShell title={`Delete "${projectName}"`} onClose={props.onClose}>
-      {preview === null && error === null ? <p className="general-lifecycle-note">Inspecting project data…</p> : null}
-      {error !== null ? <div className="fq-card-message" role="alert">{error}</div> : null}
-      {preview !== null ? (
-        <>
-          <p className="general-lifecycle-note">
-            This permanently deletes Kairos&apos;s app data for this project ({formatBytes(preview.bytes.total_removable)}).
-          </p>
-          <ul className="general-lifecycle-list">
-            {props.archived ? (
-              <li>Cold-storage archive bundle ({formatBytes(preview.bytes.archive_bundle)}) will be permanently deleted</li>
-            ) : (
-              <>
-                <li><strong>{preview.running_agents.length}</strong> running agent{preview.running_agents.length === 1 ? "" : "s"} will be stopped</li>
-                <li><strong>{preview.pending_schedules.length}</strong> pending schedule{preview.pending_schedules.length === 1 ? "" : "s"} will be cancelled</li>
-                <li><strong>{preview.counts.tasks}</strong> task{preview.counts.tasks === 1 ? "" : "s"}, <strong>{preview.counts.sessions}</strong> session{preview.counts.sessions === 1 ? "" : "s"}, and exclusive artifacts/recordings will be removed</li>
-              </>
-            )}
-            {preview.vault.exists ? (
-              <li><strong>Vault secrets:</strong> {preview.vault.entry_count} entr{preview.vault.entry_count === 1 ? "y" : "ies"} in the encrypted vault file will be permanently deleted</li>
-            ) : null}
-          </ul>
-          <div className="general-lifecycle-safe">
-            <strong>Preserved (never deleted):</strong> GitHub repositories, local clones
-            {preview.preserved.worktree_count > 0 ? `, ${preview.preserved.worktree_count} linked worktree${preview.preserved.worktree_count === 1 ? "" : "s"}` : ""}
-            {preview.preserved.project_folder !== null ? `, project folder (${preview.preserved.project_folder})` : ""}
-            , and your code.
-          </div>
-          {preview.preserved.fallback_workspace_non_empty && preview.preserved.fallback_workspace_path !== null ? (
-            <div className="general-lifecycle-warn">
-              <div>
-                <strong>Fallback workspace preserved:</strong> <code className="general-code">{preview.preserved.fallback_workspace_path}</code> contains files and will not be deleted.
+    <Dialog title={`Delete ${projectName}?`} dismissOnOutsideClick={false} onClose={() => { if (!busy) props.onClose(); }} footer={
+      <>
+        {props.onArchiveInstead !== undefined ? <Button variant="ghost" onClick={props.onArchiveInstead} disabled={busy}>Archive instead</Button> : null}
+        <Button onClick={props.onClose} disabled={busy}>Cancel</Button>
+        <Button type="submit" form={DELETE_FORM} variant="danger" disabled={!ready}>{busy ? "Deleting…" : "Delete project"}</Button>
+      </>}>
+      <form id={DELETE_FORM} className="general-lifecycle" onSubmit={remove}>
+        {preview !== null ? (
+          <>
+            <LifecycleFacts facts={deleteFacts(preview, props.archived)} workspace={workspaceOf(preview)} />
+            {preview.sync.peer_count > 0 ? (
+              <div className="general-lifecycle-scope">
+                <span>Delete from</span>
+                <SegmentedControl ariaLabel="Delete from" value={scope} onValueChange={setScope} disabled={busy}
+                  options={[{ value: "local", label: `This ${remoteHost()}` }, { value: "everywhere", label: preview.sync.peer_count === 1 ? "Both devices" : `All ${preview.sync.peer_count + 1} devices` }]} />
               </div>
-              {props.onCopyPath !== undefined ? (
-                <button type="button" onClick={() => props.onCopyPath?.(preview.preserved.fallback_workspace_path!)}>Copy path</button>
-              ) : null}
-            </div>
-          ) : null}
-          {preview.backups_enabled ? (
-            <p className="general-lifecycle-note">Note: Daily SQLite backups are enabled; older backup copies rotate out on schedule.</p>
-          ) : null}
-          {preview.sync.peer_count > 0 ? (
-            <fieldset className="general-lifecycle-scope">
-              <legend>Delete scope</legend>
-              <label>
-                <input type="radio" name="delete-scope" checked={scope === "local"} onChange={() => setScope("local")} />
-                <span>Delete on this device only (default)</span>
-              </label>
-              <label>
-                <input type="radio" name="delete-scope" checked={scope === "everywhere"} onChange={() => setScope("everywhere")} />
-                <span>Delete everywhere ({preview.sync.peer_count} paired device{preview.sync.peer_count === 1 ? "" : "s"})</span>
-              </label>
-            </fieldset>
-          ) : null}
-          <label className="general-field">
-            <span>Type <strong>{projectName}</strong> to confirm permanent deletion</span>
-            <input
-              type="text"
-              value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
-              placeholder={projectName}
-              autoFocus
-            />
-          </label>
-        </>
-      ) : null}
-      <div className="general-lifecycle-actions">
-        {!props.archived && props.onSwitchToArchive !== undefined ? (
-          <button type="button" onClick={props.onSwitchToArchive} disabled={busy}>Archive instead</button>
-        ) : null}
-        <button type="button" onClick={props.onClose} disabled={busy}>Cancel</button>
-        <button type="button" className="general-danger-btn" onClick={() => void confirm()} disabled={busy || preview === null || !matches}>
-          {busy ? "Deleting…" : "Delete permanently"}
-        </button>
-      </div>
-    </DialogShell>
+            ) : null}
+            <Field label={`Type ${projectName} to confirm`}>
+              {(id) => <TextInput id={id} value={typed} disabled={busy} autoFocus autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} />}
+            </Field>
+          </>
+        ) : error === null ? <p>Checking what the project holds…</p> : null}
+        {failed ?? error ? <p role="alert" className="general-lifecycle-error">{failed ?? error}</p> : null}
+      </form>
+    </Dialog>
   );
 }
 
-export function ArchivedProjectsList(props: {
+export function ArchivedProjects(props: {
   bridge: KairosBridge;
   items: ArchivedProjectItem[];
-  mobile: boolean;
-  onRestored: (name: string) => void;
+  onRestored: (note: LifecycleNote) => void;
   onDelete: (item: ArchivedProjectItem) => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [collision, setCollision] = useState<{ item: ArchivedProjectItem; prefix: string } | null>(null);
-
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+  // The prefix typed for a project whose old one another project uses now.
+  const [prefix, setPrefix] = useState<{ id: string; value: string } | null>(null);
+  // Cancel or Escape gives focus back to the project's Restore button.
+  const [asked, setAsked] = useState<string | null>(null);
+  if (prefix !== null && prefix.id !== asked) setAsked(prefix.id);
+  useFocusAfterEdit(prefix !== null, () => document.querySelector<HTMLElement>(`[data-archived="${asked ?? ""}"] button`));
   if (props.items.length === 0) return null;
 
-  const doRestore = async (item: ArchivedProjectItem, overridePrefix?: string | null) => {
+  const restore = (item: ArchivedProjectItem, taskPrefix?: string | null) => {
     setBusyId(item.project_id);
-    setError(null);
-    try {
-      await restoreProject(props.bridge, item.project_id, overridePrefix);
-      setCollision(null);
-      props.onRestored(item.name);
-    } catch (err) {
-      if (err instanceof ProjectLifecycleApiError && err.code === "E_CONFLICT" && err.details?.["code"] === "prefix_in_use") {
-        setCollision({ item, prefix: "" });
-      }
-      setError(lifecycleErrorMessage(err));
-    } finally {
-      setBusyId(null);
-    }
+    setFailed(null);
+    restoreProject(props.bridge, item.project_id, taskPrefix)
+      .then(() => { setPrefix(null); props.onRestored({ text: `Restored ${item.name}.`, workspace: null }); })
+      .catch((error: unknown) => {
+        // The first time, the field and its hint say what to do; an error is for a new prefix that is taken too.
+        if (taskPrefix === undefined && error instanceof ProjectLifecycleApiError && error.details?.["code"] === "prefix_in_use") setPrefix({ id: item.project_id, value: "" });
+        else setFailed({ id: item.project_id, message: lifecycleErrorMessage(error) });
+      })
+      .finally(() => setBusyId(null));
   };
 
   return (
-    <details className="general-archived">
-      <summary>Archived projects ({props.items.length})</summary>
-      {error !== null ? <div className="fq-card-message" role="alert">{error}</div> : null}
-      <ul className="general-archived-list">
+    <Disclosure summary={`Archived projects (${props.items.length})`}>
+      <div className="general-archived">
         {props.items.map((item) => {
-          const when = item.archived_at ? new Date(item.archived_at).toLocaleDateString() : "unknown date";
-          const tasks = item.summary?.tasks ?? 0;
-          const prefix = item.summary?.former_task_prefix;
-          const size = formatBytes(item.archive_bytes ?? 0);
+          const id = item.project_id, busy = busyId === id;
+          const error = failed?.id === id ? failed.message : null;
+          if (prefix?.id === id) {
+            const old = item.summary?.former_task_prefix ?? null;
+            const typed = prefix.value.trim();
+            return (
+              <form key={id} aria-label={`Restore ${item.name}`} onSubmit={(e) => { e.preventDefault(); if (busyId === null) restore(item, typed === "" ? null : typed); }}
+                onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPrefix(null); setFailed(null); } }}>
+                <Field label={`New task prefix for ${item.name}`} error={error}
+                  hint={`Another project uses ${old === null || old === "" ? "its old prefix" : old} now. Leave this empty to restore without a prefix.`}>
+                  {(field, describedBy) => (
+                    <div className="general-archived-prefix">
+                      <TextInput id={field} aria-describedby={describedBy} value={prefix.value} maxLength={5} autoFocus autoComplete="off" spellCheck={false} onChange={(e) => setPrefix({ id, value: e.target.value.toUpperCase() })} />
+                      <Button type="submit" disabled={busyId !== null}>{busy ? "Restoring…" : "Restore"}</Button>
+                      <Button variant="ghost" onClick={() => { setPrefix(null); setFailed(null); }}>Cancel</Button>
+                    </div>
+                  )}
+                </Field>
+              </form>
+            );
+          }
+          const facts = [
+            item.archived_at === null ? null : `Archived ${new Date(item.archived_at).toLocaleDateString()}`,
+            item.summary?.tasks === undefined ? null : plural(item.summary.tasks, "task"),
+            item.archive_bytes === null ? null : formatBytes(item.archive_bytes),
+          ].filter((fact) => fact !== null);
           return (
-            <li key={item.project_id} className="general-archived-row">
-              <div>
-                <strong>{item.name}</strong>
-                {prefix ? <span className="general-archived-meta"> · {prefix}</span> : null}
-                <div className="general-archived-meta">Archived {when} · {tasks} task{tasks === 1 ? "" : "s"} · {size}</div>
-              </div>
-              {props.mobile ? null : (
-                <div className="settings-actions">
-                  <button type="button" disabled={busyId === item.project_id} onClick={() => void doRestore(item)}>
-                    {busyId === item.project_id ? "Restoring…" : "Restore"}
-                  </button>
-                  <button type="button" className="general-danger-text" disabled={busyId === item.project_id} onClick={() => props.onDelete(item)}>
-                    Delete…
-                  </button>
-                </div>
-              )}
-            </li>
+            <div key={id} data-archived={id}>
+              <SettingRow label={item.name} detail={facts.join(", ")}>
+                <Button size="sm" disabled={busyId !== null} aria-label={`Restore ${item.name}`} onClick={() => restore(item)}>{busy ? "Restoring…" : "Restore"}</Button>
+                <Button size="sm" variant="ghost" disabled={busyId !== null} aria-label={`Delete ${item.name}`} onClick={() => props.onDelete(item)}>Delete…</Button>
+              </SettingRow>
+              {error !== null ? <SettingCaption tone="warning"><span role="alert">{error}</span></SettingCaption> : null}
+            </div>
           );
         })}
-      </ul>
-      {collision !== null ? (
-        <div className="general-lifecycle-warn">
-          <label className="general-field">
-            <span>New task prefix for &ldquo;{collision.item.name}&rdquo; (leave blank for none)</span>
-            <input type="text" value={collision.prefix} maxLength={5} onChange={(e) => setCollision({ ...collision, prefix: e.target.value.toUpperCase() })} />
-          </label>
-          <button type="button" onClick={() => void doRestore(collision.item, collision.prefix.trim() === "" ? null : collision.prefix.trim())}>
-            Restore with prefix
-          </button>
-        </div>
-      ) : null}
-    </details>
+      </div>
+    </Disclosure>
   );
 }

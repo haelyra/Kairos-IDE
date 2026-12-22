@@ -1,0 +1,411 @@
+{
+  "apps/desktop/src/renderer/app.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 3
+  },
+  "apps/desktop/src/renderer/files/files.css": {
+    "raw color": 26,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 0
+  },
+  "apps/desktop/src/renderer/mobile/mobile.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 3,
+    "opacity dimming": 0,
+    "literal z-index": 1,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 3
+  },
+  "apps/desktop/src/renderer/queue/queue.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 3,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 2
+  },
+  "apps/desktop/src/renderer/review/review.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 2
+  },
+  "apps/desktop/src/renderer/schedule/schedule.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 1,
+    "opacity dimming": 0,
+    "literal z-index": 10,
+    "50% radius": 2,
+    "color-scheme": 0,
+    "ui class selector": 0
+  },
+  "apps/desktop/src/renderer/settings/analytics/analytics.css": {
+    "raw color": 15,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 1,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 0
+  },
+  "apps/desktop/src/renderer/settings/device/device.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 1
+  },
+  "apps/desktop/src/renderer/settings/sections/appearance.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 1
+  },
+  "apps/desktop/src/renderer/settings/settings.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 3
+  },
+  "apps/desktop/src/renderer/shell/shell.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 4
+  },
+  "apps/desktop/src/renderer/supervise/supervise.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 2,
+    "opacity dimming": 1,
+    "literal z-index": 4,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 2
+  },
+  "apps/desktop/src/renderer/ui/ui.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 0,
+    "opacity dimming": 2,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 0
+  },
+  "apps/desktop/src/renderer/usage-limits/usage-limits.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 1,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 0
+  },
+  "apps/desktop/src/renderer/walkthrough/walkthrough.css": {
+    "raw color": 0,
+    "px font-size": 0,
+    "off-scale spacing": 3,
+    "opacity dimming": 0,
+    "literal z-index": 0,
+    "50% radius": 0,
+    "color-scheme": 0,
+    "ui class selector": 0
+  },
+  "apps/desktop/src/renderer/agent-role.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 1
+  },
+  "apps/desktop/src/renderer/canvas/CanvasPanel.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 2
+  },
+  "apps/desktop/src/renderer/commands/Palette.tsx": {
+    "raw button": 0,
+    "raw form control": 1,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 4
+  },
+  "apps/desktop/src/renderer/development/ProcessTab.tsx": {
+    "raw button": 0,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 1
+  },
+  "apps/desktop/src/renderer/development/ProcessView.tsx": {
+    "raw button": 2,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/development/parts.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/development/queue-hooks.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/devices-sync/DevicesSyncScreen.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/mobile/AgentScreen.tsx": {
+    "raw button": 2,
+    "raw form control": 1,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/mobile/FilesScreen.tsx": {
+    "raw button": 2,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/mobile/MobileShell.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/mobile/OutputsView.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/mobile/ReviewScreen.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/mobile/ScheduleScreen.tsx": {
+    "raw button": 2,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/mobile/SessionGrid.tsx": {
+    "raw button": 0,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 1,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/qchat/QChatPanel.tsx": {
+    "raw button": 0,
+    "raw form control": 1,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/queue/AgentRow.tsx": {
+    "raw button": 3,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/queue/CompactQueue.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/queue/QueueRail.tsx": {
+    "raw button": 0,
+    "raw form control": 1,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/queue/Sheets.tsx": {
+    "raw button": 1,
+    "raw form control": 2,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/queue/TaskCard.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/review/BranchPanel.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/review/ChangesPanel.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/schedule/Lane.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/schedule/SchedulePage.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/settings/SettingsPage.tsx": {
+    "raw button": 0,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 1
+  },
+  "apps/desktop/src/renderer/shell/Inspector.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/shell/ScopePicker.tsx": {
+    "raw button": 0,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 2
+  },
+  "apps/desktop/src/renderer/supervise/SupervisePanel.tsx": {
+    "raw button": 4,
+    "raw form control": 1,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 5
+  },
+  "apps/desktop/src/renderer/taskmap/DependencyTree.tsx": {
+    "raw button": 2,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/usage-limits/UsageMeters.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/viewers/EvidencePanel.tsx": {
+    "raw button": 2,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/viewers/LibraryPanel.tsx": {
+    "raw button": 2,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/viewers/MarkdownView.tsx": {
+    "raw button": 2,
+    "raw form control": 1,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/viewers/OutputsSection.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/viewers/latex-kind.tsx": {
+    "raw button": 1,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 0
+  },
+  "apps/desktop/src/renderer/walkthrough/Walkthrough.tsx": {
+    "raw button": 0,
+    "raw form control": 0,
+    "raw details": 0,
+    "inline font-size": 0,
+    "hand-made widget": 2
+  }
+}

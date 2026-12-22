@@ -8,6 +8,8 @@
 import type { KairosBridge } from "../bridge.js";
 import { runCommand } from "../commands.js";
 import { eventMeaning } from "../load.js";
+import { isMissingService } from "../service-version.js";
+import { uuidv7 } from "../uuid.js";
 
 export type DrainCommit = { sha: string; subject: string; tasks: string[]; reasons: string[] };
 export type InstallStatus = {
@@ -34,15 +36,23 @@ export type UpdatesView = {
   phase: DrainPhase;
 };
 
-const UNSUPPORTED: ReadonlySet<unknown> = new Set(["E_UNKNOWN_TYPE", "E_IPC_DENIED", "E_ROLE_FORBIDDEN", "E_PROTOCOL_MAJOR"]);
+/** Beyond an older service, a phone (role) or a service on another protocol major cannot report drains either. */
+const ALSO_UNSUPPORTED: ReadonlySet<unknown> = new Set(["E_ROLE_FORBIDDEN", "E_PROTOCOL_MAJOR"]);
 
 export class UpdatesStore {
   #view: UpdatesView = { status: null, checking: false, unsupported: false, error: null, phase: { kind: "idle" } };
   readonly #listeners = new Set<() => void>();
   #read = 0;
   private readonly bridge: KairosBridge;
+  private readonly hostId: string | null;
 
-  constructor(bridge: KairosBridge) { this.bridge = bridge; }
+  /** KAI-343: with `hostId`, another device's restart: its kairosd answers through owner.request. */
+  constructor(bridge: KairosBridge, hostId: string | null = null) { this.bridge = bridge; this.hostId = hostId; }
+
+  #call(type: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.hostId === null ? this.bridge.ksp.call(type, body)
+      : this.bridge.ksp.call("owner.request", { command_id: uuidv7(), host_id: this.hostId, type, body });
+  }
 
   get current(): UpdatesView { return this.#view; }
 
@@ -72,14 +82,14 @@ export class UpdatesStore {
     const read = ++this.#read;
     this.#patch({ checking: true });
     try {
-      const status = await this.bridge.ksp.call("install.status", maxAge === undefined ? {} : { max_age_ms: maxAge }) as unknown as InstallStatus;
+      const status = await this.#call("install.status", maxAge === undefined ? {} : { max_age_ms: maxAge }) as unknown as InstallStatus;
       if (read !== this.#read) return;
       // A started drain's message stays until a later read finds its job over.
       const over = this.#view.phase.kind === "started" && this.#view.status?.job.running === true && !status.job.running;
       this.#patch({ status, checking: false, unsupported: false, error: null, ...(over ? { phase: { kind: "idle" } } : {}) });
     } catch (error) {
       if (read !== this.#read) return;
-      if (UNSUPPORTED.has((error as { code?: unknown }).code)) this.#patch({ checking: false, unsupported: true, error: null });
+      if (isMissingService(error) || ALSO_UNSUPPORTED.has((error as { code?: unknown }).code)) this.#patch({ checking: false, unsupported: true, error: null });
       else this.#patch({ checking: false, error: (error as Error).message });
     }
   }
@@ -95,16 +105,16 @@ export class UpdatesStore {
     try {
       await runCommand({
         type: "install.drain",
-        progressLabel: "Starting the drain…",
-        call: (type, body) => this.bridge.ksp.call(type, body),
+        progressLabel: "Starting the restart…",
+        call: (type, body) => this.#call(type, body),
         body: (commandId) => ({ command_id: commandId, expected }),
         onPhase: (p) => {
           if (p.phase === "failed") this.#patch({ phase: { kind: "failed", message: p.message } });
           else if (p.phase === "done") {
             const body = p.body as { started?: boolean; message?: string; log?: string | null };
             this.#patch({ phase: body.started === true
-              ? { kind: "started", message: body.message ?? "Drain started.", log: body.log ?? null }
-              : { kind: "refused", message: body.message ?? "The drain did not start." } });
+              ? { kind: "started", message: body.message ?? "Restart started.", log: body.log ?? null }
+              : { kind: "refused", message: body.message ?? "The restart did not start." } });
             void this.refresh(0);
           }
         },
@@ -128,14 +138,15 @@ export function drainState(view: UpdatesView): DrainState {
   return status.available && status.note === null ? "none" : "unknown";
 }
 
-/** The owed tasks, in commit order, each once. */
-export const drainTasks = (status: InstallStatus): string[] => [...new Set(status.commits.flatMap((c) => c.tasks))];
 
-/** The title-bar pill: only while a drain is needed, waiting or running. */
-export function updatesPill(view: UpdatesView): { text: string; tone: "attention" | "busy" } | null {
+/**
+ * The title-bar pill: only while a restart (internally a drain: every agent pauses while the
+ * terminal host and the service update) is needed, queued or running. A queued one is not busy yet.
+ */
+export function updatesPill(view: UpdatesView): { text: string; tone: "attention" | "queued" | "busy" } | null {
   const state = drainState(view);
-  if (state === "waiting") return { text: "Drain waiting", tone: "busy" };
-  if (state === "running") return { text: "Drain running", tone: "busy" };
-  if (state === "needed") return { text: `Drain needed · ${view.status!.commits.length}`, tone: "attention" };
+  if (state === "waiting") return { text: "Restart queued", tone: "queued" };
+  if (state === "running") return { text: "Restarting…", tone: "busy" };
+  if (state === "needed") return { text: "Restart Kairos to update", tone: "attention" };
   return null;
 }

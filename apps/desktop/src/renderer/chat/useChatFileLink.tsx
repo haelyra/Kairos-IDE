@@ -5,22 +5,16 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { errorCode, errorDetails, errorMessage, openFile, resolveFile, type FileResolveContext, type FileResolveResult } from "../api/files.js";
 import type { KairosBridge } from "../bridge.js";
+import { CopyButton } from "../CopyButton.js";
+import { Banner, Button } from "../ui/index.js";
 import { uuidv7 } from "../uuid.js";
-import { isMissingService } from "../viewers/service-note.js";
+import { isMissingService } from "../service-version.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import type { ChatFileLink } from "./file-links.js";
 
 export type ChatLinkNotice =
   | { kind: "outside"; absPath: string; name: string; openable: boolean; isDir: boolean; busy: boolean; error: string | null }
   | { kind: "missing"; path: string; message: string };
-
-async function copyPath(text: string): Promise<void> {
-  try {
-    await navigator.clipboard?.writeText(text);
-  } catch {
-    // Clipboard is best-effort.
-  }
-}
 
 function missingMessage(path: string, reason: Extract<FileResolveResult, { status: "missing" }>["reason"]): string {
   switch (reason) {
@@ -40,32 +34,22 @@ export function ChatFileLinkNotice(props: {
   if (notice === null) return null;
   if (notice.kind === "missing") {
     return (
-      <div className="chat-file-notice" role="status">
-        <span className="chat-file-notice-text">{notice.message}</span>
-        <button type="button" onClick={() => void copyPath(notice.path)}>Copy path</button>
-        <button type="button" onClick={props.onDismiss}>Dismiss</button>
-      </div>
+      <Banner className="chat-file-notice" role="status" actions={<>
+        <CopyButton size="sm" text={notice.path} label="Copy path" />
+        <Button size="sm" variant="ghost" onClick={props.onDismiss}>Dismiss</Button>
+      </>}>{notice.message}</Banner>
     );
   }
   return (
-    <div className="chat-file-notice outside" role="alertdialog" aria-label="Open file outside Kairos">
-      <div className="chat-file-notice-text">
-        <strong>Outside Kairos folders:</strong> <span className="mono">{notice.absPath}</span>
-        {notice.error !== null ? <div className="chat-file-notice-error">{notice.error}</div> : null}
-      </div>
-      <div className="chat-file-notice-actions">
-        {!notice.isDir && notice.openable ? (
-          <button type="button" className="primary" disabled={notice.busy} onClick={() => props.onAction("open")}>
-            Open in default app
-          </button>
-        ) : null}
-        <button type="button" className={!notice.isDir && notice.openable ? undefined : "primary"} disabled={notice.busy} onClick={() => props.onAction("reveal")}>
-          Reveal in Finder
-        </button>
-        <button type="button" onClick={() => void copyPath(notice.absPath)}>Copy path</button>
-        <button type="button" onClick={props.onDismiss}>Cancel</button>
-      </div>
-    </div>
+    <Banner className="chat-file-notice" role="alert" actions={<>
+      {!notice.isDir && notice.openable ? <Button size="sm" disabled={notice.busy} onClick={() => props.onAction("open")}>Open in default app</Button> : null}
+      <Button size="sm" disabled={notice.busy} onClick={() => props.onAction("reveal")}>Reveal in Finder</Button>
+      <CopyButton size="sm" variant="ghost" text={notice.absPath} label="Copy path" />
+      <Button size="sm" variant="ghost" onClick={props.onDismiss}>Cancel</Button>
+    </>}>
+      Outside Kairos folders: <span className="mono">{notice.absPath}</span>
+      {notice.error !== null ? <div className="chat-file-notice-error" role="alert">{notice.error}</div> : null}
+    </Banner>
   );
 }
 

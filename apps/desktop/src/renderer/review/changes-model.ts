@@ -1,6 +1,8 @@
 // KAI-091 lane 9: the Changes panel's pure model. Groups an agent's changed files by status,
 // totals the +/- counts, and words the errors a review can hit. No React, so it tests under node.
 import type { DiffEntry, DiffList, DiffStatus } from "./diff-api.js";
+import { isMissingService } from "../service-version.js";
+import { goneRootText } from "../api/files.js";
 
 /** Group order: what the agent edited first, then what it created, moved, and removed. */
 export const STATUS_ORDER: readonly DiffStatus[] = ["modified", "added", "renamed", "deleted"];
@@ -33,6 +35,19 @@ export function splitPath(path: string): { dir: string; name: string } {
   return at < 0 ? { dir: "", name: path } : { dir: path.slice(0, at + 1), name: path.slice(at + 1) };
 }
 
+/**
+ * A rename split at the folders both paths share, so the parts that changed are shown whole:
+ * services/kairosd/src/daemon.ts → services/kairosd/src/main.ts is { dir: "services/kairosd/src/",
+ * from: "daemon.ts", to: "main.ts" }.
+ */
+export function renameParts(oldPath: string, path: string): { dir: string; from: string; to: string } {
+  const a = oldPath.split("/"), b = path.split("/");
+  let shared = 0;
+  while (shared < a.length - 1 && shared < b.length - 1 && a[shared] === b[shared]) shared++;
+  const dir = a.slice(0, shared).join("/");
+  return { dir: dir === "" ? "" : `${dir}/`, from: a.slice(shared).join("/"), to: b.slice(shared).join("/") };
+}
+
 export const shortOid = (oid: string | null): string => (oid === null ? "unborn" : oid.slice(0, 7));
 
 /** The words for a header like "base 1a2b3c4 → HEAD 5d6e7f8 + working tree". */
@@ -42,9 +57,21 @@ export function rangeLabel(list: Pick<DiffList, "base_oid" | "head_oid">): strin
 
 export type ErrorLike = { code?: string; message?: string; details?: Record<string, unknown> };
 
+/** Shown where an agent's files or diff were: a layout restored after the agent was deleted still names it. */
+export const AGENT_GONE_MESSAGE = goneRootText("agent");
+
+/** kairosd's file.list and file.diff answer a deleted agent with E_NOT_FOUND, root_kind "workspace" and no reason. */
+export function agentGone(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { code, details } = error as ErrorLike;
+  return code === "E_NOT_FOUND" && details?.["root_kind"] === "workspace" && details["reason"] === undefined;
+}
+
 /** A review error as one actionable sentence. */
 export function describeError(error: ErrorLike): string {
   const reason = error.details?.["reason"];
+  if (isMissingService(error)) return "Diffs need the updated Kairos service.";
+  if (agentGone(error)) return AGENT_GONE_MESSAGE;
   switch (error.code) {
     case "E_NOT_FOUND":
       if (reason === "no_base") return "This agent's workspace records no base commit, so there is nothing to compare against.";
@@ -54,7 +81,6 @@ export function describeError(error: ErrorLike): string {
     case "E_WORKSPACE_UNAVAILABLE": return "The agent's workspace is not available on this machine right now.";
     case "E_GIT_FAILED": return error.details?.["error_class"] === "timeout" ? "Git took too long to answer. Try Refresh." : `Git failed: ${error.message ?? "unknown error"}`;
     case "E_GIT_UNSUPPORTED": return "Kairos could not run Git for this review.";
-    case "E_IPC_DENIED": return "This build does not allow file.diff yet.";
     default: return error.message ?? "The review could not load.";
   }
 }

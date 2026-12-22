@@ -73,7 +73,8 @@ export function previewMode(mediaType: string): PreviewMode {
 export const shortHash = (hash: string): string => hash.slice(0, 12);
 
 export function provenance(artifact: Pick<Artifact, "producer_kind" | "producer_id" | "created_at">): string {
-  const who = artifact.producer_kind === "agent" ? `agent ${artifact.producer_id?.slice(0, 8) ?? ""}`.trim() : artifact.producer_kind;
+  // An artifact carries only its producer's ID, and a bare short ID names nothing (queue/agent-labels.ts).
+  const who = artifact.producer_kind === "agent" ? "an agent" : artifact.producer_kind;
   return `${who}, ${artifact.created_at.replace("T", " ").replace(/\.\d{3}Z$/, " UTC")}`;
 }
 

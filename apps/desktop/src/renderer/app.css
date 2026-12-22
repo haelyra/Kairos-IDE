@@ -1,77 +1,74 @@
-/* App chrome (KAI-091 Lane 4 owns this file). All styling lives in CSS
-   files so the CSP's style-src 'self' holds (M13 section 9.1); React style
-   props set through CSSOM stay allowed. The 1.9a variables now read the
-   Focus Queue tokens (theme/tokens.css), so the agent header, rail, and
-   workbench share one palette. */
-:root {
-  --bg: var(--fq-bg);
-  --bg-alt: var(--fq-surface);
-  --border: var(--fq-border);
-  --fg: var(--fq-text);
-  --fg-dim: var(--fq-text-muted);
-  --accent: var(--fq-accent);
-  --warn: var(--fq-warning);
-  --bad: var(--fq-danger);
-}
+/* App chrome: the window, the agent pane (AgentPane.tsx), the terminal's notices, the status marker,
+   and the workbench, document, evidence and canvas panels that have no stylesheet of their
+   own. All styling lives in CSS files so the CSP's style-src 'self' holds (M13 section 9.1); React
+   style props set through CSSOM stay allowed. Colors, type and spacing are tokens (theme/tokens.css),
+   which also set the body's font. Controls are ui/ components; the rules here place them. */
 * { box-sizing: border-box; }
+/* macOS keeps scrollbars on screen when a mouse is connected: thin, in the theme's colors, so a
+   narrow list keeps its width and a dark window gets no light gray bar. */
+* { scrollbar-width: thin; }
+:root { scrollbar-color: var(--color-border-strong) transparent; }
 html, body, #root { height: 100%; margin: 0; }
-body {
-  background: var(--bg);
-  color: var(--fg);
-  font: 13px/1.45 var(--fq-font);
-}
+/* Names, states and controls behave like a Mac app's: a drag or a right-click on them selects no text.
+   What people read or copy (a summary, details, an error, a document) still selects. */
+.fq-project-header, .fq-card-head, .agent-row, .shell-toolbar, .sv-tile-head, .header-top { user-select: none; -webkit-user-select: none; }
+.agent-row [role="alert"], .header-top [role="alert"] { user-select: text; -webkit-user-select: text; }
 .app { display: flex; height: 100%; }
 .app > .shell { flex: 1; min-width: 0; }
-.sidebar {
-  width: 320px;
-  min-width: 320px;
-  overflow-y: auto;
-  border-right: 1px solid var(--border);
-  background: var(--bg-alt);
-  padding: 8px;
-}
 .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.pane-empty { display: flex; align-items: center; justify-content: center; color: var(--fg-dim); height: 100%; }
+.pane-empty { display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); height: 100%; }
+.daemon-failed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); max-width: 420px; }
+.daemon-failed h2 { margin: 0; color: var(--color-text); font-size: var(--text-md); }
+.daemon-failed p { margin: 0 0 var(--space-2); }
 
-.banner { padding: 6px 8px; margin: 4px 0; border: 1px solid var(--warn); border-radius: 4px; color: var(--warn); }
-.banner.bad { border-color: var(--bad); color: var(--bad); }
-.stale { opacity: 0.6; }
+/* A note above a view. The text is plain; a StatusDot before it carries the tone when there is one. */
+.stale { color: var(--color-text-muted); }
+.muted { color: var(--color-text-muted); }
+.project-name { font-weight: var(--weight-semibold); margin: var(--space-2) var(--space-1) var(--space-1); }
 
-.project-name { font-weight: 600; margin: 8px 4px 4px; }
-.task { border: 1px solid transparent; border-radius: 4px; margin: 2px 0; padding: 4px 6px; }
-.task.selected { border-color: var(--accent); }
-.task-title { font-weight: 600; }
-.badge { display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: 10px; color: var(--fg-dim); font-size: 11px; line-height: 1.1; margin-left: 6px; }
-.agent-row { display: flex; align-items: baseline; gap: 6px; padding: 3px 6px 3px 16px; border-radius: 4px; cursor: default; }
-.agent-row:hover { background: var(--bg); }
-.agent-row.selected { background: var(--bg); outline: 1px solid var(--accent); }
-.agent-row .status { color: var(--fg-dim); font-size: 12px; }
-.agent-row .attention { color: var(--fq-agent-tone, var(--fq-agent-needs-you)); font-size: 12px; }
-.muted { color: var(--fg-dim); }
-
-.group-header { margin: 8px 4px 4px; color: var(--fg-dim); cursor: pointer; }
-
+/* Raw buttons that have not moved to ui/Button yet. ui/ buttons override all of this. */
 button {
-  background: var(--bg);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 2px 10px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-0-5) var(--space-2-5);
   font: inherit;
   cursor: pointer;
 }
-button:disabled { opacity: 0.5; cursor: default; }
-button.primary { border-color: var(--accent); }
-button.danger { border-color: var(--bad); }
+button:disabled { opacity: var(--opacity-disabled); cursor: default; }
+button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-.header { border-bottom: 1px solid var(--border); padding: 6px 10px; background: var(--bg-alt); }
-.header h2 { margin: 0; font-size: 14px; }
-.header .row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
-/* KAI-127: the status line and each attention item take their status color (tokens.css, tone-*). */
-.header .status-line { cursor: pointer; text-decoration: underline dotted; color: var(--fq-agent-tone, var(--fg)); }
-.header .mark-error { color: var(--bad); }
-.attention-item { display: flex; gap: 8px; align-items: baseline; color: var(--fq-agent-tone, var(--warn)); }
-.attention-item .attention-word { font-weight: 600; }
+/* The status marker's form, in a ui/ Popover (StatusMarker.tsx). */
+.status-marker { display: flex; flex-direction: column; gap: var(--space-3); width: 280px; }
+.status-marker-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.status-marker-error { margin-right: auto; color: var(--color-danger); font-size: var(--text-sm); }
+
+/* The agent pane's header (AgentPane.tsx): the task and agent, their actions, the status line, and
+   what the agent waits for. */
+.header { display: flex; flex-direction: column; gap: var(--space-1-5); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); background: var(--color-panel); container: agent-header / inline-size; }
+/* In a narrow pane the actions wrap under the title rather than squeeze it. */
+.header-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5) var(--space-3); }
+/* One line: the agent's CLI and model, then its state; the actions sit at its right. */
+.header-title { flex: 1 1 180px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2-5); font-size: var(--text-sm); }
+.header-cli { font-weight: var(--weight-medium); color: var(--color-text); }
+.header-actions:empty { display: none; }
+.header-actions { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
+.header .action { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+/* CopyButton.tsx: a copy that failed reads in the danger color until one works. */
+.ui-button.copy-failed, .ui-button.copy-failed:hover:not(:disabled) { color: var(--color-danger); }
+.header .mark-error { color: var(--color-danger); font-size: var(--text-sm); }
+.launch-field { width: 18ch; }
+/* KAI-127: the status line and each attention item take their status color (tokens.css, tone-*). The
+   status line looks like text: it is the status itself, and a click opens the agent's menu (KAI-335). */
+.status-line { font-weight: var(--weight-medium); color: var(--fq-agent-tone, var(--color-text)); }
+.status-line.tone-working { color: var(--color-text-muted); }
+.status-line-wrap { position: relative; display: inline-flex; }
+/* The marker popover's anchor covers its parent: the status line here, the pointer's point in a row's menu. */
+.status-marker-anchor { position: absolute; inset: 0; pointer-events: none; }
+.attention-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--color-text); }
+.attention-item .attention-actions { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.attention-item .attention-word { font-weight: var(--weight-semibold); color: var(--fq-agent-tone, var(--color-warning)); }
 
 /* A column: a notice line above the grid takes its own height and the grid gets the rest. With the grid at
    height 100% the two overflowed the pane, and its bottom rows (an agent CLI's mode line) sat under the
@@ -79,35 +76,19 @@ button.danger { border-color: var(--bad); }
 .terminal-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .terminal-wrap > .terminal-container { flex: 1; min-height: 0; }
 .terminal-wrap .xterm { height: 100%; }
+/* Text that starts on a pane's edge is hard to read. The padding is on the wrap, so the grid is measured from
+   .terminal-container inside it and never counts it. */
+.terminal-wrap[data-themed] { box-sizing: border-box; padding-left: var(--space-2); }
 /* KAI-128: xterm.css paints the viewport black and, where scrollbars take space, leaves a native one
    under xterm's own; a themed (desktop) view shows its theme color there and only xterm's scrollbar. */
 .terminal-wrap[data-themed] .xterm .xterm-viewport { background-color: transparent; scrollbar-width: none; }
-.notice { padding: 3px 8px; font-size: 12px; color: var(--warn); }
-
-.popover {
-  position: absolute;
-  z-index: 10;
-  background: var(--bg-alt);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-  min-width: 240px;
-}
-.popover ul { list-style: none; margin: 0 0 6px; padding: 0; }
-.popover li { padding: 2px 6px; border-radius: 3px; cursor: pointer; }
-.popover li[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-.popover li:hover { background: var(--bg); }
-.popover li.shown { text-decoration: line-through; color: var(--fg-dim); }
-.popover textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
-.context-menu { position: fixed; z-index: 20; }
-.launch-field { width: 18ch; margin-left: 4px; font: inherit; font-size: 12px; background: var(--bg); color: inherit; border: 1px solid var(--border); border-radius: 3px; padding: 1px 4px; }
+.notice { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--color-warning); }
+.notice.bad { color: var(--color-danger); }
 
 /* M14 workbench ------------------------------------------------------------ */
 .shell-content > .wb { flex: 1; }
 .wb { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
-.wb-banner { margin: 6px 8px 0; display: flex; align-items: center; gap: 10px; }
-.wb-banner > span { flex: 1; }
+.wb-banner { margin: var(--space-1-5) var(--space-2) 0; }
 .wb-host { flex: 1; min-height: 0; position: relative; }
 .wb-host > .wb-dockview { position: absolute; inset: 0; }
 /* KAI-123: Supervise is the multiplexer alone, so Dockview's tab strip is hidden;
@@ -116,77 +97,63 @@ button.danger { border-color: var(--bad); }
 .wb-fill { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
 .wb-fill > .pane { flex: 1; min-height: 0; }
 
-.wb-welcome { max-width: 520px; margin: 48px auto; padding: 0 24px; color: var(--fq-text); }
-.wb-welcome h2 { font-size: 20px; margin: 0 0 8px; }
-.wb-welcome ul { padding-left: 18px; }
-.wb-welcome li { margin: 4px 0; }
+.wb-welcome { max-width: 520px; margin: var(--space-12) auto; padding: 0 var(--space-6); color: var(--color-text); }
+.wb-welcome h2 { font-size: var(--text-xl); margin: 0 0 var(--space-2); }
+.wb-welcome ul { padding-left: var(--space-5); }
+.wb-welcome li { margin: var(--space-1) 0; }
 
 .wb-placeholder {
-  margin: 24px; padding: 20px; border: 1px dashed var(--fq-border); border-radius: var(--fq-radius);
-  color: var(--fq-text-muted); background: var(--fq-surface);
+  margin: var(--space-6); padding: var(--space-5); border: 1px dashed var(--color-border); border-radius: var(--radius-md);
+  color: var(--color-text-muted); background: var(--color-surface);
 }
-.wb-placeholder h3 { margin: 6px 0; color: var(--fq-text); font-size: 15px; }
-.wb-placeholder-tag {
-  display: inline-block; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase;
-  padding: 1px 6px; border-radius: 999px; border: 1px solid var(--fq-border); color: var(--fq-text-muted);
-}
+.wb-placeholder h3 { margin: var(--space-1-5) 0; color: var(--color-text); font-size: var(--text-md); }
 
-/* Toolbar mode switcher: a wb-segmented control after the shell toolbar items. */
-.wb-mode-switcher { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
-.wb-segmented {
-  display: inline-flex; border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm);
-  background: var(--fq-surface-2); padding: 1px;
-}
-.wb-segmented button {
-  border: none; background: transparent; color: var(--fq-text-muted); border-radius: calc(var(--fq-radius-sm) - 1px);
-  padding: 1px 10px; font-size: 12px;
-}
-.wb-segmented button:hover { color: var(--fq-text); }
-.wb-segmented button[aria-pressed="true"], .wb-segmented button[aria-checked="true"] {
-  background: var(--fq-surface-hover); color: var(--fq-text); box-shadow: 0 0 0 1px var(--fq-border);
-}
+/* Toolbar mode switcher: a SegmentedControl after the shell toolbar items. */
+.wb-mode-switcher { margin-left: var(--space-2); }
 
 /* M18 document and evidence panels ----------------------------------------- */
-.viewer-doc-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--fq-bg); }
+.viewer-doc-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--color-bg); }
 .viewer-doc-toolbar {
-  display: flex; align-items: center; gap: 8px; padding: 5px 10px; min-height: 32px;
-  border-bottom: 1px solid var(--fq-border); background: var(--fq-surface);
+  display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-2-5); min-height: 32px;
+  border-bottom: 1px solid var(--color-border); background: var(--color-surface);
 }
 .viewer-doc-toolbar .spacer { flex: 1; }
-.viewer-doc-path { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.viewer-doc-path { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .viewer-doc-scroll { flex: 1; min-height: 0; overflow: auto; }
-.viewer-doc-notice { margin: 8px 16px; padding: 6px 10px; border-radius: var(--fq-radius-sm); border: 1px solid var(--fq-warning); color: var(--fq-warning); font-size: 12px; }
-.viewer-doc-notice.bad { border-color: var(--fq-danger); color: var(--fq-danger); }
+/* Notices in a viewer are ui Banners; this places them in the viewer's padding. */
+.viewer-doc-notice { margin: var(--space-2) var(--space-4); }
 /* KAI-240: a full data.md, in Settings between rows that bring their own padding. */
 .settings-card .data-full-notice { margin-inline: 0; }
-.viewer-doc-source { margin: 0; padding: 14px 18px; font: 12px/1.5 var(--fq-mono); white-space: pre-wrap; word-break: break-word; color: var(--fq-text); }
+.viewer-doc-source { margin: 0; padding: var(--space-4) var(--space-5); font: var(--text-xs)/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-word; color: var(--color-text); }
 /* KAI-122 lane H: binary and rich views (images, PDF, sandboxed HTML, Info). */
 .viewer-media { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.viewer-media-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--fq-border); font-size: 12px; flex: none; }
-.viewer-image-stage { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 12px; background-color: var(--fq-surface);
-  background-image: linear-gradient(45deg, rgba(127,127,127,.12) 25%, transparent 25%, transparent 75%, rgba(127,127,127,.12) 75%), linear-gradient(45deg, rgba(127,127,127,.12) 25%, transparent 25%, transparent 75%, rgba(127,127,127,.12) 75%);
+.viewer-media-bar { display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-1-5) var(--space-3); border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); flex: none; }
+.viewer-image-stage { flex: 1; min-height: 0; overflow: auto; display: flex; padding: var(--space-3); background-color: var(--color-surface);
+  /* A checkerboard behind the image, so transparent areas show. */
+  background-image: linear-gradient(45deg, var(--color-hover) 25%, transparent 25%, transparent 75%, var(--color-hover) 75%), linear-gradient(45deg, var(--color-hover) 25%, transparent 25%, transparent 75%, var(--color-hover) 75%);
   background-size: 16px 16px; background-position: 0 0, 8px 8px; }
 .viewer-image-stage img { display: block; margin: auto; image-rendering: auto; }
 .viewer-image-stage.fit img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .viewer-image-stage.actual img { max-width: none; max-height: none; flex: none; }
-.viewer-pdf-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 12px 16px; background: var(--fq-surface); }
-.viewer-pdf-page { flex: none; position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.viewer-pdf-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: var(--space-3) var(--space-4); background: var(--color-surface); }
+/* PDF pages and sandboxed HTML are paper: white in both themes. */
+.viewer-pdf-page { flex: none; position: relative; background: var(--color-paper); box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-ruder); }
 .viewer-pdf-page canvas { display: block; }
-.viewer-html-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
-.viewer-info { margin: 0; padding: 14px 18px; display: grid; gap: 6px; font-size: 12px; }
-.viewer-info > div { display: grid; grid-template-columns: 96px 1fr; gap: 10px; }
-.viewer-info dt { color: var(--fq-text-muted); }
-.viewer-info dd { margin: 0; font-family: var(--fq-mono); word-break: break-all; }
-.viewer-service-note p { margin: 4px 0; }
+.viewer-html-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--color-paper); }
+.viewer-info { margin: 0; padding: var(--space-4) var(--space-5); display: grid; gap: var(--space-1-5); font-size: var(--text-sm); }
+.viewer-info > div { display: grid; grid-template-columns: 96px 1fr; gap: var(--space-2-5); }
+.viewer-info dt { color: var(--color-text-muted); }
+.viewer-info dd { margin: 0; font-family: var(--font-mono); word-break: break-all; }
+.viewer-service-note p { margin: var(--space-1) 0; }
 .viewer-ev-thumb-slot { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 14px; }
 .viewer-ev-thumb-slot.loaded { width: 40px; height: 28px; }
-.viewer-ev-thumb { max-width: 40px; max-height: 28px; border-radius: 3px; border: 1px solid var(--fq-border); object-fit: cover; background: var(--fq-surface); }
+.viewer-ev-thumb { max-width: 40px; max-height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--color-border); object-fit: cover; background: var(--color-surface); }
 .viewer-doc-panel[data-kind="image"] .viewer-doc-scroll, .viewer-doc-panel[data-kind="pdf"] .viewer-doc-scroll, .viewer-doc-panel[data-kind="html"][data-view="rendered"] .viewer-doc-scroll { overflow: hidden; }
 
-.viewer-md-body { padding: 14px 22px 40px; max-width: 860px; color: var(--fq-text); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.viewer-md-body { padding: var(--space-4) var(--space-6) var(--space-10); max-width: 860px; color: var(--color-text); font-size: var(--text-md); line-height: 1.6; overflow-wrap: anywhere; }
 .viewer-md-body h1, .viewer-md-body h2, .viewer-md-body h3, .viewer-md-body h4, .viewer-md-body h5, .viewer-md-body h6 { line-height: 1.25; margin: 1.3em 0 0.5em; }
-.viewer-md-body h1 { font-size: 1.7em; border-bottom: 1px solid var(--fq-border); padding-bottom: 0.25em; }
-.viewer-md-body h2 { font-size: 1.35em; border-bottom: 1px solid var(--fq-border); padding-bottom: 0.2em; }
+.viewer-md-body h1 { font-size: 1.7em; border-bottom: 1px solid var(--color-rule); padding-bottom: 0.25em; }
+.viewer-md-body h2 { font-size: 1.35em; border-bottom: 1px solid var(--color-rule); padding-bottom: 0.2em; }
 .viewer-md-body h3 { font-size: 1.15em; }
 .viewer-md-body h4, .viewer-md-body h5, .viewer-md-body h6 { font-size: 1em; }
 .viewer-md-body > :first-child { margin-top: 0; }
@@ -195,222 +162,129 @@ button.danger { border-color: var(--bad); }
 .viewer-md-body li { margin: 0.15em 0; }
 .viewer-md-body li.viewer-md-task { list-style: none; }
 .viewer-md-body li.viewer-md-task > input { margin: 0 0.45em 0 -1.3em; vertical-align: middle; }
-.viewer-md-body blockquote { margin: 0.7em 0; padding: 0 1em; border-left: 3px solid var(--fq-border); color: var(--fq-text-muted); }
-.viewer-md-body hr { border: none; border-top: 1px solid var(--fq-border); margin: 1.2em 0; }
-.viewer-md-body .viewer-md-code { font: 0.88em var(--fq-mono); padding: 0.1em 0.35em; border-radius: 4px; background: var(--fq-surface-2); }
-.viewer-md-body .viewer-md-pre { font: 12.5px/1.5 var(--fq-mono); background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm); padding: 10px 12px; overflow: auto; }
+.viewer-md-body blockquote { margin: 0.7em 0; padding: 0 1em; border-left: 3px solid var(--color-rule); color: var(--color-text-muted); }
+.viewer-md-body hr { border: none; border-top: 1px solid var(--color-rule); margin: 1.2em 0; }
+.viewer-md-body .viewer-md-code { font: 0.88em var(--font-mono); padding: 0.1em 0.35em; border-radius: var(--radius-sm); background: var(--color-surface-2); }
+.viewer-md-body .viewer-md-pre { font: var(--text-xs)/1.5 var(--font-mono); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-2-5) var(--space-3); overflow: auto; }
 .viewer-md-body .viewer-md-pre code { font: inherit; }
 .viewer-md-table-wrap { overflow-x: auto; margin: 0.7em 0; }
-.viewer-md-table { border-collapse: collapse; font-size: 13px; }
-.viewer-md-table th, .viewer-md-table td { border: 1px solid var(--fq-border); padding: 4px 9px; vertical-align: top; }
-.viewer-md-table th { background: var(--fq-surface); font-weight: 600; }
+.viewer-md-table { border-collapse: collapse; font-size: var(--text-base); }
+.viewer-md-table th, .viewer-md-table td { border: 1px solid var(--color-rule); padding: var(--space-1) var(--space-2-5); vertical-align: top; }
+.viewer-md-table th { background: var(--color-surface); font-weight: var(--weight-semibold); }
 .viewer-md-align-left { text-align: left; }
 .viewer-md-align-center { text-align: center; }
 .viewer-md-align-right { text-align: right; }
 .viewer-md-link {
-  border: none; background: none; padding: 0; font: inherit; color: var(--fq-accent-text);
+  border: none; background: none; padding: 0; font: inherit; color: var(--color-accent-text);
   cursor: pointer; text-decoration: underline; text-underline-offset: 2px; border-radius: 0;
 }
 .viewer-md-link:hover { text-decoration-thickness: 2px; }
-.viewer-md-inert { color: var(--fq-text); }
-.viewer-md-url { color: var(--fq-text-muted); font-size: 0.9em; word-break: break-all; }
+.viewer-md-inert { color: var(--color-text); }
+.viewer-md-url { color: var(--color-text-muted); font-size: 0.9em; word-break: break-all; }
 .viewer-md-image { font-style: italic; }
 
-.viewer-ev-list { list-style: none; margin: 0; padding: 6px 8px 24px; }
+.viewer-ev-list { list-style: none; margin: 0; padding: var(--space-1-5) var(--space-2) var(--space-6); }
 /* KAI-122 lane G: sections (Task documents, Links, Test results, Reports, media, Scripts, Other). */
-.viewer-ev-section + .viewer-ev-section { border-top: 1px solid var(--fq-border); margin-top: 8px; }
+.viewer-ev-section + .viewer-ev-section { border-top: 1px solid var(--color-border); margin-top: var(--space-2); }
 .viewer-ev-rows { list-style: none; margin: 0; padding: 0; }
-.viewer-ev-heading { display: flex; align-items: baseline; gap: 6px; margin: 12px 6px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fq-text-muted); }
-.viewer-ev-count { font-weight: 500; letter-spacing: 0; font-variant-numeric: tabular-nums; opacity: 0.8; }
-.viewer-ev-folder { margin: 6px 8px 2px; font-size: 11px; font-family: var(--fq-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-ev-heading { display: flex; align-items: baseline; gap: var(--space-1-5); margin: var(--space-3) var(--space-1-5) var(--space-1); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--color-text-muted); }
+.viewer-ev-count { font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.viewer-ev-folder { margin: var(--space-1-5) var(--space-2) var(--space-0-5); font-size: var(--text-xs); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-ev-row {
-  display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; border: none;
-  background: transparent; border-radius: var(--fq-radius-sm); padding: 5px 8px; color: var(--fq-text);
+  display: flex; width: 100%; align-items: center; gap: var(--space-2); text-align: left; border: none;
+  background: transparent; border-radius: var(--radius-sm); padding: var(--space-1-5) var(--space-2); color: var(--color-text);
 }
-.viewer-ev-row:hover { background: var(--fq-surface-hover); }
-.viewer-ev-icon { flex: none; color: var(--fq-text-muted); }
-.viewer-ev-link .viewer-ev-icon { color: var(--fq-accent-text); }
+.viewer-ev-row:hover { background: var(--color-active); }
+.viewer-ev-icon { color: var(--color-text-muted); }
+.viewer-ev-link .viewer-ev-icon { color: var(--color-accent-text); }
 .viewer-ev-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viewer-ev-meta { flex: none; font-size: 11px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-ev-meta { flex: none; font-size: var(--text-xs); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Link rows: the label (up to two lines, as Focus Queue's lineLimit(2)) over its type and source. */
 .viewer-ev-link { align-items: flex-start; }
-.viewer-ev-link .viewer-ev-icon { margin-top: 2px; }
+.viewer-ev-link .viewer-ev-icon { margin-top: var(--space-0-5); }
 .viewer-ev-link-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .viewer-ev-link .viewer-ev-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 .viewer-ev-link .viewer-ev-meta { max-width: none; }
-.viewer-ev-more { margin: 2px 8px 4px; border: none; background: none; padding: 3px 0; color: var(--fq-accent-text); font-size: 12px; cursor: pointer; }
+.viewer-ev-more { margin: var(--space-0-5) var(--space-2) var(--space-1); border: none; background: none; padding: var(--space-1) 0; color: var(--color-accent-text); font-size: var(--text-sm); cursor: pointer; }
 .viewer-ev-more:hover { text-decoration: underline; }
 .viewer-ev-notice { word-break: break-all; }
 /* KAI-156 lane D: the task's outputs/ folder, leading the Evidence tab. */
-.viewer-out { margin: 6px 8px 0; padding-bottom: 8px; border-bottom: 1px solid var(--fq-border); }
-.viewer-out-heading { margin-top: 10px; }
+.viewer-out { margin: var(--space-1-5) var(--space-2) 0; padding-bottom: var(--space-2); border-bottom: 1px solid var(--color-border); }
+.viewer-out-heading { margin-top: var(--space-2-5); }
 .viewer-out-heading .spacer { flex: 1; }
-.viewer-out-dir { font-family: var(--fq-mono); font-weight: 400; letter-spacing: 0; text-transform: none; }
-.viewer-out-folder { font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; padding: 1px 8px; }
-.viewer-out-empty { margin: 4px 8px 6px; font-size: 12px; line-height: 1.45; }
-.viewer-out-item { display: flex; align-items: center; gap: 2px; }
+.viewer-out-dir { font-family: var(--font-mono); font-weight: var(--weight-regular); }
+.viewer-out-empty { margin: var(--space-1) var(--space-2) var(--space-1-5); font-size: var(--text-sm); line-height: 1.45; }
+.viewer-out-item { display: flex; align-items: center; gap: var(--space-0-5); }
 .viewer-out-row { flex: 1; min-width: 0; }
-.viewer-out-sub { font-family: var(--fq-mono); font-size: 11px; }
+.viewer-out-sub { font-family: var(--font-mono); font-size: var(--text-xs); }
 .viewer-out-size { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
 .viewer-out-time { width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
-.viewer-out-reveal { flex: none; display: inline-flex; align-items: center; border: none; background: transparent; padding: 5px; border-radius: var(--fq-radius-sm); color: var(--fq-text-muted); opacity: 0; }
+.viewer-out-reveal { flex: none; display: inline-flex; align-items: center; border: none; background: transparent; padding: var(--space-1-5); border-radius: var(--radius-sm); color: var(--color-text-muted); opacity: 0; }
 .viewer-out-item:hover .viewer-out-reveal, .viewer-out-reveal:focus-visible { opacity: 1; }
-.viewer-out-reveal:hover { background: var(--fq-surface-hover); color: var(--fq-text); }
+.viewer-out-reveal:hover { background: var(--color-active); color: var(--color-text); }
 
-/* KAI-094 Remote access panel, pill, and pair modal (strategy section 4).
-   Matches the canvas mockup in the KAI-094 task evidence. */
-/* The queue rail scrolls as a whole (queue.css), so the footer sticks to its bottom edge (16px padding). */
-.rail-footer { margin-top: auto; position: sticky; bottom: -16px; padding: 6px 0 8px; background: var(--fq-sidebar-bg); border-top: 1px solid var(--border); }
-.remote-pill { border: 1px solid var(--border); background: transparent; border-radius: 10px; font-size: 12px; padding: 1px 10px; }
-.remote-pill.on { border-color: var(--fq-success); color: var(--fq-success); }
-.remote-pill.attention { border-color: var(--warn); color: var(--warn); }
-/* The panel is a sheet over the workbench, so Dockview and its terminals stay mounted. */
+/* The queue rail scrolls as a whole (queue.css), so the footer sticks to its bottom edge (ui/README.md, "Sticky bars"). */
+.rail-footer { margin-top: auto; position: sticky; bottom: calc(-1 * var(--rail-pad-bottom)); padding: var(--space-1-5) 0 var(--space-2); background: var(--color-panel); border-top: 1px solid var(--color-border); }
+/* Sheets over the workbench (Remote access, Settings) cover the content, so Dockview and its terminals stay mounted. */
 .shell-content { position: relative; }
-.remote-sheet { position: absolute; inset: 0; z-index: 20; display: flex; background: var(--fq-bg); }
-.remote-header { display: flex; justify-content: space-between; align-items: baseline; }
-.remote-panel { flex: 1; min-height: 0; padding: 12px 16px; overflow-y: auto; max-width: 720px; }
-.remote-section { margin: 0 0 18px; }
-.remote-section h3 { margin: 0 0 6px; font-size: 12px; color: var(--fg-dim); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
-.remote-switch-row { display: flex; gap: 10px; align-items: center; }
-.remote-switch { position: relative; width: 34px; height: 20px; border-radius: 10px; padding: 0; }
-.remote-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--fg-dim); transition: left 0.12s; }
-.remote-switch[aria-checked="true"] { border-color: var(--accent); background: var(--fq-accent-soft); }
-.remote-switch[aria-checked="true"]::after { left: 16px; background: var(--accent); }
-.remote-live { margin: 4px 0 0 44px; color: var(--fg-dim); }
-.remote-live.on { color: var(--fq-success); }
-.remote-live.degraded { color: var(--warn); }
-.remote-live a { color: inherit; }
-.remote-checklist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 6px; }
-.remote-check { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; padding: 5px 10px; border-top: 1px solid var(--border); min-height: 32px; }
-.remote-check:first-child { border-top: none; }
-.remote-check .icon { text-align: center; font-weight: 700; }
-.remote-check.ok .icon { color: var(--fq-success); }
-.remote-check.fail .icon { color: var(--bad); }
-.remote-check.pending .icon { color: var(--accent); }
-.remote-check.skipped { color: var(--fg-dim); }
-.remote-check .fix code { font-size: 11px; background: var(--bg-alt); padding: 1px 4px; border-radius: 3px; margin-right: 6px; }
-.remote-checked { margin-top: 4px; }
-.remote-notice { border: 1px solid var(--warn); border-radius: 6px; padding: 8px 10px; background: var(--fq-warning-soft); }
-.remote-notice p { margin: 0 0 6px; }
-.remote-notice button { margin-right: 6px; }
-.remote-devices { border: 1px solid var(--border); border-radius: 6px; }
-.remote-device { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--border); }
-.remote-device:first-child { border-top: none; }
-.remote-device .label { font-weight: 600; }
-.remote-device .meta { color: var(--fg-dim); font-size: 12px; }
-.remote-device .connected { color: var(--fq-success); font-size: 11px; margin-left: 6px; }
-.remote-device-actions, .remote-device-footer { display: flex; gap: 8px; align-items: center; }
-.remote-device-footer { margin-top: 8px; }
-.remote-device select { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; }
-.remote-empty { padding: 10px; color: var(--fg-dim); }
-.remote-advanced summary { cursor: pointer; color: var(--fg-dim); }
-.remote-adv-row { display: flex; gap: 8px; align-items: center; margin: 6px 0 0 14px; }
-.remote-adv-row input[type="number"] { width: 8ch; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 1px 4px; }
-.remote-adv-warn { margin-left: 36px; color: var(--warn); font-size: 12px; }
-.remote-modal-backdrop { position: absolute; inset: 0; z-index: 30; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; }
-.remote-modal { width: 440px; max-width: calc(100% - 32px); background: var(--bg-alt); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); padding: 14px 16px; }
-.remote-modal h2 { margin: 0 0 10px; font-size: 15px; }
-.remote-choice-group { border: none; margin: 0 0 8px; padding: 0; }
-.remote-choice-group legend { font-weight: 600; padding: 0; }
-.remote-choice { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; }
-.remote-choice small { color: var(--fg-dim); display: block; }
-.remote-project-list { margin-left: 22px; display: flex; flex-direction: column; }
-.remote-qr-wrap { display: flex; gap: 14px; align-items: center; margin: 10px 0; }
-.remote-qr { width: 180px; height: 180px; border-radius: 4px; flex: none; }
-.remote-code { font: 600 26px/1.1 ui-monospace, Menlo, monospace; letter-spacing: 0.08em; }
-.remote-countdown { font: 13px ui-monospace, Menlo, monospace; color: var(--fg-dim); margin-top: 4px; }
-.remote-waiting { margin-top: 8px; }
-.remote-safari { margin-top: 10px; font-size: 12px; font-weight: 600; }
-.remote-url-row { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
-.remote-url-row code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; background: var(--bg); padding: 2px 6px; border-radius: 3px; border: 1px solid var(--border); }
-.remote-modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.remote-result { text-align: center; padding: 18px 0 6px; }
-.remote-result .big { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-.remote-result.ok .big { color: var(--fq-success); }
-.remote-result.expired .big { color: var(--warn); }
-.offscreen { position: fixed; left: -9999px; top: 0; }
 
 /* KAI-116 (M19): the canvas panel. The stage is where the core places the
    preview child webview; the side column holds the conversation and actions. */
-.cv-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--fq-text); container: canvas / inline-size; }
-/* KAI-304 / KAI-334: one compact toolbar row above the mockup. Smaller controls fit on 1 line
-   at normal widths and wrap cleanly to at most 2 lines in narrow panes. */
-.cv-toolbar, .cv-edit-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 3px 5px; padding: 3px 6px; border-bottom: 1px solid var(--fq-border); background: var(--fq-surface); font-size: 11px; }
-.cv-toolbar button, .cv-edit-bar button { flex: none; white-space: nowrap; height: 22px; padding: 0 6px; font-size: 11px; line-height: 20px; }
-.cv-edit-bar .wb-segmented button { height: 20px; padding: 0 6px; font-size: 11px; line-height: 18px; }
-.cv-edit-tools { display: inline-flex; flex: none; align-items: center; gap: 3px; }
-.cv-note-input { flex: 1 1 90px; min-width: 72px; max-width: 240px; height: 22px; padding: 0 6px; font-size: 11px; box-sizing: border-box; }
-.cv-busy { flex: none; font-size: 11px; }
-.cv-meta-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 3px 8px; border-bottom: 1px solid var(--fq-border); background: var(--fq-surface); font-size: 11px; }
-.cv-meta-bar > .cv-edits[open], .cv-meta-bar > .cv-error, .cv-meta-bar > .cv-browser-url { flex: 1 1 100%; margin: 0; }
-.cv-viewport { display: inline-flex; flex: none; align-items: center; gap: 2px; }
-.cv-viewport button[aria-pressed="true"], .cv-edit-bar button[aria-pressed="true"] { border-color: var(--fq-accent); color: var(--fq-accent); }
-.cv-viewport input { width: 46px; height: 22px; padding: 0 4px; font-size: 11px; }
-.cv-presence-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-left: auto; background: var(--fq-text-muted); }
-.cv-presence-dot.listening, .cv-presence-dot.typing, .cv-presence-dot.thinking { background: var(--fq-success); }
-.cv-presence-dot.queued { background: var(--fq-warning); }
+.cv-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--color-text); container: canvas / inline-size; }
+/* KAI-304, KAI-334: one compact toolbar above the mockup. A narrower pane wraps it between controls, never inside one. */
+.cv-toolbar, .cv-edit-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
+.cv-toolbar button, .cv-edit-bar button { flex: none; white-space: nowrap; }
+.cv-edit-tools { display: inline-flex; flex: none; align-items: center; }
+.cv-toolbar > .ui-input { flex: 1 1 96px; min-width: 72px; max-width: 320px; }
+.cv-viewport { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); }
+.cv-viewport button[aria-pressed="true"], .cv-edit-bar button[aria-pressed="true"] { border-color: var(--color-accent-ring); color: var(--color-accent-text); }
+.cv-viewport input { width: 56px; }
+/* Room for its dot at least: a longer message is cut short, and never adds a row that moves the mockup. */
+.cv-presence { flex: 1 1 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: var(--text-sm); color: var(--color-text-muted); }
 /* KAI-119: Open in browser and its address row. */
-.cv-browser-url { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--fq-border); background: var(--fq-accent-soft); font-size: 12px; flex-wrap: wrap; }
-.cv-browser-url input { flex: 1; min-width: 160px; font-family: var(--fq-mono); font-size: 12px; }
-.cv-status { font-size: 12px; color: var(--fq-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.cv-browser-url { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-2-5); border-bottom: 1px solid var(--color-border); background: var(--color-accent-soft); font-size: var(--text-sm); flex-wrap: wrap; }
+.cv-browser-url input { flex: 1; min-width: 160px; font-family: var(--font-mono); font-size: var(--text-sm); }
+.cv-status { font-size: var(--text-sm); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .cv-body { flex: 1; min-height: 0; display: flex; }
-.cv-stage { flex: 1; min-width: 0; position: relative; background: var(--fq-surface-sunken); overflow: auto; display: flex; justify-content: center; align-items: flex-start; }
-.cv-stage iframe { border: 0; background: #fff; max-width: 100%; }
-.cv-edits { font-size: 12px; color: var(--fq-text-muted); }
-.cv-edits ul { margin: 4px 0 0; padding-left: 16px; max-height: 120px; overflow-y: auto; }
-.cv-actions { display: inline-flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 3px; }
-.cv-error { color: var(--fq-danger); font-size: 12px; }
-.cv-empty { margin: 24px; padding: 20px; border: 1px dashed var(--fq-border); border-radius: var(--fq-radius); color: var(--fq-text-muted); background: var(--fq-surface); }
-.cv-empty h3 { margin: 0 0 6px; color: var(--fq-text); font-size: 15px; }
+.cv-stage { flex: 1; min-width: 0; position: relative; background: var(--color-sunken); overflow: auto; display: flex; justify-content: center; align-items: flex-start; }
+.cv-stage iframe { border: 0; background: var(--color-paper); max-width: 100%; }
+.cv-edits { font-size: var(--text-sm); color: var(--color-text-muted); }
+.cv-edits ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); max-height: 120px; overflow-y: auto; }
+.cv-actions { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
+.cv-error { color: var(--color-danger); font-size: var(--text-sm); }
+.cv-empty { margin: var(--space-6); padding: var(--space-5); border: 1px dashed var(--color-border); border-radius: var(--radius-md); color: var(--color-text-muted); background: var(--color-surface); }
+.cv-empty h3 { margin: 0 0 var(--space-1-5); color: var(--color-text); font-size: var(--text-md); }
 
-/* The work-mode tab's notification count (Prototype's canvases waiting on the user). */
-.wb-mode-badge {
-  display: inline-block; min-width: 16px; margin-left: 6px; padding: 0 4px;
-  border-radius: 8px; background: var(--fq-danger, #d33); color: #fff;
-  font-size: 11px; line-height: 16px; text-align: center;
-}
-
-/* KAI-304: Show/Hide worktree, before the tabs of Prototype's leftmost group. */
-.wb-worktree-toggle {
-  display: inline-flex; align-items: center; gap: 5px; height: 22px; margin: 4px 6px; padding: 0 8px;
-  border-radius: var(--fq-radius-sm); background: var(--fq-surface-2); border-color: var(--fq-border);
-  color: var(--fq-text); font-size: 12px; white-space: nowrap;
-}
-.wb-worktree-toggle:hover { background: var(--fq-surface-hover); }
-.wb-worktree-toggle:focus-visible { outline: 2px solid var(--fq-accent); outline-offset: 1px; }
-
-/* Marks an experimental toolbar entry (the Process button). */
-.wb-experimental { margin-left: 5px; padding: 1px 5px; border-radius: var(--fq-radius-pill); font-size: 9px; font-weight: 600; color: var(--fq-text-muted); background: var(--fq-surface-2); }
+/* KAI-304: Show or Hide worktree, before the tabs of Prototype's leftmost group. */
+.wb-worktree-toggle { margin-inline: var(--space-1-5); }
 
 /* The canvas panel's prototype queue: one named, clickable row per canvas file. */
-.cv-queue { width: 210px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--fq-border); }
-.cv-queue-head { display: flex; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--fq-border); font-weight: 600; font-size: 12px; }
-.cv-count { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--fq-danger, #d33); color: #fff; font-size: 11px; line-height: 16px; text-align: center; }
+.cv-queue { width: 210px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--color-border); }
+.cv-queue-head { display: flex; align-items: center; gap: var(--space-1-5); padding: var(--space-2); border-bottom: 1px solid var(--color-border); font-weight: var(--weight-semibold); font-size: var(--text-sm); }
 .cv-queue-list { flex: 1; min-height: 0; overflow-y: auto; }
-.cv-queue-row { display: grid; grid-template-columns: 8px 1fr; grid-template-areas: "dot name" "dot file"; align-items: center; column-gap: 6px; width: 100%; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--fq-border); background: transparent; text-align: left; font-size: 12px; color: var(--fq-text); }
-.cv-queue-row.on { background: var(--fq-accent-soft); }
-.cv-dot { grid-area: dot; width: 8px; height: 8px; border-radius: 50%; background: var(--fq-text-muted); }
-.cv-dot.listening, .cv-dot.typing, .cv-dot.thinking { background: var(--fq-success); }
-.cv-dot.queued { background: var(--fq-warning); }
-.cv-dot.ended { background: var(--fq-border); }
-.cv-queue-name { grid-area: name; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cv-queue-file { grid-area: file; color: var(--fq-text-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cv-ended-stage { display: flex; align-items: center; justify-content: center; height: 100%; padding: 24px; color: var(--fq-text-muted); text-align: center; }
+.cv-queue-row { display: grid; grid-template-columns: 8px 1fr; grid-template-areas: "dot name" "dot file"; align-items: center; column-gap: var(--space-1-5); width: 100%; padding: var(--space-1-5) var(--space-2); border: 0; border-bottom: 1px solid var(--color-border); background: transparent; text-align: left; font-size: var(--text-sm); color: var(--color-text); }
+.cv-queue-row.on { background: var(--color-accent-soft); }
+.cv-dot { grid-area: dot; }
+.cv-queue-name { grid-area: name; font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-queue-file { grid-area: file; color: var(--color-text-muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-ended-stage { display: flex; align-items: center; justify-content: center; height: 100%; padding: var(--space-6); color: var(--color-text-muted); text-align: center; }
 
 /* The stage keeps the center, down to the bottom edge; the terminal holds the right. */
 .cv-center { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-/* The note and Save and Finish live on the single .cv-toolbar line above the stage. */
-.cv-side { width: 320px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--fq-border); }
+/* What the toolbar's work left to read: the edits not yet sent, and an error. */
+.cv-meta-bar { display: flex; flex: none; flex-direction: column; gap: var(--space-1); padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--color-border); }
+.cv-meta-bar > .cv-error { margin: 0; }
+.cv-side { width: 320px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--color-border); }
 .cv-agent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.cv-agent-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--fq-border); font-size: 12px; }
-.cv-agent-label { flex: none; color: var(--fq-text-muted); }
+.cv-agent-head { display: flex; align-items: center; gap: var(--space-1-5); padding: var(--space-1-5) var(--space-2); border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); }
+.cv-agent-label { flex: none; color: var(--color-text-muted); }
 .cv-agent-head select { min-width: 0; }
-.cv-agent-name { font-weight: 600; }
-.cv-agent-note { padding: 6px 8px; font-size: 12px; border-bottom: 1px solid var(--fq-border); }
-.cv-agent-note .fq-new-agent { margin-top: 6px; }
+.cv-agent-name { font-weight: var(--weight-semibold); }
+.cv-agent-note { padding: var(--space-1-5) var(--space-2); font-size: var(--text-sm); border-bottom: 1px solid var(--color-border); }
+.cv-agent-note .fq-new-agent { margin-top: var(--space-1-5); }
 .cv-agent-term { flex: 1; min-height: 0; display: flex; }
 .cv-agent-term .pane { flex: 1; min-height: 0; }
-.cv-agent-empty { padding: 12px; font-size: 13px; }
+.cv-agent-empty { padding: var(--space-3); font-size: var(--text-base); }
 
 /* KAI-304: a narrower panel gives the stage its room first: slimmer columns, then the prototypes as
    a row on top, then the agent under the stage. The mode and edit buttons stay in view throughout. */
@@ -422,27 +296,38 @@ button.danger { border-color: var(--bad); }
   .cv-toolbar, .cv-edit-bar { flex-wrap: wrap; }
   .cv-edit-bar .cv-status { display: none; }
   .cv-body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 250px; }
-  .cv-queue { grid-column: 1 / -1; width: auto; min-width: 0; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--fq-border); }
+  .cv-queue { grid-column: 1 / -1; width: auto; min-width: 0; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--color-border); }
   .cv-queue-head { border-bottom: 0; }
   .cv-queue-list { display: flex; min-width: 0; overflow-x: auto; overflow-y: hidden; }
-  .cv-queue-row { flex: 0 0 170px; border-bottom: 0; border-left: 1px solid var(--fq-border); }
+  .cv-queue-row { flex: 0 0 170px; border-bottom: 0; border-left: 1px solid var(--color-border); }
   .cv-side { width: auto; }
 }
 @container canvas (max-width: 520px) {
   .cv-body { grid-template: auto minmax(160px, 1.2fr) minmax(0, 1fr) / minmax(0, 1fr); }
-  .cv-side { border-left: 0; border-top: 1px solid var(--fq-border); }
+  .cv-side { border-left: 0; border-top: 1px solid var(--color-border); }
 }
 
 /* Prototype selection tools sit above the agent without hiding its terminal. */
-.cv-inspector { flex: none; max-height: 48%; overflow: auto; padding: 10px; border-bottom: 1px solid var(--fq-border); font-size: 12px; }
-.cv-inspector-title { font-weight: 600; margin-bottom: 8px; overflow-wrap: anywhere; }
-.cv-inspector p { line-height: 1.5; margin: 0 0 8px; }
+.cv-inspector { flex: none; max-height: 48%; overflow: auto; padding: var(--space-2-5); border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); }
+.cv-inspector-title { font-weight: var(--weight-semibold); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
+.cv-inspector p { line-height: 1.5; margin: 0 0 var(--space-2); }
 .cv-inspector fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-.cv-inspector-actions, .cv-breadcrumb { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
-.cv-inspector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
-.cv-inspector-grid label { display: flex; flex-direction: column; gap: 3px; }
-.cv-inspector input, .cv-inspector select { min-width: 0; width: 100%; box-sizing: border-box; }
-.cv-inspector input[type="color"] { height: 28px; padding: 2px; }
-.cv-style-row { display: flex; align-items: center; gap: 4px; margin-top: 5px; }
+.cv-inspector-actions, .cv-breadcrumb { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-2); }
+.cv-inspector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-bottom: var(--space-2); }
+.cv-inspector-grid label { display: flex; flex-direction: column; gap: var(--space-1); }
+.cv-inspector input, .cv-inspector [data-slot="select"] { min-width: 0; width: 100%; box-sizing: border-box; }
+.cv-inspector input[type="color"] { height: 28px; padding: var(--space-0-5); }
+.cv-style-row { display: flex; align-items: center; gap: var(--space-1); margin-top: var(--space-1-5); }
 .cv-style-row span { min-width: 90px; }
-.m-prototype .cv-inspector { max-height: none; border: 1px solid var(--fq-border); border-radius: 8px; }
+.m-prototype .cv-inspector { max-height: none; border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
+
+/* In a narrow pane the ⋯ menu shares the title's row and the actions take the row below, so
+   Play, Resume and Relaunch keep the whole width instead of the ⋯ wrapping onto a row of its own. */
+.header-top > [data-slot="menu-trigger"] { flex: none; }
+@container agent-header (max-width: 420px) {
+  .header-title { flex: 1 1 0; order: 0; }
+  /* On the title's first line, not centered on a title that wraps; the negative margins center the
+     button on that line's box. */
+  .header-top > [data-slot="menu-trigger"] { order: 1; align-self: flex-start; margin-block: calc((1lh - var(--control-sm)) / 2); }
+  .header-actions { order: 2; flex-basis: 100%; }
+}

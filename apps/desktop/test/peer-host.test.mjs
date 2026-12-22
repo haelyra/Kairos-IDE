@@ -39,11 +39,11 @@ test("the badge says 'on MacBook' while connected and 'MacBook offline, last see
 test("AgentRow shows the host badge and the owner's last state, never 'status unknown' or a live pill", () => {
   const render = (agent, extra = {}) => renderToStaticMarkup(createElement(AgentRow, { bridge: new FakeBridge(), agent, selected: false, onOpen() {}, ...extra }));
   const online = render(mirrored());
-  assert.match(online, /fq-host-badge[^"]*"[^>]*>on MacBook</);
+  assert.match(online, /fq-host-badge[^"]*"[^>]*>on\u00a0<span class="fq-host-name">MacBook<\/span></);
   assert.match(online, /running, 2 min ago \(MacBook\)/);
   assert.doesNotMatch(online, /status unknown/);
   const offline = render(mirrored({ online: false, last_seen: iso(30) }), { compact: true });
-  assert.match(offline, /fq-host-badge offline[^>]*>MacBook offline</);
+  assert.match(offline, /fq-host-badge offline[^>]*><span class="fq-host-name">MacBook<\/span>\u00a0offline</);
   const own = render(agentView());
   assert.doesNotMatch(own, /fq-host-badge/, "this Mac's rows are unchanged");
 });

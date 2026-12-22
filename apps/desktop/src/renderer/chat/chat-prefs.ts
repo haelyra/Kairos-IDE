@@ -3,6 +3,7 @@
 // view-prefs.ts pattern: a lost or malformed value reads as the defaults, storage errors never throw.
 // Another window's change arrives through the storage event.
 import { useSyncExternalStore } from "react";
+import { browserStorage } from "../storage.js";
 
 export type AgentView = "terminal" | "chat";
 export type ChatFont = "system" | "arial" | "serif";
@@ -78,10 +79,6 @@ export class ChatPrefsStore {
   refresh(): void {
     this.#set(parseChatPrefs(this.#read()));
   }
-}
-
-function browserStorage(): Storage | null {
-  try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
 }
 
 export const chatPrefs = new ChatPrefsStore(browserStorage());

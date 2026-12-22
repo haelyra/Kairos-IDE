@@ -1,147 +1,140 @@
-/* KAI-127: Focus Queue's Settings page (QueueSettingsView.swift). It covers the workbench like the
-   Remote access sheet: a header card, a tab bar card, and a scrolling column of section cards.
-   Lane 1 owns this file; Lane 2 puts tab-specific rules in its own sections/*.css. Every color is
-   an --fq-* token, so light and dark follow theme/tokens.css. */
+/* KAI-127: the Settings page (SettingsPage.tsx) and the layouts of settings/primitives.tsx. It covers
+   the workbench: a header with the tabs under it, then one scrolling column of sections. Sections are
+   separated by a rule, not boxed. Layout only; controls are design-system components. */
 .settings-page, .analytics-page {
-  position: absolute; inset: 0; z-index: 20;
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 12px 16px 0;
-  background: var(--fq-bg);
-  color: var(--fq-text);
-  font: var(--fq-font-size)/1.4 var(--fq-font);
+  position: absolute; inset: 0; z-index: var(--z-sheet);
+  display: flex; flex-direction: column;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: var(--text-base)/var(--leading-normal) var(--font-sans);
 }
-.settings-header {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 14px;
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-card);
-}
-.settings-header h1 { margin: 0; font-size: 21px; font-weight: 700; }
 .settings-page:focus { outline: none; }
-.settings-status.error { color: var(--fq-danger); }
-.settings-status { flex: 1; min-width: 0; font-size: 12px; color: var(--fq-text-muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-app { font-size: 12px; font-weight: 600; color: var(--fq-text-muted); }
-.settings-back {
-  width: 32px; height: 32px; display: grid; place-items: center;
-  font: 700 20px/1 var(--fq-font); color: var(--fq-text);
-  background: transparent; border: none; border-radius: var(--fq-radius-sm); cursor: pointer;
-}
-.settings-back:hover { background: var(--fq-surface-hover); }
 
-.settings-tabs {
-  display: flex; gap: 4px; padding: 5px;
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-card);
-}
-.settings-tabs button {
-  flex: 1; min-width: 0; padding: 7px 4px;
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
-  font: 600 11px/1.2 var(--fq-font); color: var(--fq-text-muted);
-  background: transparent; border: none; border-radius: var(--fq-radius); cursor: pointer;
-}
-.settings-tabs button.on { color: var(--fq-accent-text); background: var(--fq-accent-soft); }
-.settings-tabs button:focus-visible, .settings-back:focus-visible { outline: none; box-shadow: var(--fq-focus-ring); }
-.settings-tab-icon { width: 16px; height: 16px; }
-.settings-tabs span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.settings-tabs button:not(.on):hover { background: var(--fq-surface-hover); }
+/* The back chevron and the tab labels line up with the 720 px column's text, so the page has one
+   left edge: the inset is the column's, less the 8 px padding inside a tab or icon button. The
+   tabs' rule still spans the window. */
+/* The one width of a settings dropdown: it holds the longest option, "Dangerously skip permissions (default)". */
+.settings-page { --settings-control-width: 320px; }
+.settings-page { --settings-inset: max(var(--space-2), calc((100% - 720px) / 2 + var(--space-5) - var(--space-2))); }
+.settings-page { --page-header-inset: var(--settings-inset); }
+.settings-status { flex: 0 1 auto; min-width: 0; font-size: var(--text-sm); color: var(--color-text-muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-status.error { color: var(--color-danger); }
+/* A settings file that cannot be read or changed: a warning in the column, under the tabs. */
+.settings-warning { margin: var(--space-3) var(--settings-inset) 0; }
+/* ui.css keeps page-header children at full width; a long save error must shrink to its ellipsis. */
+.ui-page-header > .settings-status { flex-shrink: 1; }
 
-.settings-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
-.settings-column { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; padding: 2px; }
+.settings-tabs { padding: 0 var(--settings-inset) var(--space-2); border-bottom: 1px solid var(--color-border); }
+/* KAI-306: the tabs and their panel, under the header and the line that names another device. */
+.settings-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.settings-page > .settings-whose { padding: 0 calc(var(--settings-inset) + var(--space-2)) var(--space-2); }
 
-.settings-card {
-  display: flex; flex-direction: column; gap: 11px;
-  padding: 16px;
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-card);
-}
-.settings-card-title { display: flex; align-items: center; gap: 8px; }
-.settings-card-title h3 { margin: 0; font-size: 16px; font-weight: 700; }
-.settings-card-detail { margin: 0; font-size: 13px; color: var(--fq-text-muted); }
-.settings-card-body { display: flex; flex-direction: column; gap: 10px; }
-.settings-badge {
-  padding: 2px 7px; border-radius: var(--fq-radius-pill);
-  font-size: 10px; font-weight: 600; color: var(--fq-text-muted); background: var(--fq-surface-2);
-}
-.settings-group-heading {
-  margin: 6px 4px 0; font-size: 11px; font-weight: 700; letter-spacing: 0.7px;
-  text-transform: uppercase; color: var(--fq-text-muted);
-}
-.settings-caption { display: block; font-size: 11.5px; color: var(--fq-text-muted); }
-.settings-caption.warning { color: var(--fq-warning); }
-.settings-toggle { display: flex; flex-direction: column; gap: 3px; }
-.settings-toggle label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.settings-row-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.settings-row-control { flex: none; display: flex; align-items: center; gap: 8px; }
-.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.settings-column { container: settings / inline-size; display: flex; flex-direction: column; max-width: 720px; margin: 0 auto; padding: var(--space-2) var(--space-5) var(--space-10); }
 
-/* Form controls on the page match the New Task sheet's. */
-.settings-page select, .settings-page input[type="text"], .settings-page input[type="number"], .settings-page input[type="time"], .settings-page textarea {
-  font: inherit; color: var(--fq-text);
-  background: var(--fq-surface-sunken); border: 1px solid var(--fq-border-strong); border-radius: var(--fq-radius-sm);
-  padding: 5px 8px;
-}
-.settings-page button:not(.settings-back):not(.settings-tabs button):not(.fq-segmented button):not(.bg-option):not(.hl-swatch):not(.settings-cleaner-open):not(.settings-order-grip) {
-  font: inherit; color: var(--fq-text); cursor: pointer;
-  padding: 5px 12px; background: var(--fq-surface-2); border: 1px solid var(--fq-border-strong); border-radius: var(--fq-radius-sm);
-}
-.settings-page button.primary { background: var(--fq-accent); color: var(--fq-on-accent); border-color: transparent; }
-.settings-page button:disabled { opacity: 0.5; cursor: default; }
-.settings-segmented { max-width: 420px; }
+/* A section: title, one line of detail, controls. A rule above every section but the first. */
+.settings-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5) 0; border-top: 1px solid var(--color-border); }
+.settings-column > .settings-card:first-child, .settings-group-heading + .settings-card, .settings-group-intro + .settings-card { border-top: none; padding-top: var(--space-2); }
+.settings-card-title { display: flex; align-items: center; gap: var(--space-2); }
+.settings-card-title h3 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.settings-card-detail { margin: calc(-1 * var(--space-2)) 0 0; max-width: 64ch; font-size: var(--text-sm); color: var(--color-text-muted); }
+.settings-card-body { display: flex; flex-direction: column; gap: var(--space-3); }
+/* A group's heading labels the sections under it (About › Updates, Version, Diagnostics), so it is a
+   quiet label above them rather than a bigger title that would compete with the first section's. */
+.settings-group-heading { margin: var(--space-6) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--color-border); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-muted); }
+.settings-column > .settings-group-heading:first-child { margin-top: 0; padding-top: var(--space-2); border-top: none; }
+.settings-group-intro { margin: var(--space-1) 0 0; max-width: 64ch; font-size: var(--text-sm); color: var(--color-text-muted); }
 
-.settings-prompt-reader { margin: 8px 0 16px; padding: 16px; border: 1px solid var(--fq-border); border-radius: 6px; overflow-wrap: anywhere; background: var(--fq-surface-sunken); }
-.settings-prompt-reader pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.settings-prompt-guideline { margin-top: 16px; }
-.settings-prompt-guideline > summary { cursor: pointer; font-weight: 600; }
+/* The phone's synced Appearance cards (AppearanceTab.tsx): the fieldset only disables them, so it adds no box. */
+.settings-fieldset { display: contents; }
 
-/* Lane 1: Agent Configs and Harness Configs. */
-.settings-group-intro { margin: -6px 4px 0; font-size: 12px; color: var(--fq-text-muted); }
-.settings-mono { font-family: var(--fq-mono); font-size: 11.5px; }
-.settings-contract-state.success { color: var(--fq-success); }
-.settings-contract-state.warning { color: var(--fq-warning); }
-.settings-contract-state.accent { color: var(--fq-accent-text); }
-.settings-core-models { display: flex; flex-direction: column; gap: 4px; }
-.settings-core-provider { font-size: 12px; font-weight: 600; }
-.settings-core-pickers { display: flex; flex-wrap: wrap; gap: 8px; }
-.settings-core-pickers select { min-width: 0; flex: 1 1 200px; max-width: 320px; }
-.settings-core-pickers select.settings-effort { flex: 0 1 130px; }
-.settings-row-control select { max-width: 300px; }
+.settings-caption { display: block; max-width: 64ch; font-size: var(--text-sm); color: var(--color-text-muted); }
+.settings-caption.warning { color: var(--color-warning); }
 
-/* KAI-295: the task cleaner's report: a question per row with Archive, Complete and Keep, then what was archived. */
-.settings-cleaner-group { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--fq-border); }
-.settings-cleaner-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.settings-cleaner-head, .settings-cleaner-group > summary { font-size: 12px; font-weight: 600; }
+/* KAI-295: the task cleaner's report: a question per row with Archive, Complete and Keep, then what was completed and archived. */
+.settings-cleaner-group { display: flex; flex-direction: column; gap: var(--space-1); }
+.settings-cleaner-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--control-sm); }
+.settings-cleaner-head, .settings-cleaner-group > summary { font-weight: var(--weight-semibold); }
 .settings-cleaner-list { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; }
-.settings-cleaner-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
-.settings-cleaner-item + .settings-cleaner-item { border-top: 1px solid var(--fq-border); }
-.settings-cleaner-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.settings-cleaner-text small { font-size: 11.5px; color: var(--fq-text-muted); }
-.settings-cleaner-actions { flex: none; display: flex; gap: 6px; }
-button.settings-cleaner-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-button.settings-cleaner-open:hover { text-decoration: underline; }
-.settings-toggle input[role="switch"] { accent-color: var(--fq-accent); }
-/* The walkthrough's sign-in rows (SignInRows) inside a card. */
-.settings-sign-in .tour-account { background: var(--fq-surface-sunken); }
-.settings-sign-in .tour-account-text b { font-size: 13px; }
-.settings-sign-in .tour-account-text span { font-size: 12px; }
-.settings-sign-in .tour-accounts-foot { font-size: 11.5px; color: var(--fq-text-muted); }
-.settings-sign-in .tour-accounts-foot button.tour-skip { padding: 3px 10px; }
+.settings-cleaner-item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; }
+.settings-cleaner-item + .settings-cleaner-item { border-top: 1px solid var(--color-border); }
+.settings-cleaner-text { display: flex; flex-direction: column; gap: var(--space-0-5); min-width: 0; overflow-wrap: anywhere; }
+.settings-cleaner-text small { font-size: var(--text-sm); color: var(--color-text-muted); }
+.settings-cleaner-actions { flex: none; display: flex; gap: var(--space-1); }
+/* A task's key and title show it in the sidebar: a link in the text's own color, wrapping like the text. */
+.settings-cleaner-text .settings-cleaner-open.ui-button-link { justify-content: flex-start; color: var(--color-text); text-align: left; }
+.settings-cleaner-open .ui-button-label { white-space: normal; overflow-wrap: anywhere; }
+
+/* A row: label and caption on the left, the control on the right. SettingField lays out a Field the same way. */
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.settings-row-label { display: flex; flex-direction: column; gap: var(--space-0-5); min-width: 0; }
+.settings-row-control { flex: none; display: flex; align-items: center; gap: var(--space-2); }
+[data-slot="field"].settings-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-4); row-gap: var(--space-0-5); }
+.settings-field > label { grid-column: 1; font-size: var(--text-base); font-weight: var(--weight-regular); }
+.settings-field > div:not([data-slot]) { grid-column: 1; max-width: 64ch; }
+.settings-field > [data-slot] { grid-column: 2; grid-row: 1 / span 2; width: auto; min-width: 160px; max-width: var(--settings-control-width); }
+.settings-field:not(:has(> div)) > [data-slot] { grid-row: 1; }
+/* A switch sits at the right edge with the other controls; its label and description take the left. */
+:is(.settings-page, .m-settings) [data-slot="switch"] { flex-direction: row-reverse; justify-content: space-between; gap: var(--space-4); }
+/* Dropdowns in a list of rows share one width, so the control column has one left edge. */
+.settings-field > [data-slot="select"], .settings-row-control > [data-slot="select"] { width: var(--settings-control-width); min-width: 0; }
+/* A value with nothing to choose, in place of the dropdown and in line with its text. */
+.settings-field > [data-slot="value"] { width: var(--settings-control-width); padding-inline: var(--space-2-5); }
+/* No room for two columns: the control goes under its text, instead of squeezing it to a word a line. */
+@container settings (max-width: 520px) {
+  [data-slot="field"].settings-field { grid-template-columns: minmax(0, 1fr); }
+  .settings-field > [data-slot], .settings-field:not(:has(> div)) > [data-slot] { grid-column: 1; grid-row: auto; justify-self: start; }
+  .settings-field > [data-slot="value"] { padding-inline: 0; }
+  .settings-row { flex-wrap: wrap; }
+}
+.settings-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.settings-mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+
+/* Controls in Settings screens from other folders that are not yet design-system components
+   (anything outside a [data-slot] element). :where() keeps the specificity at zero. */
+:where(.settings-page) :where(select, input[type="text"], input[type="number"], input[type="time"], textarea):not([data-slot]) {
+  font: inherit; color: var(--color-text);
+  background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
+  padding: var(--space-1-5) var(--space-2);
+}
+:where(.settings-page) :where(button:not([data-slot], [data-slot] *, .hl-swatch)) {
+  font: inherit; color: var(--color-text); cursor: pointer;
+  padding: var(--space-1-5) var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
+}
+:where(.settings-page) :where(button:not([data-slot]):disabled) { opacity: var(--opacity-disabled); cursor: default; }
+
+/* Built-in agent prompts. */
+.settings-prompt-reader { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); overflow-wrap: anywhere; background: var(--color-sunken); }
+.settings-prompt-reader pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.settings-prompt-guideline { margin-top: var(--space-4); }
+
+/* Provider order (KAI-295): a ticked row drags by any part but its box, or moves with the arrow keys on its grip. */
+.settings-provider-order { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); isolation: isolate; }
+.settings-provider-order li { display: flex; align-items: flex-start; gap: var(--space-1); border-radius: var(--radius-md); }
+.settings-provider-order li > [data-slot="checkbox"] { flex: 1; }
+.settings-provider-order li:not(.off) { cursor: grab; }
+/* The grip centers on the provider name's line, not on the name and model together. */
+.settings-provider-order .settings-order-grip { flex: none; width: var(--control-sm); margin-top: calc((var(--text-base) * var(--leading-normal) - var(--control-sm)) / 2); color: var(--color-text-faint); cursor: inherit; touch-action: none; }
+.settings-provider-order li:hover .settings-order-grip { color: var(--color-text-muted); }
+.settings-provider-order.dragging, .settings-provider-order.dragging li { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.settings-provider-order.dragging li:not(.held) { transition: transform var(--duration-fast) var(--ease-out); }
+.settings-provider-order li.held { position: relative; z-index: var(--z-sticky); background: var(--color-sunken); box-shadow: 0 0 0 1px var(--color-border); }
+@media (prefers-reduced-motion: reduce) { .settings-provider-order.dragging li { transition: none; } }
 
 /* KAI-152: Task matching, the chosen strategy's prompt under the Task placement agent. */
-.settings-row-control input[type="range"] { width: 180px; accent-color: var(--fq-accent); }
-.settings-join-at { min-width: 4ch; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--fq-text-muted); }
-.settings-provider-order { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
-.settings-provider-order li { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 6px; }
-.settings-provider-order li:not(.off) { cursor: grab; }
-.settings-provider-order.dragging, .settings-provider-order.dragging li { cursor: grabbing; user-select: none; -webkit-user-select: none; }
-.settings-provider-order.dragging li:not(.held) { transition: transform 120ms ease; }
-.settings-provider-order li.held { position: relative; z-index: 1; background: var(--fq-surface-sunken); box-shadow: 0 0 0 1px var(--fq-border); }
-.settings-provider-order .settings-order-grip { flex: none; box-sizing: border-box; width: 20px; padding: 2px 0; border: 0; background: none; color: var(--fq-text-faint); font-size: 14px; line-height: 1; text-align: center; cursor: inherit; touch-action: none; }
-.settings-provider-order li:hover button.settings-order-grip { color: var(--fq-text-muted); }
-@media (prefers-reduced-motion: reduce) { .settings-provider-order.dragging li { transition: none !important; } }
-.settings-provider-order label { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: inherit; }
-.settings-provider-order small { color: var(--fq-text-muted); font-size: 11.5px; }
-.settings-provider-order .off span { color: var(--fq-text-muted); }
-.settings-matching { margin: 4px 0 12px; padding: 12px 14px; border: 1px solid var(--fq-border); border-radius: 6px; background: var(--fq-surface-sunken); }
-.settings-matching-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-.settings-matching-state { font-size: 11.5px; color: var(--fq-text-muted); }
-.settings-matching-state.edited { color: var(--fq-warning); }
-.settings-matching-rule { margin: 8px 0 6px; font-size: 12px; }
-.settings-matching-prompt { margin: 6px 0 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--fq-mono); font-size: 11.5px; }
+.settings-join-at { display: flex; align-items: center; gap: var(--space-2); }
+.settings-join-at input[type="range"] { width: 180px; }
+.settings-join-at output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+.settings-matching { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--color-sunken); }
+.settings-matching-head { display: flex; justify-content: space-between; gap: var(--space-3); align-items: baseline; }
+.settings-matching-state { font-size: var(--text-sm); color: var(--color-text-muted); }
+.settings-matching-state.edited { color: var(--color-warning); }
+.settings-matching-rule { margin: 0; font-size: var(--text-sm); }
+.settings-matching-prompt { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-sm); }
+
+/* App assistant: the auto-clear amount and unit side by side. */
+.settings-qchat-clear { display: flex; gap: var(--space-2); }
+.settings-qchat-clear > [data-slot="input"] { width: 72px; }
+
+/* A card the page scrolls to (the Updates pill opens Settings at Updates) keeps a little room above it. */
+.settings-card[id] { scroll-margin-top: var(--space-4); }

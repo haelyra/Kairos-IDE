@@ -5,6 +5,7 @@
 // window starts from it. It never polls (M16-C4): it reads when the app opens, when the window comes back,
 // and when a launch form opens.
 import { useEffect, useSyncExternalStore } from "react";
+import { readStoredJson, writeStored } from "./storage.js";
 
 export type ModelChoice = { label: string; model: string; efforts?: readonly string[] };
 export type LiveModels = Readonly<Record<string, readonly ModelChoice[]>>;
@@ -31,7 +32,7 @@ export function parseModelCatalog(body: unknown): LiveModels {
 
 function saved(): LiveModels {
   try {
-    const models = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "null") as Record<string, unknown> | null;
+    const models = readStoredJson(STORAGE_KEY) as Record<string, unknown> | null;
     return parseModelCatalog({ providers: Object.entries(models ?? {}).map(([provider, list]) => ({ provider, models: list })) });
   } catch { return {}; }
 }
@@ -49,7 +50,7 @@ export function liveModels(): LiveModels {
 export function setLiveModels(next: LiveModels | null): void {
   if (next !== null && JSON.stringify(next) === JSON.stringify(liveModels())) return;
   live = next;
-  if (next !== null) try { globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* per-device convenience only */ }
+  if (next !== null) writeStored(STORAGE_KEY, JSON.stringify(next));
   for (const listener of [...listeners]) listener();
 }
 

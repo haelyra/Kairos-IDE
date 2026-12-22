@@ -35,7 +35,7 @@ test("groups follow kind order, newest first inside a group", () => {
   assert.deepEqual(groups.map((g) => g.kind), ["document", "prototype", "evidence"]);
   assert.deepEqual(groups[2].items.map((a) => a.id), ["e2", "e1"]);
   assert.equal(shortHash(HASH), "abababababab");
-  assert.equal(provenance(art()), "agent 0190a8f2, 2026-12-02 10:00:00 UTC");
+  assert.equal(provenance(art()), "an agent, 2026-12-02 10:00:00 UTC", "never a bare short ID");
   assert.equal(provenance(art({ producer_kind: "user", producer_id: null })), "user, 2026-12-02 10:00:00 UTC");
 });
 
@@ -76,11 +76,14 @@ test("the list renders design docs, scope headings, doc roles, provenance and re
   const at = (text) => html.indexOf(text);
   assert.ok(at("Design docs") < at("Module m7 · Library") && at("Module m7 · Library") < at("Project-wide") && at("Project-wide") < at("Links"), html);
   assert.match(html, /docs\/modules\/m7-library\.md/);
-  assert.match(html, /lib-chip">architecture/);
-  assert.match(html, /lib-chip warn">redacted/);
-  assert.match(html, /lib-chip">this task/);
+  const badge = (text) => new RegExp(`data-slot="badge"[^>]*>${text}</span>`);
+  assert.match(html, badge("architecture"));
+  assert.match(html, badge("redacted"));
+  assert.match(html, /data-slot="badge" data-tone="warning"[^>]*>redacted<\/span>/, "a redacted file keeps its warning tone");
+  assert.match(html, /data-slot="badge" data-tone="neutral"[^>]*>architecture<\/span>/, "a document role stays neutral");
+  assert.match(html, badge("this task"));
   assert.equal((html.match(/this task/g) ?? []).length, 1, "only the task's own commit carries the chip");
-  assert.match(html, /PR 9<span class="lib-chip">project<\/span>/);
+  assert.match(html, /PR 9<span data-slot="badge"[^>]*>project<\/span>/);
   assert.match(html, /pull_request · https:\/\/example\.com\/pr\/9/);
   assert.match(html, /evidence · 2\.0 KB · abababababab · task/);
   assert.match(renderToStaticMarkup(createElement(LibraryList, { listing: listing([]), selected: null, onSelect: () => {} })), /Nothing in this library yet/);
@@ -100,7 +103,7 @@ test("previews: Markdown renders, images inline as data URLs, HTML shows as sour
   assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>/);
   const bad = renderToStaticMarkup(createElement(ArtifactPreview, { artifact: art(), verification: "mismatch", bytes: enc.encode("SHOULD NOT SHOW") }));
-  assert.match(bad, /role="alert">Hash mismatch/);
+  assert.match(bad, /data-tone="danger"[^>]*role="alert">[\s\S]*?<div class="ui-banner-text">Hash mismatch/);
   assert.doesNotMatch(bad, /SHOULD NOT SHOW/);
   assert.match(renderToStaticMarkup(createElement(ArtifactPreview, { artifact: art({ size: 5_000_000 }), verification: "ok", bytes: null })), /too large to preview/);
 });
@@ -167,4 +170,12 @@ test("the phone's Plans screen lists the same library rows, flagged the same way
   assert.match(html, /Project-wide/);
   const live = renderToStaticMarkup(createElement(PlansScreen, { plans: [], evidence: [], library: drafts.library, live: { bridge: new FakeBridge(), taskId: "t1" }, initialView: "library" }));
   assert.match(live, /Loading library/);
+});
+
+test("a real phone build (no draft data) offers only what the Plans screen reads live, with no draft notice", () => {
+  const html = renderToStaticMarkup(createElement(PlansScreen, { live: { bridge: new FakeBridge(), taskId: "t1" }, outputs: null }));
+  assert.match(html, /aria-label="Library or outputs"/);
+  assert.doesNotMatch(html, />Plan<|>Evidence</);
+  assert.doesNotMatch(html, /Draft ·|demo data/);
+  assert.match(html, /Loading library/, "it opens on Library");
 });

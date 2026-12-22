@@ -12,7 +12,6 @@ import { parseApprovalDialog } from "@kairos/domain/approval-dialog";
 import { joinRows, rowFromText } from "../dist/renderer/terminal-reflow.js";
 import { ChatSource, chatText, chatTranscript, dialogRow } from "../dist/renderer/terminal-chat.js";
 import { CHAT_FONTS, ChatPrefsStore, DEFAULT_CHAT_PREFS, chatStyle, parseChatPrefs } from "../dist/renderer/chat/chat-prefs.js";
-import { sendChat } from "../dist/renderer/chat/AgentTerminal.js";
 import { ChatView, ReplyBody } from "../dist/renderer/chat/ChatView.js";
 
 const lines = (texts, cols = 80) => joinRows(texts.map((t) => rowFromText(t)), cols);
@@ -206,17 +205,19 @@ test("Chat transcript flags unrecognized output after a prompt and ChatView rend
     transcript: unrecognized, agentName: "Antigravity", dialog: null, working: null,
     canSend: true, draft: "", onDraft() {}, onSend: () => null, onOption() {}, onStop() {}, onShowTerminal() {},
   }));
-  assert.match(html, /couldn&#x27;t be formatted for Chat/u);
-  assert.match(html, /View in Terminal/u);
+  assert.match(html, /data-slot="banner"[^>]*role="status"/u);
+  assert.match(html, /Antigravity&#x27;s last output can only be shown in Terminal\./u);
+  assert.match(html, /<button[^>]*>(?:<span[^>]*>)?Show terminal/u);
 
   const choiceHtml = renderToStaticMarkup(createElement(ChatView, {
     transcript: { entries: [], working: null }, agentName: "Claude", dialog: null,
     choice: { detail: ["This session is 3d 1h old."], options: ["Resume from summary", "Resume full session"], selected: 0, cancelable: true },
     working: null, canSend: true, draft: "", onDraft() {}, onSend: () => null, onOption() {}, onStop() {},
   }));
-  assert.match(choiceHtml, /Choose an option to continue/u);
-  assert.match(choiceHtml, /class="primary">1\. Resume from summary/u);
-  assert.match(choiceHtml, /Cancel \(Esc\)/u);
+  assert.match(choiceHtml, /Claude is asking you to choose/u);
+  assert.doesNotMatch(choiceHtml, /data-tone="warning"/u, "a choice is no permission request");
+  assert.match(choiceHtml, /<button[^>]*ui-button-primary[^>]*>(?:<span[^>]*>)?1\. Resume from summary/u);
+  assert.match(choiceHtml, /<button[^>]*>(?:<span[^>]*>)?Cancel</u);
 });
 
 test("an open permission dialog is cut from the text; the view shows it as a card (Claude and Codex)", () => {
@@ -287,24 +288,26 @@ test("Agent view prefs: Terminal by default, 1.5 spacing, clamped sizes, and mal
   assert.deepEqual(chatStyle({ ...DEFAULT_CHAT_PREFS, font: "arial", size: 16, leading: 1.75 }), { "--chat-font": CHAT_FONTS.arial.stack, "--chat-size": "16px", "--chat-leading": "1.75" });
 });
 
-test("ChatView: bubbles, reply text, the permission card, and a composer with no prompt marker and an up-arrow send", () => {
+test("ChatView: bubbles, reply text, the permission banner, and a composer with no prompt marker and an up-arrow send", () => {
   const t = chatTranscript(lines(CLAUDE), { inputRow: CLAUDE.indexOf("❯ "), fromStart: true });
   const dialog = parseApprovalDialog("claude", JSON.parse(readFileSync(new URL("../../../packages/domain/test/fixtures/approval-screens.json", import.meta.url), "utf8")).claude_42);
   const html = renderToStaticMarkup(createElement(ChatView, {
     transcript: t, agentName: "Claude", dialog, working: null, canSend: true, draft: "", onDraft() {}, onSend: () => null, onOption() {}, onStop() {},
   }));
   assert.match(html, /class="chat-user">Fix the build/u);
-  assert.match(html, /class="chat-who">.*Claude/u);
+  assert.match(html, /class="chat-agent"><span data-slot="visually-hidden" class="ui-visually-hidden">Claude:/u, "screen readers hear who speaks");
   assert.match(html, /<pre>┌/u);
   assert.match(html, /class="chat-li"><span class="chat-li-mark">1\.<\/span>/u);
-  assert.match(html, /The agent is asking for permission/u);
-  assert.match(html, /<button type="button" class="primary">1\. Yes<\/button>/u);
-  assert.match(html, /<textarea[^>]*placeholder="Message the agent"/u);
-  assert.match(html, /class="chat-send" disabled="" aria-label="Send"/u, "nothing typed: send is off");
+  assert.match(html, /Claude is asking for permission/u);
+  // The one-time yes is the default (primary); each answer carries the number the terminal prompt takes.
+  assert.match(html, /<button data-slot="button" data-variant="primary" data-size="sm" type="button" class="ui-button ui-button-primary ui-size-sm chat-ask-option"><span class="ui-button-label">1\. Yes<\/span><\/button>/u);
+  assert.match(html, /data-variant="secondary"[^>]*chat-ask-option"[^>]*><span class="ui-button-label">2\. /u);
+  assert.match(html, /<textarea[^>]*placeholder="Message Claude"/u);
+  assert.match(html, /<button[^>]*data-variant="primary"[^>]*aria-label="Send"[^>]*class="[^"]*chat-send"[^>]*aria-disabled="true"/u, "nothing typed: send is off, its name still shown on hover");
   assert.ok(!/[>❯›]\s*<\/span><textarea/u.test(html), "no prompt marker before the box");
   // While the agent works and nothing is typed, the button stops it.
   const working = renderToStaticMarkup(createElement(ChatView, { transcript: t, agentName: "Claude", dialog: null, working: "Cogitating…", canSend: true, draft: "", onDraft() {}, onSend: () => null, onOption() {}, onStop() {} }));
-  assert.match(working, /class="chat-send stop" aria-label="Stop the agent"/u);
+  assert.match(working, /<button[^>]*data-variant="secondary"[^>]*aria-label="Stop this turn"[^>]*class="[^"]*chat-send"/u);
   assert.match(working, /class="chat-working"/u);
 });
 
@@ -321,11 +324,11 @@ test("KAI-158: a read-only chat has no composer and its permission options are o
   const dialog = { detail: ["Run it?"], options: ["Yes", "No"], selected: 0, once: 0 };
   const reader = renderToStaticMarkup(createElement(ChatView, { ...base, dialog, composer: false }));
   assert.doesNotMatch(reader, /<textarea/);
-  assert.equal([...reader.matchAll(/<button[^>]* disabled=""[^>]*>\d\. /g)].length, 2);
+  assert.equal([...reader.matchAll(/class="[^"]*chat-ask-option"[^>]* disabled=""/g)].length, 2);
   const writer = renderToStaticMarkup(createElement(ChatView, { ...base, dialog: null, earlier: "offered", placeholder: "On the Mac: half a line" }));
-  assert.match(writer, /Show earlier messages<\/button>/);
+  assert.match(writer, /chat-earlier"><span class="ui-button-label">Show earlier messages</);
   assert.match(writer, /placeholder="On the Mac: half a line"/);
-  assert.match(renderToStaticMarkup(createElement(ChatView, { ...base, dialog: null, earlier: "loading" })), /<button[^>]*disabled=""[^>]*>Loading earlier messages…/);
+  assert.match(renderToStaticMarkup(createElement(ChatView, { ...base, dialog: null, earlier: "loading" })), /chat-earlier" disabled=""><span class="ui-button-label">Loading earlier messages…/);
   assert.doesNotMatch(renderToStaticMarkup(createElement(ChatView, { ...base, dialog: null })), /chat-earlier/);
 });
 
@@ -341,10 +344,3 @@ test("KAI-158: a reply that ends with a table keeps it, a last command with outp
   assert.deepEqual(said(chatTranscript(lines(codex), { inputRow: codex.length - 1 })), ["user: Run it?", "agent: On it."]);
 });
 
-test("KAI-158: a message that was sent is no error, so the composer clears", () => {
-  const typed = [];
-  assert.equal(sendChat({ sendMessage: (text, provider) => { typed.push([text, provider]); return null; } }, "hi", "claude"), null);
-  assert.deepEqual(typed, [["hi", "claude"]]);
-  assert.equal(sendChat({ sendMessage: () => "Not sent." }, "hi", "claude"), "Not sent.");
-  assert.match(sendChat(null, "hi", "claude"), /not connected/);
-});

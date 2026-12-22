@@ -6,39 +6,23 @@ import { remoteHost } from "@kairos/domain/host";
 import type { QueueAgent, QueueTask } from "../api/tasks.js";
 import { clockText, hostTagOf } from "../peer-host.js";
 import type { LaunchDevice } from "../queue/LaunchDevices.js";
+import { readStoredJson, writeStored } from "../storage.js";
+
 import { CLOSED_STATUSES, OPEN_STATUSES, isArchived, isOpenStatus, matchesSearch, sortTasks, statusLabel } from "../queue/queue-view.js";
 import type { GraphEdge, Orientation } from "./tree-layout.js";
 
 export type TaskMapView = "tree" | "board" | "grid" | "devices";
-export const TASK_MAP_VIEWS: readonly TaskMapView[] = ["tree", "board", "grid", "devices"];
-/** KAI-325: unified Process view tabs (Tree, Board, Grid, Schedule, Devices, Dev plan). */
+/** KAI-325: the Process page's tabs: the task map's views, the schedule, and the development plan. */
 export type ProcessViewTab = TaskMapView | "schedule" | "devplan";
 export const PROCESS_VIEWS: readonly ProcessViewTab[] = ["tree", "board", "grid", "schedule", "devices", "devplan"];
-/** @deprecated Rail map row removed in KAI-325; views live under Process. */
-export const RAIL_MAP_VIEWS: readonly TaskMapView[] = ["tree", "board", "grid"];
-/** Short tab labels. */
-export const TASK_MAP_LABELS: Record<TaskMapView, string> = { tree: "Tree", board: "Board", grid: "Grid", devices: "Devices" };
-export const TASK_MAP_TITLES: Record<TaskMapView, string> = { tree: "Dependency tree", board: "Kanban board", grid: "Grid list", devices: "Tasks by device" };
-export const TASK_MAP_HINTS: Record<TaskMapView, string> = {
+export const PROCESS_VIEW_LABELS: Record<ProcessViewTab, string> = { tree: "Tree", board: "Board", grid: "Grid", schedule: "Schedule", devices: "Devices", devplan: "Dev plan" };
+export const PROCESS_VIEW_HINTS: Record<ProcessViewTab, string> = {
   tree: "Dependency tree: tasks laid out by what they wait on",
   board: "Kanban board: tasks in status columns; drag a card to change its status",
   grid: "Grid list: every task as a card, grouped by status",
+  schedule: "Schedule: a timeline of scheduled launches, resumes, reports, and heavy builds",
   devices: "Tasks by device: one column for each Mac and cluster node, with the tasks whose agents work there",
-};
-export const PROCESS_VIEW_LABELS: Record<ProcessViewTab, string> = {
-  ...TASK_MAP_LABELS,
-  schedule: "Schedule",
-  devplan: "Dev plan",
-};
-export const PROCESS_VIEW_TITLES: Record<ProcessViewTab, string> = {
-  ...TASK_MAP_TITLES,
-  schedule: "Schedule",
-  devplan: "Dev plan",
-};
-export const PROCESS_VIEW_HINTS: Record<ProcessViewTab, string> = {
-  ...TASK_MAP_HINTS,
-  schedule: "Schedule: timeline of scheduled launches, resumes, reports, and heavy builds",
-  devplan: "Dev plan: development phases, steps, modules, steward, and agent contracts",
+  devplan: "Dev plan: the project's phases, steps, modules, and agent contracts",
 };
 
 /** Which tasks a view shows: open ones, or open and closed (closed ones dimmed). */
@@ -48,21 +32,17 @@ export type MapScope = "open" | "all";
 
 export type TaskMapPrefs = { scope: MapScope; orientation: Orientation };
 const PREFS_KEY = "kairos.taskmap.prefs";
-export const DEFAULT_PREFS: TaskMapPrefs = { scope: "all", orientation: "lr" };
 
 /** This device's last choices (a convenience: a lost value falls back to the defaults). */
 export function readPrefs(): TaskMapPrefs {
-  try {
-    const raw = globalThis.localStorage?.getItem(PREFS_KEY);
-    const value = raw == null ? {} : JSON.parse(raw) as Record<string, unknown>;
-    return {
-      scope: value["scope"] === "open" ? "open" : "all",
-      orientation: value["orientation"] === "tb" ? "tb" : "lr",
-    };
-  } catch { return DEFAULT_PREFS; }
+  const value = (readStoredJson(PREFS_KEY) ?? {}) as Record<string, unknown>;
+  return {
+    scope: value["scope"] === "open" ? "open" : "all",
+    orientation: value["orientation"] === "tb" ? "tb" : "lr",
+  };
 }
 export function savePrefs(prefs: TaskMapPrefs): void {
-  try { globalThis.localStorage?.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* a per-device convenience */ }
+  writeStored(PREFS_KEY, JSON.stringify(prefs));
 }
 
 // ----------------------------------------------------------------------- shared
@@ -324,16 +304,3 @@ export function deviceColumns(tasks: readonly QueueTask[], known: readonly Launc
     });
 }
 
-/** "3h ago"-style age of an RFC 3339 time against the local clock; "" when unknown. */
-export function ageText(iso: string | undefined | null, now: number): string {
-  if (iso == null || iso === "") return "";
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "";
-  const s = Math.max(0, Math.floor((now - at) / 1000));
-  if (s < 60) return "just now";
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}

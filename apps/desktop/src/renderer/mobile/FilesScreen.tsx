@@ -6,7 +6,9 @@
 import { useState } from "react";
 import { MarkdownView } from "../viewers/MarkdownView.js";
 import type { FileContent, FileNode } from "./draft-sources.js";
-import { DraftBanner, Empty, formatBytes } from "./common.js";
+import { BackButton, DraftBanner, Empty } from "./common.js";
+import { formatBytes } from "../format.js";
+import { Badge, Banner, Button } from "../ui/index.js";
 
 const MIB = 1024 * 1024;
 
@@ -33,12 +35,12 @@ export function FileViewer(props: { file: FileContent; onBack: () => void; onOpe
     : <pre className="m-code">{lines.map((line, i) => <div key={i}><span className="ln">{i + 1}</span>{line}</div>)}</pre>;
   return (
     <div className="m-screen m-file">
-      <button className="m-back" onClick={props.onBack}>‹ Review</button>
+      <BackButton onClick={props.onBack}>Review</BackButton>
       <div className="m-file-head">
         <div className="m-file-name">{file.path}</div>
         <div className="muted">{file.language} · {formatBytes(file.sizeBytes)} · rev {file.revision} · {sizeClass(file.sizeBytes)}</div>
-        {file.dirtyDraft ? <div className="m-pill warn">Unsaved desktop draft</div> : null}
-        {markdown ? <button className="m-small m-file-toggle" onClick={() => setSource((v) => !v)}>{source ? "Rendered" : "Source"}</button> : null}
+        {file.dirtyDraft ? <Badge tone="warning" dot>Unsaved desktop draft</Badge> : null}
+        {markdown ? <Button size="sm" className="m-file-toggle" onClick={() => setSource((v) => !v)}>{source ? "Rendered" : "Source"}</Button> : null}
       </div>
       {body}
     </div>
@@ -56,15 +58,15 @@ export function FileBrowser(props: { root: FileNode; onOpen: (path: string) => v
       <DraftBanner tab="review" />
       <nav className="m-crumbs" aria-label="Path">
         {stack.map((node, i) => (
-          <button key={node.path || "/"} onClick={() => setStack(stack.slice(0, i + 1))} disabled={i === stack.length - 1}>{node.name}</button>
+          <button key={node.path || "/"} type="button" onClick={() => setStack(stack.slice(0, i + 1))} disabled={i === stack.length - 1}>{node.name}</button>
         ))}
       </nav>
-      {props.missing !== null ? <div className="banner">No content loaded for {props.missing}.</div> : null}
+      {props.missing !== null ? <Banner>No content loaded for {props.missing}.</Banner> : null}
       {children.length === 0 ? <Empty>This folder is empty.</Empty> : null}
       <ul className="m-list">
         {children.map((node) => (
           <li key={node.path}>
-            <button onClick={() => (node.kind === "dir" ? setStack([...stack, node]) : props.onOpen(node.path))}>
+            <button type="button" onClick={() => (node.kind === "dir" ? setStack([...stack, node]) : props.onOpen(node.path))}>
               <span className={`m-list-icon ${node.kind}`} aria-hidden="true" />
               <span className="m-list-main">{node.name}</span>
               <span className="muted">{node.kind === "file" ? formatBytes(node.sizeBytes) : ""}</span>

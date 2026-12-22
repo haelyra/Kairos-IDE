@@ -84,7 +84,7 @@ test("the mobile shell renders the live task list with source and age and a tab 
   // KAI-127: the Tasks tab badge takes the most urgent record's color.
   assert.doesNotMatch(html, /fq-attention/, "KAI-231: the row shows its state and age, with no count");
   assert.match(html, /<span class="m-badge tone-needs-you">1<\/span>/);
-  assert.match(html, /aria-label="Mark t1 complete"/);
+  assert.match(html, /<span class="task-glyph fq-check" data-status="in-progress" role="img" aria-label="In progress"/);
   for (const { label } of MOBILE_TABS) assert.match(html, new RegExp(`<span>${label}</span>`));
   assert.doesNotMatch(html, /Demo data/);
 });
@@ -133,4 +133,35 @@ test("plans render Markdown through the desktop viewer without HTML injection", 
   assert.match(md, /&lt;script&gt;/);
   assert.equal(sizeClass(1024), "full editor on desktop");
   assert.equal(sizeClass(20 * 1024 * 1024), "read-only windowed viewer");
+});
+
+test("with no agent open, the Agent tab lists every agent with the ones that need the user first", async () => {
+  const { AgentInbox } = await import("../dist/renderer/mobile/AgentInbox.js");
+  const bridge = new FakeBridge();
+  const tasks = [taskView({ agents: [
+    agentView({ agent_id: "a-run", title: "Running one", status: statusView({ state: "running" }) }),
+    agentView({ agent_id: "a-ask", title: "Asking one", status: statusView({ state: "waiting_approval" }), attention: [{ attention_id: "x", kind: "approval", summary: "ok?", resolved_at: null }] }),
+  ] })];
+  bridge.on("project.list", async () => ({ projects: [PROJECT], next_cursor: null }));
+  bridge.on("task.list", async () => ({ tasks: tasks.map((t) => ({ ...t, agents: undefined })), next_cursor: null }));
+  bridge.on("task.get", async (body) => ({ task: tasks.find((t) => t.task_id === body.task_id) }));
+  bridge.on("attention.list", async () => ({ records: [], next_cursor: null }));
+  const model = await loadedModel(bridge);
+  const html = renderToStaticMarkup(createElement(AgentInbox, { bridge, model, onOpenAgent: () => {} }));
+  assert.ok(html.indexOf("Asking one") > -1 && html.indexOf("Asking one") < html.indexOf("Running one"), "the agent that needs the user comes first");
+  assert.match(html, /class="queue-rail m-queue"/, "rows sit in the Tasks tab's container, so they look the same");
+  const empty = renderToStaticMarkup(createElement(AgentInbox, { bridge: new FakeBridge(), model: new ListModel(new FakeBridge()), onOpenAgent: () => {} }));
+  assert.match(empty, /No agents yet/);
+});
+
+test("a live phone shows its Prototype tab once the project has a canvas, without demo drafts", async () => {
+  const bridge = new FakeBridge();
+  bridge.on("project.list", async () => ({ projects: [PROJECT], next_cursor: null }));
+  bridge.on("task.list", async () => ({ tasks: [], next_cursor: null }));
+  bridge.on("attention.list", async () => ({ records: [], next_cursor: null }));
+  const model = await loadedModel(bridge);
+  const props = { bridge, model, selectedAgentId: null, onOpenAgent: () => {}, onCloseAgent: () => {}, drafts: null, demo: false, initialTab: "tasks" };
+  const tabs = (html) => [...html.matchAll(/<nav class="m-tabs"[\s\S]*?<\/nav>/g)][0][0];
+  assert.match(tabs(renderToStaticMarkup(createElement(MobileShell, { ...props, prototype: true }))), />Prototype</);
+  assert.doesNotMatch(tabs(renderToStaticMarkup(createElement(MobileShell, { ...props, prototype: false }))), />Prototype</);
 });

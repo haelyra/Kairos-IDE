@@ -27,8 +27,9 @@ try {
   };
   await until('!!document.querySelector("button[aria-label=Settings]")');
   await tab.evaluate('document.querySelector("button[aria-label=Settings]").click()');
-  await until('!!document.getElementById("settings-tab-harness")');
-  await tab.evaluate('document.getElementById("settings-tab-harness").click()');
+  const automationTab = '[...document.querySelectorAll("[role=tab]")].find((el) => el.textContent.trim() === "Automation")';
+  await until(`!!${automationTab}`);
+  await tab.evaluate(`${automationTab}.click()`);
   await until('!!document.querySelector("section[aria-label=\\"Built-in agent prompts\\"]")');
   const section = 'document.querySelector("section[aria-label=\\"Built-in agent prompts\\"]")';
   assert.equal(await tab.evaluate(`${section}.querySelectorAll("button[aria-expanded]").length`), BUILT_IN_PROMPTS.length);
@@ -49,7 +50,7 @@ try {
   // KAI-255: the optional report format reads here, and its switch starts off.
   await open("Open structured output format");
   assert.ok(await tab.evaluate(`${section}.querySelector('[role=region]').innerText.includes('Stage badge')`));
-  assert.equal(await tab.evaluate('document.querySelector("input[aria-label=\\"Structured output\\"]").checked'), false);
+  assert.equal(await tab.evaluate('document.querySelector("section[aria-label=\\"Structured output\\"] [role=switch]").getAttribute("aria-checked")'), "false");
   await open("Open module design generator prompt");
   await tab.evaluate(`${section}.querySelector('summary').click()`);
   assert.ok(await tab.evaluate(`${section}.querySelector('[role=region]').innerText.includes('kairos development')`));

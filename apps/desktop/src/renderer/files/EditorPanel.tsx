@@ -7,21 +7,23 @@
 // Focus rule (M14 decision B): disk changes and polls never move focus.
 // KAI-221: an agent worktree file (root "workspace") loads its base text once through file.diff
 // and marks its changed lines beside the line numbers.
+import { LockIcon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { KairosBridge } from "../bridge.js";
+import { formatBytes } from "../format.js";
 import { rootKey, useWorkbenchIntents, type FileRoot } from "../workbench/intents.js";
 import { CodeEditor } from "./CodeEditor.js";
 import { EditorSession, type EditorSnapshot, type SaveOutcome } from "./editor-session.js";
-import { LockIcon, WarningIcon } from "./icons.js";
 import { DevelopmentReviewBar, useContractSigner } from "../development/viewer-bar.js"; // KAI-110 lane 4
 import { onEditorViewRequest, takeEditorViewRequest } from "./view-requests.js";
 import { baseName } from "./tree-model.js";
 import { fileKindFor, type FileKind, type FileView } from "../viewers/view-registry.js";
-import type { FileRead } from "../api/files.js";
+import { goneRootText, type FileRead } from "../api/files.js";
 import type { LivePreviewConfig } from "./live-preview.js";
 import { readDiff } from "../review/diff-api.js";
 import { DataFullNotice, dataRoot } from "../viewers/DataFullNotice.js"; // KAI-240
 import { PageView, type PageViewHandle } from "./PageView.js"; // KAI-174
+import { Badge, Button, Dialog, SegmentedControl, TextInput, refocusIfLost } from "../ui/index.js";
 
 /** Resolves true when the panel may close (clean, saved, or discarded). */
 export type CloseGuard = () => Promise<boolean>;
@@ -202,6 +204,9 @@ function EditorPanelFor({ bridge, root, path, onDirtyChange, visible = true, reg
   const save = () => {
     void (pageView.current?.flush() ?? Promise.resolve()).then(() => session.save()).then(async (outcome) => {
       if (signer !== null && (outcome === "saved" || outcome === "merged")) await signer.sign(session.text());
+    }).finally(() => {
+      // Save leaves once the file is clean: the keyboard goes to the text, so ⌘S and ⌘E keep working.
+      refocusIfLost(() => panel.current?.querySelector<HTMLElement>("[contenteditable='true']"));
     });
   };
   const finishClose = (ok: boolean) => {
@@ -254,7 +259,8 @@ function EditorPanelFor({ bridge, root, path, onDirtyChange, visible = true, reg
   );
 }
 
-const TIER_LABEL = { full: "Full", plain: "Plain text", viewer: "Viewer", binary: "Binary" } as const;
+/** The reduced tiers, named in the header; a full read needs no label. */
+const TIER_LABEL = { plain: "Plain text", viewer: "Viewer", binary: "Binary" } as const;
 
 /** KAI-181: the buffer drawn through the file kind's rendered view, as the document panel draws the disk text. */
 export function EditorPreview({ bridge, root, path, read, text, view, visible, onOpenDocument }: { bridge: KairosBridge; root: FileRoot; path: string; read: FileRead; text: string; view: FileView; visible: boolean; onOpenDocument: (path: string) => void }) {
@@ -273,26 +279,31 @@ export function EditorPreview({ bridge, root, path, read, text, view, visible, o
 export function EditorHeader({ path, snapshot, onSave, saveLabel = "Save", saveTitle = "Save (⌘S)", views, viewMode, onViewMode, extra = null }: { path: string; snapshot: EditorSnapshot; onSave: () => void; saveLabel?: string; saveTitle?: string; views?: readonly ViewChoice[]; viewMode?: EditorViewMode; onViewMode?: (mode: EditorViewMode) => void; extra?: ReactNode }) {
   const read = snapshot.read;
   const editable = snapshot.phase === "ready" && snapshot.mode === "edit";
+  // The tab names the file and marks it unsaved (PanelViews), so the header adds only the folders, when there are any.
+  const folders = path.includes("/");
+  const tier = read !== null && read.tier !== "full" ? read.tier : null;
+  const longLines = read !== null && read.long_lines && read.tier === "full";
+  const readOnly = snapshot.readOnlyReason !== null && snapshot.mode !== "edit";
+  const switchable = views !== undefined && views.length > 0 && viewMode !== undefined && onViewMode !== undefined;
+  // Save shows once there is something to save (or a sign-off to give); ⌘S works either way.
+  const saveable = editable && (snapshot.dirty || saveLabel !== "Save");
+  // A top-level file with nothing to note has no header band over the text: nothing at all until there
+  // is something to save, then Save floats in the corner, so the text never moves while you type or save.
+  const bare = !folders && tier === null && !longLines && !readOnly && !switchable && extra === null;
+  if (bare && !snapshot.saving && !saveable) return null;
   return (
-    <div className="files-editor-header">
-      <span className="files-editor-path" title={path}><bdi>{path}</bdi></span>
-      {snapshot.dirty ? <span className="files-dirty-dot" aria-label="unsaved changes" title="Unsaved changes" /> : null}
-      {read !== null ? <span className="files-chip" title={`file.read tier: ${read.tier}`}>{TIER_LABEL[read.tier]}</span> : null}
-      {read !== null && read.long_lines && read.tier === "full" ? <span className="files-chip" title="A line over 10,000 characters turns highlighting off">No highlighting</span> : null}
-      {snapshot.readOnlyReason !== null && snapshot.mode !== "edit" ? (
-        <span className="files-chip files-chip-muted" title={snapshot.readOnlyReason}><LockIcon /> Read-only</span>
-      ) : null}
+    <div className={`files-editor-header${bare ? " floating" : ""}`}>
+      {folders ? <span className="files-editor-path" title={path}><bdi>{path}</bdi></span> : null}
+      {tier !== null ? <Badge title={`file.read tier: ${tier}`}>{TIER_LABEL[tier]}</Badge> : null}
+      {longLines ? <Badge title="A line over 10,000 characters turns highlighting off">No highlighting</Badge> : null}
+      {snapshot.readOnlyReason !== null && readOnly ? <Badge title={snapshot.readOnlyReason}><LockIcon size={12} /> Read-only</Badge> : null}
       <span className="files-spacer" />
-      {views !== undefined && views.length > 0 && viewMode !== undefined && onViewMode !== undefined ? (
-        <span className="wb-segmented" role="group" aria-label="Editor view">
-          {views.map((v) => <button key={v.id} type="button" aria-pressed={viewMode === v.id} onClick={() => onViewMode(v.id)} title={v.title}>{v.label}</button>)}
-        </span>
+      {switchable && views !== undefined && viewMode !== undefined && onViewMode !== undefined ? (
+        <SegmentedControl size="sm" ariaLabel="Editor view" value={viewMode} onValueChange={onViewMode} options={views.map((v) => ({ value: v.id, label: v.label, title: v.title }))} />
       ) : null}
       {extra}
       {snapshot.saving ? <span className="files-muted">Saving…</span> : null}
-      {editable ? (
-        <button type="button" className="files-button files-button-primary" onClick={onSave} disabled={snapshot.saving} title={saveTitle}>{saveLabel}</button>
-      ) : null}
+      {saveable ? <Button variant="primary" size="sm" onClick={onSave} disabled={snapshot.saving} title={saveTitle}>{saveLabel}</Button> : null}
     </div>
   );
 }
@@ -309,18 +320,18 @@ export function EditorBanner({ snapshot, path, session, inPlace = false }: { sna
         <span className="files-banner-text">
           Unsaved draft from {at}{banner.stale ? ", based on an older version of this file" : ""}.
         </span>
-        <button type="button" className="files-button" onClick={() => session.restoreDraft()}>Restore</button>
-        <button type="button" className="files-button" onClick={() => session.discardDraft()}>Discard</button>
+        <Button size="sm" onClick={() => session.restoreDraft()}>Restore</Button>
+        <Button size="sm" onClick={() => session.discardDraft()}>Discard</Button>
       </div>
     );
   }
   if (banner.kind === "deleted") {
     return (
       <div className="files-banner files-banner-warning" role="status">
-        <WarningIcon />
+        <TriangleAlertIcon />
         <span className="files-banner-text">This file was deleted on disk. Your buffer is kept.</span>
-        {inPlace ? null : <input className="files-input" aria-label="Save as path" value={target} onChange={(e) => setTarget(e.target.value)} disabled={snapshot.saving} />}
-        <button type="button" className="files-button files-button-primary" disabled={snapshot.saving} onClick={() => { void session.saveAs(target); }}>{inPlace ? "Save it again" : "Save as"}</button>
+        {inPlace ? null : <TextInput className="files-save-as" aria-label="Save as path" spellCheck={false} autoComplete="off" value={target} onChange={(e) => setTarget(e.target.value)} disabled={snapshot.saving} />}
+        <Button size="sm" disabled={snapshot.saving} onClick={() => { void session.saveAs(target); }}>{inPlace ? "Save it again" : "Save as"}</Button>
       </div>
     );
   }
@@ -328,10 +339,10 @@ export function EditorBanner({ snapshot, path, session, inPlace = false }: { sna
     const copyText = () => { void navigator.clipboard?.writeText(session.text()); };
     return (
       <div className="files-banner files-banner-danger" role="alert">
-        <WarningIcon />
+        <TriangleAlertIcon />
         <span className="files-banner-text">Kairos could not save this file ({banner.message}). Your text is kept as a recovery draft until you copy it or close without saving.</span>
-        <button type="button" className="files-button" onClick={copyText}>Copy text</button>
-        {inPlace ? null : <button type="button" className="files-button" disabled={snapshot.saving} onClick={() => { void session.saveCopy(); }}>Save copy</button>}
+        <Button size="sm" onClick={copyText}>Copy text</Button>
+        {inPlace ? null : <Button size="sm" disabled={snapshot.saving} onClick={() => { void session.saveCopy(); }}>Save copy</Button>}
       </div>
     );
   }
@@ -343,14 +354,19 @@ export function EditorBanner({ snapshot, path, session, inPlace = false }: { sna
   const run = (fn: () => Promise<SaveOutcome> | void) => () => { void fn(); };
   return (
     <div className={`files-banner ${banner.blocking ? "files-banner-danger" : "files-banner-warning"}`} role="alert">
-      <WarningIcon />
-      <span className="files-banner-text">{text}</span>
-      {snapshot.canCompare ? (
-        <button type="button" className="files-button" aria-pressed={snapshot.comparing} onClick={() => session.toggleCompare()}>{snapshot.comparing ? "Hide compare" : "Compare"}</button>
-      ) : null}
-      <button type="button" className="files-button" disabled={snapshot.saving} onClick={run(() => session.keepMine())}>Keep mine</button>
-      <button type="button" className="files-button" disabled={snapshot.saving} onClick={run(() => session.takeDisk())}>Take disk</button>
-      {inPlace ? null : <button type="button" className="files-button" disabled={snapshot.saving} onClick={run(() => session.saveCopy())}>Save copy</button>}
+      <TriangleAlertIcon />
+      {/* The text and the actions share one body, so the actions move under the text as one group. */}
+      <div className="files-banner-body">
+        <span className="files-banner-text">{text}</span>
+        <span className="files-banner-actions">
+          {snapshot.canCompare ? (
+            <Button size="sm" aria-pressed={snapshot.comparing} onClick={() => session.toggleCompare()}>{snapshot.comparing ? "Hide compare" : "Compare"}</Button>
+          ) : null}
+          <Button size="sm" disabled={snapshot.saving} onClick={run(() => session.keepMine())}>Keep mine</Button>
+          <Button size="sm" disabled={snapshot.saving} onClick={run(() => session.takeDisk())}>Take disk</Button>
+          {inPlace ? null : <Button size="sm" disabled={snapshot.saving} onClick={run(() => session.saveCopy())}>Save copy</Button>}
+        </span>
+      </div>
     </div>
   );
 }
@@ -361,15 +377,14 @@ export function EditorNotice({ snapshot, onDismiss }: { snapshot: EditorSnapshot
   return (
     <div className={`files-notice files-notice-${notice.tone}`} role="status">
       <span className="files-banner-text">{notice.text}</span>
-      <button type="button" className="files-link-button" onClick={onDismiss} aria-label="Dismiss">Dismiss</button>
+      <Button variant="link" size="sm" onClick={onDismiss}>Dismiss</Button>
     </div>
   );
 }
 
-const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-
 export function EditorBody({ session, snapshot, onSave, live = null, changeBase = null }: { session: EditorSession; snapshot: EditorSnapshot; onSave: () => void; live?: LivePreviewConfig | null; changeBase?: string | null }) {
   if (snapshot.phase === "loading") return <div className="files-editor-empty">Loading {baseName(session.path)}…</div>;
+  if (snapshot.phase === "error" && snapshot.missing === true && snapshot.gone != null) return <div className="files-editor-empty">{goneRootText(snapshot.gone)}</div>;
   if (snapshot.phase === "error" && snapshot.missing === true) {
     return <div className="files-editor-empty"><div><p>{session.path} does not exist yet</p><p className="files-muted">It opens here as soon as it is written.</p></div></div>;
   }
@@ -380,41 +395,45 @@ export function EditorBody({ session, snapshot, onSave, live = null, changeBase 
   }
   const windowStart = read.offset ?? 0;
   const windowEnd = windowStart + (read.length ?? 0);
+  const status = [
+    read.encoding === "utf-8-bom" ? "UTF-8 with BOM" : read.encoding === "utf-8" ? null : "Other encoding",
+    read.eol === "crlf" ? "CRLF line endings" : read.eol === "mixed" ? "Mixed line endings" : null,
+    snapshot.readOnlyReason !== null && snapshot.mode !== "edit" ? snapshot.readOnlyReason : null,
+  ].filter((text): text is string => text !== null);
   return (
     <>
       {snapshot.mode === "viewer" ? (
         <div className="files-viewer-bar">
           <span>Bytes {windowStart.toLocaleString("en-US")} to {windowEnd.toLocaleString("en-US")} of {read.bytes.toLocaleString("en-US")}</span>
           <span className="files-spacer" />
-          <button type="button" className="files-button" disabled={windowStart <= 0} onClick={() => { void session.loadWindow(Math.max(0, windowStart - (read.length ?? 0))); }}>Previous</button>
-          <button type="button" className="files-button" disabled={windowEnd >= read.bytes} onClick={() => { void session.loadWindow(windowEnd); }}>Next</button>
+          <Button size="sm" disabled={windowStart <= 0} onClick={() => { void session.loadWindow(Math.max(0, windowStart - (read.length ?? 0))); }}>Previous</Button>
+          <Button size="sm" disabled={windowEnd >= read.bytes} onClick={() => { void session.loadWindow(windowEnd); }}>Next</Button>
         </div>
       ) : null}
       <CodeEditor session={session} snapshot={snapshot} onSave={onSave} live={live} changeBase={changeBase} />
-      <div className="files-editor-status">
-        <span>{read.encoding === "utf-8-bom" ? "UTF-8 with BOM" : read.encoding === "utf-8" ? "UTF-8" : "Other encoding"}</span>
-        <span>{read.eol === "crlf" ? "CRLF" : read.eol === "mixed" ? "Mixed endings" : "LF"}</span>
-        <span>{formatBytes(read.bytes)}</span>
-        {snapshot.readOnlyReason !== null && snapshot.mode !== "edit" ? <span className="files-muted">{snapshot.readOnlyReason}</span> : null}
-      </div>
+      {/* Shown only for what differs from plain UTF-8 with LF endings, or why the file cannot be edited. */}
+      {status.length > 0 ? <div className="files-editor-status">{status.map((text) => <span key={text}>{text}</span>)}</div> : null}
     </>
   );
 }
 
-/** The in-app close confirmation (never window.confirm, a no-op in WKWebView). */
+/** The in-app close confirmation (never window.confirm, a no-op in WKWebView). Escape cancels. */
 export function CloseDialog({ name, saving, onSave, onDiscard, onCancel }: { name: string; saving: boolean; onSave: () => void; onDiscard: () => void; onCancel: () => void }) {
   return (
-    <div className="files-dialog-scrim" role="presentation" onKeyDown={(e) => { if (e.key === "Escape") onCancel(); }}>
-      <div className="files-dialog" role="alertdialog" aria-modal="true" aria-labelledby="files-close-title">
-        <h2 id="files-close-title" className="files-dialog-title">Save changes to {name}?</h2>
-        <p className="files-dialog-text">Your changes are lost if you close without saving.</p>
-        <div className="files-dialog-actions">
-          <button type="button" className="files-button" onClick={onDiscard} disabled={saving}>Don't Save</button>
-          <span className="files-spacer" />
-          <button type="button" className="files-button" onClick={onCancel} disabled={saving}>Cancel</button>
-          <button type="button" className="files-button files-button-primary" onClick={onSave} disabled={saving} autoFocus>Save</button>
-        </div>
-      </div>
-    </div>
+    <Dialog size="sm" dismissOnOutsideClick={false} onClose={onCancel}
+      title={`Save changes to ${name}?`} description="Your changes are lost if you close without saving."
+      footer={<CloseDialogActions saving={saving} onSave={onSave} onDiscard={onDiscard} onCancel={onCancel} />} />
+  );
+}
+
+/** The close dialog's buttons, apart from the portal so tests can render them. */
+export function CloseDialogActions({ saving, onSave, onDiscard, onCancel }: { saving: boolean; onSave: () => void; onDiscard: () => void; onCancel: () => void }) {
+  return (
+    <>
+      <Button onClick={onDiscard} disabled={saving}>Don't Save</Button>
+      <span className="files-spacer" />
+      <Button onClick={onCancel} disabled={saving}>Cancel</Button>
+      <Button variant="primary" onClick={onSave} disabled={saving} autoFocus>Save</Button>
+    </>
   );
 }

@@ -242,6 +242,20 @@ test("switching modes applies the template; manual changes persist until reset o
   assert.deepEqual(surface.ids(), ["files:workspace:a1", "placeholder:preview"]);
 });
 
+test("a workbench emptied by Close pane comes back when the user picks its mode again", async () => {
+  const { controller, surface } = setup({ initialAgentId: "a1" });
+  controller.attach(surface);
+  await settle();
+  controller.setMode("review");
+  await settle();
+  for (const id of surface.ids()) controller.closePanel(id);
+  await settle();
+  assert.deepEqual(surface.ids(), []);
+  controller.setMode("review");
+  await settle();
+  assert.deepEqual(surface.ids(), ["changes:a1", "files:workspace:a1", "evidence:t1", "agent:a1"]);
+});
+
 test("a saved manual layout restores on the next launch, with its mode", async () => {
   const first = setup({ initialAgentId: "a1" });
   first.controller.attach(first.surface);
@@ -486,6 +500,32 @@ test("multiplexer navigation: open a task, pick a tab, go back; the place surviv
   assert.deepEqual(again.controller.current.supervise, { taskId: "t2", page: 0, reveal: null });
   await settle();
   assert.deepEqual(surface.ids(), ["multiplexer"], "navigation never rebuilds the layout");
+});
+
+test("the needs-you button shows the asking agent's pane alone and focused; Back returns to its task", () => {
+  const { controller, surface } = setup();
+  controller.attach(surface);
+  controller.superviseShowAgent("t1", "a1");
+  assert.equal(controller.current.superviseZoom, "a1");
+  assert.equal(controller.current.supervise.taskId, "t1");
+  assert.equal(controller.current.focusAgentId, "a1");
+  controller.superviseShowAgent("t2", "a2");
+  assert.deepEqual([controller.current.supervise.taskId, controller.current.superviseZoom], ["t2", "a2"], "the next one replaces the zoom");
+  controller.superviseBack();
+  assert.deepEqual([controller.current.supervise.taskId, controller.current.superviseZoom], ["t2", null]);
+});
+
+test("the pane ⌘J shows takes the keyboard once; the needs-you button leaves it where it is", () => {
+  const { controller, surface } = setup();
+  controller.attach(surface);
+  const from = {};
+  controller.superviseShowAgent("t1", "a1", { from });
+  assert.deepEqual(controller.current.superviseKeyboard, { agentId: "a1", from });
+  controller.superviseKeyboardDone();
+  assert.equal(controller.current.superviseKeyboard, null);
+  controller.superviseShowAgent("t1", "a1", { from });
+  controller.superviseShowAgent("t2", "a2");
+  assert.equal(controller.current.superviseKeyboard, null, "a later press on the button drops an unanswered request");
 });
 
 test("KAI-175: zoom a pane inside a task; Back restores the grid first, then the tasks level; navigation and search clear it", () => {

@@ -224,6 +224,17 @@ test("a schedule that fails retries on the task it made, never a second one", as
   assert.deepEqual(phases(), ["done"]);
 });
 
+test("a finished launch names the task's key, not the title its row already shows", async () => {
+  const bridge = backend();
+  const queue = placementQueueFor(bridge);
+  queue.add({ title: "Fix the login test", context: "New task in Kairos", lane: "create", draft: null, run: async () => ({ kind: "done", text: "Created KAI-7 · Fix the login test", keep: true }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  const html = renderToStaticMarkup(createElement(PlacementList, { bridge }));
+  assert.match(html, /Created KAI-7</);
+  assert.equal(html.match(/Fix the login test/g)?.length, 2, "the row's title and its tooltip, nothing more");
+});
+
 test("New Agent launches on its task with its name, and the list shows each state", async () => {
   const bridge = backend();
   const task = taskView({ task_id: "t1", title: "Login", key: "KAI-9" });

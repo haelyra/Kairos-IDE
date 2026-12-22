@@ -10,7 +10,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { NOTIFY_DEFAULTS, notifyKey } from "@kairos/domain/notifications";
 import { OsNotifier, clickTarget } from "../dist/renderer/notifications/os-notifier.js";
 import { NotificationSettings } from "../dist/renderer/queue/NotificationSettings.js";
-import { NotificationsSection } from "../dist/renderer/mobile/SettingsScreen.js";
 import { tauriNotifications } from "../dist/renderer/bridge/tauri.js";
 import { THIS_HOST } from "@kairos/domain/host";
 
@@ -170,20 +169,17 @@ test("Settings › Notifications: a row per class, a column per channel, email a
   for (const label of ["Completed with evidence", "Blocked or waiting on you", "Ready for review: a turn ended", "Attention requested and Kairos faults", `This ${THIS_HOST}`, "Email", "iMessage", "Kairos SMTP"]) {
     assert.ok(html.includes(label), label);
   }
-  const box = (label) => new RegExp(`<input type="checkbox" aria-label="${label}"[^>]*>`).exec(html)?.[0] ?? "";
+  // A ui Checkbox: a role="checkbox" button; "checked" is aria-checked="true".
+  const box = (label, markup = html) => {
+    const tag = new RegExp(`<button[^>]*role="checkbox"[^>]*aria-label="${label}"[^>]*>`).exec(markup)?.[0] ?? "";
+    return [tag.includes('aria-checked="true"') ? "checked" : "", tag.includes(' disabled=""') ? "disabled" : ""].join(" ");
+  };
   assert.match(box(`Completed with evidence: This ${THIS_HOST}`), /checked/);
   assert.doesNotMatch(box(`Attention requested and Kairos faults: This ${THIS_HOST}`), /checked/);
   assert.match(box("Completed with evidence: Email"), /disabled/);
   assert.match(box("Completed with evidence: iMessage"), /disabled/);
   const configured = renderToStaticMarkup(createElement(NotificationSettings, { settings: { ...NOTIFY_DEFAULTS, "notify.imessage.to": "+15555550123", [notifyKey("completed", "imessage")]: true }, disabled: false, change() {} }));
-  const imessage = /<input type="checkbox" aria-label="Completed with evidence: iMessage"[^>]*>/.exec(configured)[0];
+  const imessage = box("Completed with evidence: iMessage", configured);
   assert.match(imessage, /checked/);
   assert.doesNotMatch(imessage, /disabled/);
-});
-
-test("the phone's Settings shows the matching Notifications section", () => {
-  const html = renderToStaticMarkup(createElement(NotificationsSection));
-  assert.ok(html.includes("Notifications"));
-  assert.ok(html.includes("Settings › Notifications"));
-  assert.ok(html.includes("Completed with evidence"));
 });

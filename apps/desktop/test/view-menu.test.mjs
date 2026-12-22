@@ -41,7 +41,7 @@ test("the multiplexer pages by the chosen limit", () => {
   const list = tasks(10);
   const nine = superviseScreen(SUPERVISE_HOME, list, 9);
   assert.equal(nine.tiles.length, 9);
-  assert.deepEqual(nine.tabs.map((t) => t.label), ["Tasks 1–9", "Tasks 10"]);
+  assert.deepEqual(nine.tabs.map((t) => t.label), ["Tasks 1–9", "Task 10"]);
   const two = superviseScreen(SUPERVISE_HOME, list, 2);
   assert.equal(two.tabs.length, 5);
   assert.equal(two.tiles.length, 2);
@@ -73,8 +73,12 @@ test("the store persists a choice, notifies once, and ignores invalid values", (
 
 test("the menu checks the current limit and marks the default", () => {
   const picked = [];
-  const items = viewMenuItems({ panesPerPage: 8 }, (patch) => picked.push(patch));
-  const choices = items.filter((i) => i.kind === undefined);
+  const [menu, ...rest] = viewMenuItems({ panesPerPage: 8 }, (patch) => picked.push(patch));
+  assert.equal(rest.length, 0, "one row in the View menu");
+  assert.equal(menu.kind, "submenu");
+  assert.equal(menu.label, "Panes per page");
+  assert.equal(menu.hint, "8", "the row names the current limit");
+  const choices = menu.items.filter((i) => i.kind === "radio");
   assert.deepEqual(choices.map((i) => i.label), ["1 pane", "2 panes", "3 panes", "4 panes", "6 panes", "8 panes", "9 panes"]);
   assert.deepEqual(choices.filter((i) => i.checked).map((i) => i.label), ["8 panes"]);
   assert.equal(choices.find((i) => i.hint === "default").label, "6 panes");
@@ -82,13 +86,13 @@ test("the menu checks the current limit and marks the default", () => {
   assert.deepEqual(picked, [{ panesPerPage: 1 }]);
 });
 
-test("the toolbar renders the View button after the spacer, before the inspector toggle", () => {
+test("the toolbar renders the View button last, after the spacer; task details are a View menu item, not a button", () => {
   const html = renderToStaticMarkup(createElement(ShellToolbar, {
-    title: "Supervise", viewMenu: createElement(ViewMenu, { store: new ViewPrefsStore(new MemoryStore()) }), onToggleInspector: () => {},
+    title: "Supervise", viewMenu: createElement(ViewMenu, { store: new ViewPrefsStore(new MemoryStore()) }),
   }));
   const spacer = html.indexOf('class="spacer"');
   const view = html.indexOf('aria-label="View options"');
-  const inspector = html.indexOf('aria-label="Show inspector"');
-  assert.ok(spacer >= 0 && spacer < view && view < inspector, html);
+  assert.ok(spacer >= 0 && spacer < view, html);
+  assert.doesNotMatch(html, /inspector/i);
   assert.match(html, /aria-haspopup="menu"/);
 });

@@ -100,7 +100,7 @@ test("pairing posts to the link's gateway, stores the gateway origin and no code
   assert.equal(store.device, null, "a refused pairing stores nothing");
   await s.pair("k7qm-2xrd", "Alex's iPhone");
   assert.equal(gateway.posts[1].url, `${GATEWAY}/api/pair`);
-  assert.deepEqual(Object.keys(gateway.posts[1].body).sort(), ["code", "label", "public_key_jwk"]);
+  assert.deepEqual(Object.keys(gateway.posts[1].body).sort(), ["code", "label", "platform", "public_key_jwk"]);
   assert.equal(store.device.device_id, DEVICE_ID);
   assert.equal(store.device.gateway, GATEWAY);
   assert.equal(store.device.label, "Alex's iPhone");
@@ -172,16 +172,16 @@ test("the pair screen shows the Mac, the prefilled code, the phone's name, and P
   }));
   assert.match(html, new RegExp(String.raw`<h1>Pair with your ${THIS_HOST}<\/h1>`));
   assert.match(html, /<p class="m-native-mac">mac<\/p>/);
-  assert.match(html, /class="m-pair-code"[^>]*value="K7QM-2XRD"/);
+  assert.match(html, /class="ui-input m-pair-code"[^>]*value="K7QM-2XRD"/);
   assert.match(html, /value="iPhone"/);
-  assert.match(html, /<button class="primary" type="submit">Pair<\/button>/);
+  assert.match(html, /data-variant="primary"[^>]*type="submit" class="[^"]*"><span class="ui-button-label">Pair<\/span><\/button>/);
   assert.match(html, /mac\.example-tailnet\.ts\.net:8443\. Your phone must be signed in to the same Tailscale account/);
   assert.doesNotMatch(html, /Pairing replaces it/);
   const replacing = renderToStaticMarkup(createElement(PairWithMac, {
     request: { gateway: GATEWAY, code: null, mac: "mac" }, pairedWith: "old-mac", defaultLabel: "iPhone", pair: async () => {}, onCancel() {},
   }));
   assert.match(replacing, /This phone is paired with old-mac\. Pairing replaces it\./);
-  assert.match(replacing, /class="m-pair-code"[^>]*value=""/);
-  assert.match(replacing, /type="submit" disabled="">Pair</, "no code, no Pair");
+  assert.match(replacing, /class="ui-input m-pair-code"[^>]*value=""/);
+  assert.match(replacing, /type="submit" class="[^"]*" disabled=""><span class="ui-button-label">Pair</, "no code, no Pair");
   assert.match(renderToStaticMarkup(createElement(RevokedNotice, { onOk() {} })), new RegExp(String.raw`This device&#x27;s access was removed\. Pair again from your ${THIS_HOST}\.`));
 });

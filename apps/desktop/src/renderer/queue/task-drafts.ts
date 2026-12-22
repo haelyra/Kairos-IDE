@@ -101,7 +101,7 @@ const realTimers: HoverTimers = {
 };
 
 /**
- * Hover intent for the draft menu under the sheet's submit button (Create Task or New Agent's
+ * Hover intent for the drafts popover under the sheet's submit button (Create Task or New Agent's
  * Launch): the pointer entering the button or the drafts opens it, and leaving only schedules a
  * close, which re-entering either one cancels. So the menu stays open while the pointer travels
  * from the button down to a draft, or briefly strays off the list. `close()` shuts it at once
@@ -152,13 +152,3 @@ export class HoverIntent {
   }
 }
 
-/**
- * Where the drafts line up: below the submit button, unless the window has no room there. `side`
- * keeps an already-open menu on the side it opened on while it follows the button.
- */
-export function taskDraftMenuPlacement(anchor: { top: number; bottom: number }, viewportHeight: number, side?: "below" | "above", margin = 12): { side: "below" | "above"; maxHeight: number } {
-  const below = viewportHeight - anchor.bottom - margin;
-  const above = anchor.top - margin;
-  const chosen = side ?? (below >= 160 || below >= above ? "below" : "above");
-  return { side: chosen, maxHeight: Math.max(96, Math.min(300, Math.floor(chosen === "below" ? below : above))) };
-}

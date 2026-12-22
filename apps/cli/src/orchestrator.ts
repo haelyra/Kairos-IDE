@@ -15,7 +15,7 @@ import type { Endpoint } from "./endpoint.js";
 import { EXIT, type ExitCode, KspRequestError } from "./errors.js";
 import type { Io } from "./render.js";
 
-export const ORCHESTRATOR_USAGE = `  kairos orchestrator list [--json]      each project's QChat Orchestrator: working or idle, and what needs you
+export const ORCHESTRATOR_USAGE = `  kairos orchestrator list [--json]      each project's Queue chat Orchestrator: working or idle, and what needs you
   kairos orchestrator show <project> [--messages N] [--json]
                       its newest messages (default 6); <project> is a name, task prefix, or id,
                       and All is the Orchestrator over every project

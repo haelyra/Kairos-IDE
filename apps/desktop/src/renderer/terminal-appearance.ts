@@ -1,11 +1,16 @@
 // KAI-128: how desktop terminals look. A per-device preference, kept in
 // localStorage like the force-DOM switch (terminal-renderer.ts): the color
 // theme, the font, the line height, and the cursor. The default theme,
-// "Match Kairos", takes its colors from the app's --fq-* tokens
+// "Match Kairos", takes its colors from the app's --color-* tokens
 // (theme/tokens.css), with a background a little darker than the app's own,
 // and follows light and dark mode. Every open terminal switches at once
 // through onAppearanceChange. The DOM is touched only by readAppTokens and
 // watchAppTheme; the rest is pure, so node tests drive it.
+import { readStoredJson, writeStored } from "./storage.js";
+import { appearancePrefs } from "./theme/appearance-prefs.js";
+import { backgroundPrefs } from "./theme/background-theme.js";
+import { highlightPrefs } from "./theme/highlight-color.js";
+import { surfaceStylePrefs } from "./theme/surface-style.js";
 
 export type CursorStyle = "block" | "bar" | "underline";
 export type ThemeId = "kairos" | "midnight" | "paper" | "contrast"
@@ -183,17 +188,16 @@ const ANSI_LIGHT: Ansi = {
 };
 
 /**
- * The app tokens the "Match Kairos" theme reads. `glass` is Liquid Glass's opacity (KAI-223,
- * --fq-glass-terminal); absent or 1 keeps terminals solid.
+ * The app tokens the "Match Kairos" theme reads: --color-bg, --color-text and --color-accent. `glass`
+ * is Liquid Glass's opacity (KAI-223, --glass-terminal); absent or 1 keeps terminals solid.
  */
 export type AppTokens = { bg: string; text: string; accent: string; glass?: number };
-
-/** The app's dark tokens, for when the document is unavailable (tests, a detached view). */
-export const FALLBACK_TOKENS: AppTokens = { bg: "#141816", text: "#f2f5f3", accent: "#0a84ff" };
+/** The dark theme's tokens (theme/tokens.css), for when no document can be read. */
+export const FALLBACK_TOKENS: AppTokens = { bg: "#1b1b1f", text: "#e6e6ea", accent: "#6872e0" };
 
 /**
- * How much darker than --fq-bg the terminal is. Subtle step so terminals keep the chosen
- * background theme's hue and brightness instead of crushing dark themes toward black.
+ * How much darker than --color-bg the terminal is: a small step, so a terminal keeps the
+ * background's hue and brightness instead of turning a dark theme toward black.
  */
 export const DARKEN_DARK = 0.06;
 export const DARKEN_LIGHT = 0.03;
@@ -294,7 +298,7 @@ export function terminalOptions(appearance: TerminalAppearance, tokens: AppToken
   const glass = alpha !== undefined && alpha < 1;
   // KAI-223: a terminal paints no background, so the window's one tint shows and the slider
   // never restyles it. A light theme in a dark window (or the reverse) keeps its own at that
-  // opacity, because its text would not read on the window's gray.
+  // opacity, because its text would not read on the window's color.
   if (glass) {
     const fits = (luminance(theme.background) < 0.4) === (luminance(tokens.bg) < 0.4);
     theme.background = withAlpha(theme.background, fits ? 0 : alpha);
@@ -342,29 +346,22 @@ export function normalizeAppearance(raw: unknown): TerminalAppearance {
 export const APPEARANCE_KEY = "kairos.terminal.appearance";
 const listeners = new Set<(appearance: TerminalAppearance) => void>();
 
-function storage(): Storage | null {
-  try { return globalThis.localStorage ?? null; } catch { return null; }
-}
-
 export function readAppearance(): TerminalAppearance {
-  try {
-    const text = storage()?.getItem(APPEARANCE_KEY);
-    return normalizeAppearance(text ? JSON.parse(text) : null);
-  } catch { return normalizeAppearance(null); }
+  try { return normalizeAppearance(readStoredJson(APPEARANCE_KEY)); } catch { return normalizeAppearance(null); }
 }
 
 /** Merges a change into the saved appearance, saves it, and restyles every open terminal. Returns the result. */
 export function writeAppearance(change: Partial<Omit<TerminalAppearance, "colors">> & { colors?: Partial<TerminalAppearance["colors"]> }): TerminalAppearance {
   const current = readAppearance();
   const next = normalizeAppearance({ ...current, ...change, colors: { ...current.colors, ...change.colors } });
-  try { storage()?.setItem(APPEARANCE_KEY, JSON.stringify(next)); } catch { /* a per-device convenience; live terminals still switch */ }
+  writeStored(APPEARANCE_KEY, JSON.stringify(next));
   for (const listener of [...listeners]) listener(next);
   return next;
 }
 
 /** Back to the defaults. */
 export function resetAppearance(): TerminalAppearance {
-  try { storage()?.removeItem(APPEARANCE_KEY); } catch { /* as above */ }
+  writeStored(APPEARANCE_KEY, null);
   const next = normalizeAppearance(null);
   for (const listener of [...listeners]) listener(next);
   return next;
@@ -382,12 +379,20 @@ export function readAppTokens(): AppTokens {
   try {
     const style = globalThis.getComputedStyle?.(document.documentElement);
     if (style === undefined) return FALLBACK_TOKENS;
+    // Tokens are written as light-dark(light, dark), which only the browser can resolve:
+    // paint each one as a probe's color and read back the rgb() it computes to.
+    const probe = document.createElement("span");
+    probe.style.display = "none";
+    document.documentElement.append(probe);
     const read = (name: string, fallback: string) => {
-      const value = style.getPropertyValue(name).trim();
+      probe.style.color = "";
+      probe.style.color = `var(${name})`;
+      const value = globalThis.getComputedStyle(probe).color.trim();
       return value !== "" && parseColor(value) !== null ? value : fallback;
     };
-    const tokens: AppTokens = { bg: read("--fq-bg", FALLBACK_TOKENS.bg), text: read("--fq-text", FALLBACK_TOKENS.text), accent: read("--fq-accent", FALLBACK_TOKENS.accent) };
-    const glass = Number.parseFloat(style.getPropertyValue("--fq-glass-terminal"));
+    const tokens: AppTokens = { bg: read("--color-bg", FALLBACK_TOKENS.bg), text: read("--color-text", FALLBACK_TOKENS.text), accent: read("--color-accent", FALLBACK_TOKENS.accent) };
+    probe.remove();
+    const glass = Number.parseFloat(style.getPropertyValue("--glass-terminal"));
     if (Number.isFinite(glass) && glass >= 0 && glass < 1) tokens.glass = glass;
     return tokens;
   } catch { return FALLBACK_TOKENS; }
@@ -406,19 +411,17 @@ export function followTheme(tokens: AppTokens = readAppTokens()): TerminalTheme 
 }
 let followCache: { key: string; theme: TerminalTheme } | null = null;
 
-/** Calls `listener` when the app switches between light and dark: the OS appearance, or a forced data-theme. */
+/**
+ * Calls `listener` when the app's colors change: the OS appearance, or Settings › Appearance's
+ * Theme, Style, Background, or Highlight (each store writes its CSS before it tells listeners).
+ */
 export function watchAppTheme(listener: () => void): { dispose(): void } {
-  const disposers: (() => void)[] = [];
+  const disposers: (() => void)[] = [appearancePrefs, surfaceStylePrefs, backgroundPrefs, highlightPrefs].map((store) => store.subscribe(listener));
   try {
     const media = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
     if (media !== undefined) {
       media.addEventListener("change", listener);
       disposers.push(() => media.removeEventListener("change", listener));
-    }
-    if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-      const observer = new MutationObserver(listener);
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-background", "data-style", "data-glass-opacity", "data-opaque", "data-highlight", "class", "style"] });
-      disposers.push(() => observer.disconnect());
     }
   } catch { /* no document: nothing to watch */ }
   return { dispose: () => { for (const dispose of disposers) dispose(); } };

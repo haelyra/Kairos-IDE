@@ -2,7 +2,7 @@
 
 Kairos sandboxing is a separate feature from provider permissions. It is planned; Kairos does not currently add an operating-system sandbox to agent sessions. The technical design master plan's B7 (agent workspace isolation) and M9 (workspace and Git service) keep that enforcement after MVP. Worktrees isolate source changes and do not confine commands, network access, or credentials.
 
-Settings → Agent Configs presents provider permissions and Kairos sandboxing in separate cards. New Task and New Agent use the same provider permission picker and show Kairos sandboxing separately as unavailable. There is no Kairos sandbox enable switch, saved setting, or launch argument until enforcement exists.
+Settings → Agents › Permissions says in one sentence that Kairos adds no sandbox of its own. New Task and New Agent use the same provider permission choices, and their Permissions menu ends with the same note. There is no Kairos sandbox enable switch, saved setting, or launch argument until enforcement exists.
 
 ## Provider permissions
 

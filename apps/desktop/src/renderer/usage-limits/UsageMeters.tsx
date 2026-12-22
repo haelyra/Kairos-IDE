@@ -1,17 +1,18 @@
 // KAI-173: the status bar's middle: each signed-in provider's plan usage limits.
 // It shows as much as fits: a small bar and percent per window, then a shorter bar (KAI-203), then
-// percents only, then the provider's initial with its percents. KAI-203: a provider with a
-// 5-hour session window shows only that, and with a project open only the providers its agents use show (barWindows,
+// percents only, then the provider's initial with its percents. KAI-203: one window per provider,
+// the 5-hour session one unless another is closer to its limit, and with a project open only the providers its agents use show (barWindows,
 // visibleProviders). The fit is measured, not guessed: after each resize or
 // new reading the meters render with bars and step down while they overflow (before paint).
-// KAI-203: clicking a provider opens a small card that rises from the status bar with each window's
-// use and when it resets; an outside click, Escape, or a window resize closes it.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+// KAI-203: clicking a provider opens a popover above the status bar with each window's use and when
+// it resets; a second click, an outside click, or Escape closes it.
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import type { LoadMessage } from "../bridge.js";
 import { eventMeaning } from "../load.js";
+import { useViewPrefs } from "../shell/view-prefs.js";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/index.js";
 import {
-  LIMIT_SCOPE, METER_MODES, PROVIDER_SHORT, WINDOW_LABELS, barWindows, displayProviders, visibleProviders, movesUsage, percentText, providerTitle, usageDetails, usageLimitsFeedFor, usageTone,
+  LIMIT_SCOPE, METER_MODES, nearLimit, PROVIDER_SHORT, WINDOW_LABELS, barWindows, displayProviders, visibleProviders, movesUsage, percentText, providerTitle, usageDetails, usageLimitsFeedFor, usageTone,
   type DisplayProvider, type DisplayWindow, type MeterMode,
 } from "./model.js";
 
@@ -28,16 +29,16 @@ const Bar = (props: { w: DisplayWindow }) => (
   </span>
 );
 
-/** `onToggle` is absent on the hidden measured copies, which are never focusable. */
-function Provider(props: { p: DisplayProvider; mode: MeterMode; now: number; open?: boolean; onToggle?: (el: HTMLButtonElement, at: number) => void }) {
-  const { p, mode, now, open = false, onToggle } = props;
+/**
+ * One provider's meter. The live one is its details' PopoverTrigger, which passes it the click,
+ * ARIA and `data-state`; the hidden measured copies get `tabIndex={-1}` instead.
+ */
+function Provider({ p, mode, now, open = false, ...rest }: { p: DisplayProvider; mode: MeterMode; now: number; open?: boolean } & ComponentProps<"button">) {
   const name = mode === "mini" ? PROVIDER_SHORT[p.provider] ?? p.label.slice(0, 2) : p.label;
-  const cls = `usage-provider${p.stale ? " stale" : ""}${open ? " open" : ""}`;
   const title = providerTitle(p, now);
   const windows = barWindows(p.windows);
   return (
-    <button type="button" className={cls} data-provider={p.provider} title={open ? undefined : title} aria-label={title.replaceAll("\n", ". ")}
-      {...(onToggle === undefined ? { tabIndex: -1 } : { "aria-haspopup": "dialog" as const, "aria-expanded": open, onClick: (e) => onToggle(e.currentTarget, performance.timeOrigin + e.timeStamp) })}>
+    <button type="button" className={`usage-provider${p.stale ? " stale" : ""}`} data-provider={p.provider} title={open ? undefined : title} aria-label={title.replaceAll("\n", ". ")} {...rest}>
       <span className="usage-provider-name">{name}</span>
       {windows.length === 0 ? <span className="usage-empty">—</span> : mode === "compact" || mode === "mini" ? (
         <span className="usage-pct">
@@ -73,20 +74,13 @@ export function UsageDetails(props: { p: DisplayProvider; now: number }) {
           <span className="usage-details-window">{r.name}</span>
           <Bar w={byWindow.get(r.window)!} />
           <span className={`usage-pct ${toneOf(byWindow.get(r.window)!)}`}>{r.unknown ? "—" : `${percentText(r.usedPercent)} used`}</span>
-          <span className="usage-details-reset">{r.reset}</span>
+          {/* Wrap only beside the dot separators, never inside a time such as "Jan 2 10:46 PM". */}
+          <span className="usage-details-reset">{r.reset.replace(/(?<!·) (?![(·])/g, "\u00a0")}</span>
         </div>
       ))}
       {view.note !== null ? <div className="usage-details-note">{view.note}</div> : null}
     </>
   );
-}
-
-export const DETAILS_WIDTH = 280;
-
-/** Where the card sits: centred over its provider, kept inside the window, its bottom 6 px above the bar. */
-export function detailsPosition(trigger: { left: number; right: number; top: number }, viewport: { width: number; height: number }): { left: number; bottom: number } {
-  const centred = (trigger.left + trigger.right) / 2 - DETAILS_WIDTH / 2;
-  return { left: Math.round(Math.max(8, Math.min(centred, viewport.width - DETAILS_WIDTH - 8))), bottom: Math.round(viewport.height - trigger.top + 6) };
 }
 
 type Sizes = Record<MeterMode | "avail", number>;
@@ -112,7 +106,9 @@ export function UsageMeters(props: { bridge: CallingBridge; events?: EventSource
     return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
   }, [feed]);
 
-  const shown = visibleProviders(displayProviders(state), props.activeProviders ?? null);
+  const { allUsage } = useViewPrefs();
+  const relevant = visibleProviders(displayProviders(state), props.activeProviders ?? null);
+  const shown = allUsage ? relevant : nearLimit(relevant);
   const show = !state.unsupported && shown.length > 0;
 
   // Each mode is laid out once, hidden, so its natural width is known; the shown one is the
@@ -138,57 +134,44 @@ export function UsageMeters(props: { bridge: CallingBridge; events?: EventSource
 
   // KAI-203: the open provider's details. Its countdowns follow a local clock that ticks only while
   // the card is open; the tick re-renders and never reads (M16-C4 counts requests).
-  const [open, setOpen] = useState<null | { provider: string; trigger: HTMLButtonElement; at: { left: number; bottom: number } }>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [now, setNow] = useState(0);
-  const card = useRef<HTMLDivElement>(null);
-  // A provider that left the reading, or a meter row that went away, takes its card with it.
-  const openShown = open === null || !show ? undefined : shown.find((p) => p.provider === open.provider);
-  const active = openShown === undefined ? null : open;
-  const toggle = (provider: string, trigger: HTMLButtonElement, at: number): void => {
-    if (active?.provider === provider) { setOpen(null); return; }
-    setNow(at);
-    setOpen({ provider, trigger, at: detailsPosition(trigger.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }) });
+  // A provider that left the reading (its window reset, so it fell below the warning level) closes
+  // its details for good; otherwise they would reopen, and take focus, when it comes back.
+  if (open !== null && !shown.some((p) => p.provider === open)) setOpen(null);
+  const openChange = (provider: string, next: boolean): void => {
+    setOpen(next ? provider : null);
+    if (!next) return;
+    setNow(Date.now());
     feed.nudge();
   };
   useEffect(() => {
-    if (active === null) return;
+    if (open === null) return;
     const tick = setInterval(() => setNow(Date.now()), 30_000);
-    const outside = (event: MouseEvent): void => {
-      const target = event.target as Node | null;
-      if (card.current?.contains(target) || active.trigger.contains(target)) return;
-      setOpen(null);
-    };
-    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape") { setOpen(null); active.trigger.focus(); } };
-    const close = (): void => setOpen(null);
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("keydown", escape);
-    window.addEventListener("resize", close);
-    return () => {
-      clearInterval(tick);
-      document.removeEventListener("mousedown", outside);
-      document.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", close);
-    };
-  }, [active]);
+    return () => clearInterval(tick);
+  }, [open]);
 
-  const row = (m: MeterMode, live: boolean) => shown.map((p) => live
-    ? <Provider key={p.provider} p={p} mode={m} now={state.clock} open={active?.provider === p.provider} onToggle={(el, at) => toggle(p.provider, el, at)} />
-    : <Provider key={p.provider} p={p} mode={m} now={state.clock} />);
+  const live = (p: DisplayProvider) => (
+    <Popover key={p.provider} open={open === p.provider} onOpenChange={(next) => openChange(p.provider, next)}>
+      <PopoverTrigger asChild><Provider p={p} mode={mode} now={state.clock} open={open === p.provider} /></PopoverTrigger>
+      <PopoverContent className="usage-details" side="top" aria-label={`${p.label} usage limits`}>
+        <UsageDetails p={p} now={Math.max(now, state.clock)} />
+      </PopoverContent>
+    </Popover>
+  );
   return (
     // The narrowest form is kept: past it the coordinator line gives way (it ellipsizes) instead.
     <div className="usage-meters" ref={outer} data-mode={mode} aria-label={show ? "Usage limits" : undefined} style={show && sizes.mini > 0 ? { minWidth: sizes.mini } : undefined}>
       {show ? (
         <>
-          <div className="usage-meters-inner">{row(mode, true)}</div>
+          <div className="usage-meters-inner">{shown.map(live)}</div>
           <div className="usage-measure" aria-hidden="true">
-            {METER_MODES.map((m) => <div key={m} className="usage-meters-inner" data-mode={m} ref={(node) => { measured.current[m] = node; }}>{row(m, false)}</div>)}
+            {METER_MODES.map((m) => (
+              <div key={m} className="usage-meters-inner" data-mode={m} ref={(node) => { measured.current[m] = node; }}>
+                {shown.map((p) => <Provider key={p.provider} p={p} mode={m} now={state.clock} tabIndex={-1} />)}
+              </div>
+            ))}
           </div>
-          {active !== null && openShown !== undefined ? createPortal(
-            <div ref={card} className="usage-details" role="dialog" aria-label={`${openShown.label} usage limits`} style={{ left: active.at.left, bottom: active.at.bottom, width: DETAILS_WIDTH }}>
-              <UsageDetails p={openShown} now={Math.max(now, state.clock)} />
-            </div>,
-            document.body,
-          ) : null}
         </>
       ) : null}
     </div>

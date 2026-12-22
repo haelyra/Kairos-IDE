@@ -3,13 +3,13 @@
 // document that does not exist yet (a task's plan.md before the agent writes
 // it), a refused read, or a deleted file recovers on its own once the file is
 // there. Review of 260f463: a failed read used to stop polling for good.
-import type { FileRead, FileStat } from "../api/files.js";
+import { goneRoot, type FileRead, type FileStat } from "../api/files.js";
 import type { Timers } from "../workbench/layout.js";
 import { DocumentWatcher } from "./document-watch.js";
 
 export type DocumentState =
   | { phase: "loading" }
-  | { phase: "missing" }
+  | { phase: "missing"; gone?: "agent" | "task" }
   | { phase: "error"; message: string }
   | { phase: "ready"; read: FileRead; deleted: boolean };
 
@@ -61,7 +61,8 @@ export class DocumentModel {
       // A last good read stays visible; otherwise show why. Either way the
       // poll keeps checking, and a file that appears is read.
       if (this.state.phase === "ready") this.set({ ...this.state, deleted: isNotFound(error) || this.state.deleted });
-      else this.set(isNotFound(error) ? { phase: "missing" } : { phase: "error", message: errorText(error) });
+      else if (isNotFound(error)) { const gone = goneRoot(error); this.set(gone === null ? { phase: "missing" } : { phase: "missing", gone }); }
+      else this.set({ phase: "error", message: errorText(error) });
       this.watcher.setRevision(NO_REVISION);
     });
   }

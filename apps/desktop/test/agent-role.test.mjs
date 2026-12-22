@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createRoleDrag, moveRole, roleChoices, roleDragText, roleDropClass, roleMenuItems, rolePeers, roleState, toldText } from "../dist/renderer/agent-role.js";
+import { RoleCard, createRoleDrag, moveRole, roleChoices, roleDragText, roleDropClass, roleMenuItems, rolePeers, roleState, toldText } from "../dist/renderer/agent-role.js";
 import { AgentRow } from "../dist/renderer/queue/AgentRow.js";
-import { announceOrchestrator, NewTaskSheet, orchestratorPlan } from "../dist/renderer/queue/Sheets.js";
+import { announceOrchestrator, NewTaskForm, orchestratorPlan } from "../dist/renderer/queue/Sheets.js";
 import { ListModel } from "../dist/renderer/load.js";
 
 import { FakeBridge, agentView, statusView, taskView } from "./fake-bridge.mjs";
@@ -26,26 +26,24 @@ test("the role goes to the task's other open agents on the same Mac, never a she
 
 test("the menus: make, make instead of the holder, remove; none for a shell or on a phone", () => {
   const labels = (t, a) => roleChoices(t, a).map((c) => c.label);
-  assert.deepEqual(labels(taskView({ agents: [other] }), other), ["Make orchestrator"]);
-  assert.deepEqual(labels(task, other), ["Make orchestrator instead of Agent a"]);
+  assert.deepEqual(labels(taskView({ agents: [other] }), other), ["Make lead agent"]);
+  assert.deepEqual(labels(task, other), ["Make lead agent instead of Agent a"]);
   assert.deepEqual(roleChoices(task, other)[0].move, { to: other, from: lead });
-  assert.deepEqual(labels(task, lead), ["Remove orchestrator role"]);
+  assert.deepEqual(labels(task, lead), ["Remove lead agent role"]);
   assert.deepEqual(labels(task, shell), []);
   const two = taskView({ agents: [lead, other, agent("f", { role: "orchestrator" })] });
-  assert.deepEqual(labels(two, other), ["Make orchestrator instead of Agent a", "Make orchestrator instead of Agent f"]);
+  assert.deepEqual(labels(two, other), ["Make lead agent instead of Agent a", "Make lead agent instead of Agent f"]);
   assert.equal(roleMenuItems(new FakeBridge(), modelOf(task), other).length, 1);
   assert.deepEqual(roleMenuItems(phone(), modelOf(task), other), []);
 });
 
 test("only the orchestrator's row has the icon; it is a plain mark where the role cannot be moved", () => {
   const row = (bridge, a, extra = {}) => renderToStaticMarkup(createElement(AgentRow, { bridge, agent: a, model: modelOf(task), selected: false, onOpen() {}, ...extra }));
-  for (const compact of [false, true]) {
-    assert.match(row(new FakeBridge(), lead, { compact }), /<button type="button" class="role-badge" aria-haspopup="dialog"/);
-    assert.doesNotMatch(row(new FakeBridge(), other, { compact }), /role-badge/);
-    const read = row(phone(), lead, { compact });
-    assert.match(read, /<span class="role-badge"/);
-    assert.doesNotMatch(read, /<button[^>]*role-badge/);
-  }
+  assert.match(row(new FakeBridge(), lead), /<button type="button" class="role-badge" aria-haspopup="dialog"/);
+  assert.doesNotMatch(row(new FakeBridge(), other), /role-badge/);
+  const read = row(phone(), lead);
+  assert.match(read, /<span class="role-badge"/);
+  assert.doesNotMatch(read, /<button[^>]*role-badge/);
 });
 
 test("moveRole sends one agent.update with the revision the list holds, and says what happened", async () => {
@@ -56,7 +54,7 @@ test("moveRole sends one agent.update with the revision the list holds, and says
   const [{ body }] = bridge.callsOf("agent.update");
   assert.deepEqual({ ...body, command_id: "" }, { command_id: "", agent_id: "b", expected_revision: 4, role: "orchestrator", role_from: "a" });
   assert.deepEqual([model.applied.length, model.refreshed], [1, ["a"]]);
-  assert.match(roleState().note.text, /^Agent b is now the orchestrator\./);
+  assert.match(roleState().note.text, /^Agent b is now the lead agent\./);
 
   await moveRole(bridge, model, { to: null, from: lead });
   assert.equal(bridge.callsOf("agent.update")[1].body.role, "engineering");
@@ -67,7 +65,7 @@ test("moveRole sends one agent.update with the revision the list holds, and says
   bridge.on("agent.update", () => Object.assign(new Error("that agent is not the orchestrator anymore"), { code: "E_INVALID_ARGUMENT" }));
   assert.equal(await moveRole(bridge, model, { to: other, from: lead }), false);
   assert.equal(roleState().note.failed, true);
-  assert.match(roleState().note.text, /^The orchestrator did not change\. .*not the orchestrator anymore/);
+  assert.match(roleState().note.text, /^The lead agent did not change\. .*not the orchestrator anymore/);
 });
 
 test("the drag: a short press is a click, a drop on an agent of the task moves it, anything else and Escape do nothing", (t) => {
@@ -87,7 +85,7 @@ test("the drag: a short press is a click, a drop on an agent of the task moves i
   assert.equal(drag.dragged(), true, "its click opens nothing");
   assert.equal(roleDropClass(roleState().drag, "b"), " role-target role-over");
   assert.equal(roleDropClass(roleState().drag, "c"), "");
-  assert.equal(roleDragText(roleState().drag), "Make Agent b the orchestrator");
+  assert.equal(roleDragText(roleState().drag), "Make Agent b the lead agent");
   drag.handlers.onPointerUp(at(40, 0));
   assert.deepEqual([dropped, roleState().drag, keys.size], [["b"], null, 0]);
   drag.handlers.onMouseUp({ button: 0 });
@@ -110,6 +108,17 @@ test("the drag: a short press is a click, a drop on an agent of the task moves i
   assert.deepEqual([dropped, roleState().drag], [["b"], null]);
 });
 
+test("the card names the holder, lists who can take the role with Hand over, and offers Remove role", () => {
+  const html = renderToStaticMarkup(createElement(RoleCard, { bridge: new FakeBridge(), model: modelOf(task), agent: lead, onClose() {} }));
+  assert.match(html, /<strong>Agent a<\/strong>/);
+  assert.match(html, /Leads KAI-7: /);
+  assert.match(html, /<span>Agent b<\/span><small>Told<\/small>/);
+  assert.match(html, /aria-label="Hand the lead agent role to Agent b"[^>]*><span class="ui-button-label">Hand over</);
+  assert.doesNotMatch(html, /Agent c|Agent d/, "no shell, no agent on another Mac");
+  assert.doesNotMatch(html, />Tell them</, "an appointment already told them");
+  assert.match(html, />Remove role</);
+});
+
 test("who has been told: only an appointment is announced", () => {
   assert.equal(toldText(other, true), "Told");
   assert.equal(toldText(other, false), "");
@@ -117,11 +126,11 @@ test("who has been told: only an appointment is announced", () => {
   assert.equal(toldText({ ...other, role_notice: "follow", runtime: null, status: statusView({ ended: "exited" }) }, true), "Not told yet: not running");
 });
 
-test("New Task: the Orchestrator checkbox sits beside Launch an agent now, off, and needs an agent launch", () => {
+test("New Task: the Orchestrator checkbox sits beside Start an agent, off, and needs an agent launch", () => {
   const bridge = new FakeBridge();
-  const sheet = (extra) => renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, ...extra }));
-  assert.match(sheet(), /<div class="fq-toggle-row"><label class="fq-toggle"><input type="checkbox" checked=""\/><span>Launch an agent now<\/span><\/label><label class="fq-toggle" title="[^"]*"><input type="checkbox"\/>.*?<span>Orchestrator<\/span><\/label><\/div>/);
-  assert.doesNotMatch(sheet({ canLaunch: false }), /Orchestrator<\/span>/);
+  const sheet = (extra) => renderToStaticMarkup(createElement(NewTaskForm, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, defaultOptionsOpen: true, ...extra }));
+  assert.match(sheet(), /<div class="fq-toggle-row"><div data-slot="switch"[^>]*><button type="button" role="switch" aria-checked="true"[^]*?<label for="[^"]+" class="ui-check-label">Start an agent<\/label>(?:<span [^>]*class="ui-check-description">[^<]*<\/span>)?<\/div><\/div><div data-slot="switch"[^>]*><button type="button" role="switch" aria-checked="false"[^]*?<label for="[^"]+" class="ui-check-label">Lead agent<\/label>/);
+  assert.doesNotMatch(sheet({ canLaunch: false }), />Orchestrator<\/span>/);
   const plan = { ok: true, provider: "claude", options: { binary: "/x" } };
   assert.deepEqual(orchestratorPlan(plan), { ...plan, options: { binary: "/x", role: "orchestrator" } });
   assert.deepEqual(plan.options, { binary: "/x" });

@@ -1,77 +1,39 @@
-/* KAI-130: the task map (dependency tree, Kanban board, grid list, board by device) and the
-   queue rail's Tree · Board · Grid row. Colors come from the theme tokens. */
-
-/* The rail's view row, under Focus / Completed. */
-.fq-map-views {
-  display: flex; gap: 2px; padding: 2px;
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm);
-}
-.fq-map-views button {
-  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 24px; padding: 0 8px; white-space: nowrap;
-  background: transparent; border: none; border-radius: 5px;
-  color: var(--fq-text-muted); font-size: 12px; font-weight: 500; cursor: pointer;
-}
-.fq-map-views button:hover { color: var(--fq-text); }
-.fq-map-views button.on { background: var(--fq-accent-soft); color: var(--fq-accent-text); font-weight: 650; }
+/* KAI-130: the task map (dependency tree, Kanban board, grid list). Layout, and the tree's
+   canvas and the cards, which no component draws. Buttons, the view and scope controls, the
+   search field, dots and badges are ui/ components. Colors come from the theme tokens. */
 
 /* The page over the workbench. */
 .taskmap-page {
-  position: absolute; inset: 0; z-index: 20;
+  position: absolute; inset: 0; z-index: var(--z-sheet);
   display: flex; flex-direction: column; min-height: 0;
-  background: var(--fq-bg); color: var(--fq-text);
-  font: var(--fq-font-size)/1.4 var(--fq-font);
+  background: var(--color-bg); color: var(--color-text);
+  font: var(--text-base)/1.4 var(--font-sans);
+  /* Every tab's content starts and ends where the header does. */
+  --process-inset: var(--space-4);
+  --page-header-inset: var(--process-inset);
 }
 .taskmap-page:focus { outline: none; }
-.taskmap-header {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding: 8px 12px; border-bottom: 1px solid var(--fq-border);
-}
-.tm-back {
-  width: 28px; height: 28px; display: grid; place-items: center; flex: none;
-  font: 700 20px/1 var(--fq-font); color: var(--fq-text);
-  background: transparent; border: none; border-radius: var(--fq-radius-sm); cursor: pointer;
-}
-.tm-back:hover { background: var(--fq-surface-hover); }
-.tm-meta { font-size: 11.5px; color: var(--fq-text-muted); white-space: nowrap; }
-.tm-views { flex: none; }
-.tm-views button { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; flex: none; white-space: nowrap; }
+/* The header is the shared PageHeader; the search gives up width first (down to 96 px), then the
+   row wraps on a small window. */
+.taskmap-header { border-bottom: 1px solid var(--color-border); }
+.taskmap-header > .tm-search { flex: 1000 1 96px; max-width: 220px; }
+/* On a very narrow window the tabs scroll (TabList keeps the chosen one in view); the padding leaves room for the focus ring. */
+.taskmap-header > .tm-tabs { flex-shrink: 1; max-width: 100%; margin: calc(-1 * var(--space-1)); padding: var(--space-1); overflow-x: auto; scrollbar-width: none; }
 .tm-spacer { flex: 1; }
-.tm-search {
-  display: flex; align-items: center; gap: 6px; width: 190px; min-width: 140px; height: 28px; padding: 0 10px;
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-pill); color: var(--fq-text-muted);
-}
-.tm-search input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: var(--fq-text); font: inherit; font-size: 12px; }
-.tm-scope { flex: none; }
-.tm-scope button { padding: 0 10px; flex: none; }
-.tm-banner { margin: 8px 14px 0; }
-.tm-note {
-  margin: 8px 14px 0; padding: 8px 12px; font-size: 12px; color: var(--fq-text-muted);
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm);
-}
-.tm-note .fq-link { margin-left: 8px; }
+/* Banners line up with the cards below them. */
+.tm-banner { margin: var(--space-2) var(--process-inset) 0; }
 .taskmap-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .taskmap-body > .pane-empty { flex: 1; }
-.tm-count { font-size: 11px; font-weight: 600; color: var(--fq-text-faint); }
-.tm-empty { padding: 10px 6px; font-size: 12px; color: var(--fq-text-faint); text-align: center; }
+.tm-count { font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--color-text-muted); }
+.tm-empty { padding: var(--space-2-5) var(--space-1-5); font-size: var(--text-sm); color: var(--color-text-muted); text-align: center; }
 
-/* Status dots and small chips. */
-.tm-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--fq-status-backlog); }
-.tm-dot.status-in-progress { background: var(--fq-status-in-progress); }
-.tm-dot.status-qa { background: var(--fq-status-qa); }
-.tm-dot.status-resolved { background: var(--fq-status-resolved); }
-.tm-dot.status-cancelled { background: var(--fq-status-cancelled); }
-.tm-agents { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--fq-text-muted); }
-.tm-agents-dot { width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid currentColor; }
-.tm-agents.attention { color: var(--fq-agent-needs-you); }
-.tm-agents.attention .tm-agents-dot { background: currentColor; }
-.tm-priority { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fq-tone, var(--fq-text-muted)); }
-.tm-status { font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fq-status-backlog); }
-.tm-status.status-in-progress { color: var(--fq-status-in-progress); }
-.tm-status.status-qa { color: var(--fq-status-qa); }
-.tm-status.status-resolved { color: var(--fq-status-resolved); }
-.tm-status.status-cancelled { color: var(--fq-status-cancelled); }
-.taskmap-page .fq-key { font: 700 11px/1.2 var(--fq-mono); }
+/* The agents count; a warning dot and what for when an agent waits on the user. */
+.tm-agents { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--color-text-muted); white-space: nowrap; }
+/* A tree node has one fixed-height line for this, so the words end in an ellipsis rather than
+   run past the border; the board and grid have room for all of it. */
+.tm-agents-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The key is regular and muted, as in the queue; the title beside or under it carries the emphasis. */
+.taskmap-page .fq-key { font-variant-numeric: tabular-nums; font-size: var(--text-xs); color: var(--color-text-muted); line-height: var(--leading-tight); }
 
 /* Dependency tree. */
 .tm-tree { position: relative; flex: 1; min-height: 0; display: flex; }
@@ -80,133 +42,135 @@
 .tm-tree-sizer { position: relative; }
 .tm-tree-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .tm-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.tm-edge { fill: none; stroke-width: 1.4; transition: opacity 120ms; }
-.tm-edge.done { stroke: var(--fq-border-strong); }
-.tm-edge.open { stroke: var(--fq-text-muted); stroke-width: 1.6; }
-.tm-edge.lit { stroke: var(--fq-accent); stroke-width: 2; }
-.tm-edge.faded { opacity: 0.18; }
-.tm-arrowhead.done { fill: var(--fq-border-strong); }
-.tm-arrowhead.open { fill: var(--fq-text-muted); }
-.tm-arrowhead.lit { fill: var(--fq-accent); }
+.tm-edge { fill: none; stroke-width: 1.4; }
+.tm-edge.done { stroke: var(--color-rule-strong); }
+.tm-edge.open { stroke: var(--color-text-muted); stroke-width: 1.6; }
+.tm-edge.lit { stroke: var(--color-accent); stroke-width: 2; }
+.tm-edge.faded { stroke: var(--color-rule); stroke-width: 1.2; }
+.tm-arrowhead.done { fill: var(--color-rule-strong); }
+.tm-arrowhead.open { fill: var(--color-text-muted); }
+.tm-arrowhead.lit { fill: var(--color-accent); }
 
 .tm-node {
-  position: absolute; display: flex; flex-direction: column; gap: 3px; box-sizing: border-box;
-  padding: 6px 10px; text-align: left; cursor: pointer;
-  background: var(--fq-surface); color: var(--fq-text);
-  border: 1px solid var(--fq-border-strong); border-radius: 9px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-  font: inherit; transition: opacity 120ms, border-color 120ms;
+  position: absolute; display: flex; flex-direction: column; gap: var(--space-1); box-sizing: border-box;
+  padding: var(--space-1-5) var(--space-2-5); text-align: left; cursor: pointer;
+  background: var(--color-surface); color: var(--color-text);
+  /* The app is borderless, but a node is where its lines start and end, so it keeps an edge (KAI-325). */
+  border: 1px solid var(--color-rule-strong); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  font: inherit; transition: border-color var(--duration-fast), background var(--duration-fast);
 }
-.tm-node:hover { border-color: var(--fq-accent); }
-.tm-node:focus-visible { outline: 2px solid var(--fq-focus-ring); outline-offset: 1px; }
-.tm-node.status-in-progress { border-left: 3px solid var(--fq-status-in-progress); }
-.tm-node.status-qa { border-left: 3px solid var(--fq-status-qa); }
-.tm-node.closed { background: var(--fq-surface-sunken); color: var(--fq-text-muted); box-shadow: none; }
-.tm-node.closed .tm-node-title { color: var(--fq-text-muted); }
-.tm-node.selected { border-color: var(--fq-accent); box-shadow: 0 0 0 2px var(--fq-accent-soft); }
-.tm-node.upstream, .tm-node.downstream { border-color: var(--fq-accent); }
-.tm-node.faded { opacity: 0.32; }
-.tm-node.match { box-shadow: 0 0 0 2px var(--fq-warning-soft); border-color: var(--fq-warning); }
-.tm-node-head { display: flex; align-items: center; gap: 6px; min-width: 0; height: 14px; }
+.tm-node:hover { border-color: var(--color-accent-ring); }
+.tm-node:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.tm-node.closed { background: var(--color-sunken); color: var(--color-text-muted); box-shadow: none; }
+.tm-node.closed .tm-node-title { color: var(--color-text-muted); }
+.tm-node.selected { border-color: var(--color-accent-ring); }
+.tm-node.upstream, .tm-node.downstream { border-color: var(--color-accent-ring); }
+.tm-node.faded { background: var(--color-sunken); border-color: var(--color-rule); box-shadow: none; color: var(--color-text-faint); }
+.tm-node.faded .tm-node-title, .tm-node.faded .fq-key { color: var(--color-text-faint); }
+.tm-node.match { border-color: var(--color-accent); background: var(--color-selection); }
+.tm-node-head { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; height: 14px; }
 .tm-node-title {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-  font-size: 11.5px; line-height: 14px; word-break: break-word;
+  font-size: var(--text-sm); font-weight: var(--weight-medium); line-height: 14px; word-break: break-word;
 }
-.tm-node-flag { font-size: 10px; font-weight: 650; white-space: nowrap; }
-.tm-node-flag.blocked { color: var(--fq-warning); }
-.tm-node-flag.ready { color: var(--fq-success); }
-.tm-node-flag.done { color: var(--fq-text-faint); }
+.tm-node-flag { font-size: var(--text-xs); font-weight: var(--weight-semibold); white-space: nowrap; }
+.tm-node-flag.blocked { color: var(--color-text-muted); }
+.tm-node-flag.ready { color: var(--color-success); }
+.tm-node-flag.done { color: var(--color-text-faint); }
 
-.tm-unlinked { position: sticky; left: 0; box-sizing: border-box; padding: 8px 24px 28px; cursor: default; }
-.tm-unlinked h3, .tm-grid-group h3 {
-  display: flex; align-items: center; gap: 8px; margin: 4px 0 10px;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fq-text-muted);
+.tm-unlinked { position: sticky; left: 0; box-sizing: border-box; padding: var(--space-2) var(--process-inset) var(--space-8); cursor: default; }
+.tm-unlinked h3, .tm-grid-group h3, .tm-device-group h3 {
+  display: flex; align-items: center; gap: var(--space-2); margin: var(--space-1) 0 var(--space-2-5);
+  font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--color-text-muted);
 }
-/* The section's toggle keeps the heading's look. */
+/* The section's toggle is a raw button that keeps the heading's look. */
 .tm-unlinked-toggle {
-  display: inline-flex; align-items: center; gap: 8px; margin-left: -6px; padding: 4px 6px;
-  background: transparent; border: none; border-radius: 5px; cursor: pointer;
-  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
+  display: inline-flex; align-items: center; gap: var(--space-2); margin-left: calc(-1 * var(--space-1-5)); padding: var(--space-1) var(--space-1-5);
+  background: transparent; border: none; border-radius: var(--radius-sm); cursor: pointer;
+  font: inherit; color: inherit;
 }
-.tm-unlinked-toggle:hover { background: var(--fq-surface-hover); color: var(--fq-text); }
-.tm-unlinked-toggle:focus-visible { outline: 2px solid var(--fq-focus-ring); }
-.tm-unlinked-toggle .fq-icon { transition: transform 120ms; }
-.tm-unlinked-toggle[aria-expanded="true"] .fq-icon { transform: rotate(90deg); }
-.tm-unlinked-matches { color: var(--fq-warning); }
-.tm-unlinked-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); gap: 10px; }
+.tm-unlinked-toggle:hover { background: var(--color-hover); color: var(--color-text); }
+.tm-unlinked-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.tm-unlinked-matches { color: var(--color-accent-text); }
+.tm-unlinked-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); gap: var(--space-2-5); }
 .tm-unlinked-grid .tm-node { position: relative; height: 60px; }
 
 .tm-tree-controls {
-  position: absolute; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 4px; padding: 4px;
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-sm);
-  box-shadow: var(--fq-shadow, 0 2px 8px rgba(0, 0, 0, 0.15));
+  position: absolute; right: var(--space-3); bottom: var(--space-3); display: flex; align-items: center; gap: var(--space-0-5); padding: var(--space-1);
+  background: var(--color-surface); border-radius: var(--radius-md); box-shadow: var(--shadow-popover);
 }
-.tm-tree-controls > button {
-  min-width: 28px; height: 26px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; border: none; border-radius: 5px; color: var(--fq-text); font: inherit; font-size: 14px; cursor: pointer;
-}
-.tm-tree-controls > button:hover:not(:disabled) { background: var(--fq-surface-hover); }
-.tm-tree-controls > button:disabled { opacity: 0.4; cursor: default; }
-.tm-tree-controls .tm-zoom-value { min-width: 46px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--fq-text-muted); }
-.tm-orient { flex: none; margin-left: auto; }
-.tm-orient button { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; flex: none; }
+.tm-zoom-value { min-width: 52px; font-variant-numeric: tabular-nums; }
+.tm-orient { margin-left: auto; }
 
 /* Cards (board and grid). */
 .tm-card {
-  display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; min-width: 0;
-  padding: 9px 11px; cursor: pointer;
-  background: var(--fq-surface); border: 1px solid var(--fq-border); border-radius: var(--fq-radius-card, 10px);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  display: flex; flex-direction: column; gap: var(--space-1-5); box-sizing: border-box; min-width: 0;
+  padding: var(--space-2-5) var(--space-3); cursor: pointer;
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
-.tm-card:hover { border-color: var(--fq-border-strong); }
-.tm-card:focus-visible { outline: 2px solid var(--fq-focus-ring); outline-offset: 1px; }
-.tm-card.selected { border-color: var(--fq-accent); box-shadow: 0 0 0 2px var(--fq-accent-soft); }
-.tm-card.closed { background: var(--fq-surface-sunken); }
-.tm-card.closed .tm-card-title { color: var(--fq-text-muted); }
-.tm-card.needs-attention { border-left: 3px solid var(--fq-agent-needs-you); }
+.tm-card:hover { background: var(--color-surface-2); }
+.tm-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.tm-card.selected { border-color: var(--color-accent-ring); }
+.tm-card.closed .tm-card-title { color: var(--color-text-muted); }
 .tm-card[draggable="true"] { cursor: grab; }
-.tm-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tm-card-title { font-size: 12.5px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
-.tm-card-summary { font-size: 12px; color: var(--fq-text-muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.tm-card-waits { font-size: 11px; font-weight: 600; color: var(--fq-warning); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tm-card-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
-.tm-age { font-size: 11px; color: var(--fq-text-faint); }
+.tm-card-head { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+.tm-card-title { font-size: var(--text-base); font-weight: var(--weight-medium); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.tm-card-summary { font-size: var(--text-sm); color: var(--color-text-muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tm-card-waits { font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-card-foot { display: flex; align-items: center; gap: var(--space-2); margin-top: auto; }
+.tm-age, .tm-priority { font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; }
 
 /* Kanban board. */
 .tm-board-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.tm-confirm {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 14px 0; padding: 8px 12px; font-size: 12px;
-  background: var(--fq-danger-soft); border: 1px solid var(--fq-danger); border-radius: var(--fq-radius-sm);
+.tm-confirm { margin: var(--space-2) var(--space-4) 0; }
+/* The columns share the width. When they do not all fit at their minimum, Board.tsx sets
+   --tm-column-width so the first screen shows whole columns and only the edge of the next
+   (--tm-column-peek, narrower than the header's padding, so no word of a header is cut); scrolling
+   snaps a column start to the board's edge. */
+.tm-board {
+  --tm-board-pad-x: var(--space-4);
+  --tm-column-pad-x: var(--space-3);
+  --tm-column-peek: var(--space-2-5);
+  flex: 1; min-height: 0; display: flex; gap: var(--space-3);
+  padding: var(--space-3) var(--tm-board-pad-x) var(--space-4); overflow-x: auto;
+  scroll-snap-type: x mandatory; scroll-padding-inline: var(--tm-board-pad-x);
 }
-.tm-confirm span { flex: 1; min-width: 200px; }
-.tm-confirm button { font: inherit; padding: 4px 12px; border-radius: var(--fq-radius-sm); border: 1px solid var(--fq-border-strong); background: var(--fq-surface); color: var(--fq-text); cursor: pointer; }
-.tm-confirm button.danger { background: var(--fq-danger); border-color: transparent; color: var(--fq-on-accent, #fff); }
-.tm-board { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 12px 14px 14px; overflow-x: auto; }
 .tm-column {
-  flex: 1 0 210px; max-width: 340px; min-height: 0; display: flex; flex-direction: column;
-  background: var(--fq-surface-2); border: 1px solid transparent; border-radius: var(--fq-radius, 12px);
-  transition: border-color 120ms, background 120ms;
+  /* Equal widths: the basis is 0 and the minimum explicit, so a long card line cannot widen one column. */
+  flex: 1 1 0; min-width: 176px; max-width: 340px; min-height: 0; display: flex; flex-direction: column;
+  scroll-snap-align: start;
+  /* Below the window's own color in both themes, so the cards (surface) are raised on it. */
+  background: var(--color-panel); border: 1px solid transparent; border-radius: var(--radius-lg);
+  transition: border-color var(--duration-fast), background var(--duration-fast);
 }
-.tm-column.drop { border-color: var(--fq-accent); background: var(--fq-accent-soft); }
-.tm-column.no-drop { opacity: 0.55; }
-.tm-column-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
-.tm-column-title { font-size: 12px; font-weight: 700; }
-.tm-column-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 8px 10px; }
+.tm-board[data-scrolls] .tm-column:not(.strip) { flex: none; width: var(--tm-column-width); max-width: none; }
+/* An empty column: its glyph, its name written top to bottom and its count, as wide as the header's
+   padding and one line. It is not a snap point, so scrolling stops on full columns. */
+.tm-column.strip { flex: none; min-width: 0; scroll-snap-align: none; }
+.tm-column.strip .tm-column-head { flex-direction: column; }
+.tm-column.strip .tm-column-title { writing-mode: vertical-rl; }
+.tm-column.drop { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.tm-column.no-drop { background: var(--color-sunken); }
+.tm-column.no-drop .tm-column-title { color: var(--color-text-faint); }
+.tm-column-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2-5) var(--tm-column-pad-x) var(--space-1-5); }
+.tm-column-title { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.tm-column-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-1) var(--space-2) var(--space-2-5); }
 
 /* Board by device (KAI-307). */
 .tm-device { flex-basis: 250px; max-width: 420px; }
-.tm-device .tm-column-head { color: var(--fq-text-muted); }
-.tm-device .tm-column-title { color: var(--fq-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-device .tm-column-head { color: var(--color-text-muted); }
+.tm-device .tm-column-title { color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-device-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.tm-device-note { font-size: 11px; color: var(--fq-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tm-device.offline .tm-device-note { color: var(--fq-warning); }
-.tm-device-group { display: flex; flex-direction: column; gap: 8px; }
-.tm-device-group h3 { display: flex; align-items: center; gap: 6px; margin: 4px 4px 0; font-size: 11px; font-weight: 650; color: var(--fq-text-muted); }
-.tm-card-also { font-size: 11px; color: var(--fq-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-device-note { font-size: var(--text-xs); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-device.offline .tm-device-note { color: var(--color-warning); }
+.tm-device-group { display: flex; flex-direction: column; gap: var(--space-2); }
+.tm-card-also { font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Grid list. */
-.tm-grid-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 18px 24px; }
-.tm-grid-group { margin-top: 10px; }
-.tm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.tm-grid-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--process-inset) var(--space-6); }
+.tm-grid-group { margin-top: var(--space-2-5); }
+.tm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); }
 .tm-grid .tm-card { min-height: 116px; }
-.tm-grid-note { margin-top: 16px; }
+.tm-grid-note { margin-top: var(--space-4); }

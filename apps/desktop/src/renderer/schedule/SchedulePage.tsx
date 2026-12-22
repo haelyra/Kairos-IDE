@@ -1,33 +1,33 @@
 // Mobile counterpart: mobile/ScheduleScreen.tsx (parity.ts row "Schedule").
 // KAI-128 lane 3: Focus Queue's Schedule panel (Sources/ECCFocusQueue/ScheduleTimelineView.swift)
-// as a page over the workbench, like the task map (taskmap/TaskMapPage.tsx). An arrangement view
+// as the Process page's Schedule tab (KAI-325, taskmap/TaskMapPage.tsx). An arrangement view
 // of every scheduled job: each lane is the task a job acts on (app jobs share one lane). Drag a
 // clip to retime it, click it for details. Zooming keeps the selected clip centered, or now at
 // the leading edge; the past two days are reachable by scrolling back.
 //
 // Lane 4 mounts it from App.tsx and owns the data (contract.ts): this file never fetches.
+import { GlobeIcon, RotateCwIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react";
 import { isAppProject } from "@kairos/domain/project-rules";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import {
   KIND_COLORS, KIND_INFO, JOB_KINDS, movedFireDate, movedStatus, OUTCOME_COLORS, OUTCOME_INFO, processTimeZone, RUN_OUTCOMES, rangeLabel,
   SCHEDULE_RANGES, snapMinutes, zoneLabel, zoneShortName, type ScheduleRangeHours, type TimelineClip, type TimelineMove,
 } from "@kairos/domain/schedule";
 import { useNow } from "../hooks.js";
-import { MenuButton, type MenuItem } from "../queue/Menu.js";
+import { Button, IconButton, MenuButton, Popover, PopoverAnchor, PopoverContent, SegmentedControl, focusIsLost, type MenuItem } from "../ui/index.js";
 import type { SchedulePageProps } from "./contract.js";
-import { ClipDetail } from "./ClipDetail.js";
-import { IconClose, IconGlobe, IconReload, IconSchedule, IconZoomIn, IconZoomOut, OUTCOME_ICONS } from "./icons.js";
+import { ClipDetail, OUTCOME_ICONS } from "./ClipDetail.js";
 import { clipText, Lane, type ClipHandlers, type ClipState } from "./Lane.js";
 import { arrange, METRICS } from "./layout.js";
 import { readSchedulePrefs, saveSchedulePrefs, type SchedulePrefs } from "./prefs.js";
 import { Grid, Ruler } from "./Ruler.js";
+import { plural } from "../format.js";
 import { remoteHost } from "@kairos/domain/host";
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const DRAG_THRESHOLD = 4;
-const POPOVER_WIDTH = 300;
 
 /** Focus Queue's zone choices after "This Mac". */
 export const ZONE_CHOICES = [
@@ -35,21 +35,20 @@ export const ZONE_CHOICES = [
   "Europe/London", "Europe/Berlin", "Asia/Kolkata", "Asia/Tokyo", "Australia/Sydney",
 ] as const;
 
-export const EMPTY_TEXT = "Schedule an agent from the new-task form, run `kairos schedule add`, or turn on a scheduled report in Settings.";
-export const UNSUPPORTED_TEXT = "This kairosd is older than the Schedule panel. Scheduled report runs still show; agent schedules appear after the next kairosd update.";
-
-/** Lane 4 may add this prop to contract.ts; the report popover offers it only when present. */
-type Props = SchedulePageProps & { openReportSettings?: () => void; embedded?: boolean };
+export const EMPTY_COMMAND = "kairos schedule add";
+/** The empty page's sentence; the page sets EMPTY_COMMAND in code type. */
+export const EMPTY_TEXT = `Schedule an agent from New task › Options, run ${EMPTY_COMMAND}, or turn on a scheduled report in Settings › General.`;
+export const UNSUPPORTED_TEXT = "Agent schedules need the updated Kairos service. Scheduled report runs still show.";
 
 type Drag = { clipId: string; pointerId: number; x0: number; moved: boolean };
 
-export function SchedulePage(props: Props) {
+export function SchedulePage(props: SchedulePageProps) {
   const now = useNow(30_000);
   return <ScheduleView {...props} now={now} />;
 }
 
 /** The page at a given `now` (SchedulePage refreshes it every 30 seconds). */
-export function ScheduleView(props: Props & { now: number }) {
+export function ScheduleView(props: SchedulePageProps & { now: number }) {
   const { data, actions, now } = props;
   const [prefs, setPrefsState] = useState<SchedulePrefs>(() => readSchedulePrefs());
   const setPrefs = (patch: Partial<SchedulePrefs>) => setPrefsState((p) => { const next = { ...p, ...patch }; saveSchedulePrefs(next); return next; });
@@ -59,7 +58,8 @@ export function ScheduleView(props: Props & { now: number }) {
   const [width, setWidth] = useState(0);
   const [view, setView] = useState({ left: 0, width: 0 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<{ clipId: string; left: number; top: number; anchor: DOMRect; measured: boolean } | null>(null);
+  // The clip whose details are open, and its element, which the popover is placed by.
+  const [detail, setDetail] = useState<{ clipId: string; anchor: { current: HTMLElement } } | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusAt, setFocusAt] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -136,25 +136,9 @@ export function ScheduleView(props: Props & { now: number }) {
     setSelectedId(clip.id);
     setFocusAt(clip.start);
     bump(true);
-    const rect = element.getBoundingClientRect();
-    setDetail({ clipId: clip.id, ...popoverPosition(rect, 0), anchor: rect, measured: false });
+    setDetail({ clipId: clip.id, anchor: { current: element } });
   };
   const clearSelection = () => { setSelectedId(null); setFocusAt(null); setDetail(null); };
-  const popover = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (activeDetail === null || activeDetail.measured || popover.current === null) return;
-    setDetail({ ...activeDetail, ...popoverPosition(activeDetail.anchor, popover.current.getBoundingClientRect().height), measured: true });
-  }, [activeDetail]);
-  useEffect(() => {
-    if (activeDetail === null) return;
-    const outside = (e: MouseEvent) => {
-      const target = e.target instanceof Element ? e.target : null;
-      if (target === null || popover.current?.contains(target) || target.closest(".sch-clip") !== null) return;
-      setDetail(null);
-    };
-    document.addEventListener("mousedown", outside);
-    return () => document.removeEventListener("mousedown", outside);
-  }, [activeDetail]);
 
   // ---------------------------------------------------------------- moving
   const commit = async (clip: TimelineClip, offsetPx: number) => {
@@ -239,7 +223,11 @@ export function ScheduleView(props: Props & { now: number }) {
     setBusy(true);
     try {
       const result = await actions.cancel(scheduleId);
-      if (result.ok) { setDetail(null); setStatus(`${title} was cancelled.`); actions.reload(); }
+      if (result.ok) {
+        // The clip goes with the reload: focus the page, not the clip that is about to disappear.
+        pageRef.current?.focus({ preventScroll: true });
+        setDetail(null); setStatus(`${title} was cancelled.`); actions.reload();
+      }
       else setStatus(`${title} could not be cancelled. ${result.error}`);
     } catch (error) {
       setStatus(`${title} could not be cancelled. ${error instanceof Error ? error.message : String(error)}`);
@@ -249,50 +237,29 @@ export function ScheduleView(props: Props & { now: number }) {
   };
 
   // ---------------------------------------------------------------- Escape
-  // Escape closes a popover or a pending nudge first, then the page (TaskMapPage's rule), and
-  // leaves an open menu or a modal sheet alone.
+  // Escape drops a pending nudge first; the next one closes the Process page (TaskMapPage).
   const pageRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!props.embedded) pageRef.current?.focus({ preventScroll: true }); }, [props.embedded]);
-  const escapeState = useRef({ detail: false, cancelNudge, close: props.close });
-  useEffect(() => { escapeState.current = { detail: activeDetail !== null, cancelNudge, close: props.close }; });
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[aria-modal="true"]') !== null || document.querySelector(".fq-menu") !== null) return;
-      const target = e.target instanceof Node ? e.target : null;
-      if (target !== null && target !== document.body && pageRef.current?.contains(target) !== true) return;
-      e.preventDefault();
-      const s = escapeState.current;
-      if (s.detail) { setDetail(null); return; }
-      if (s.cancelNudge()) return;
-      s.close();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  const onEscape = (e: ReactKeyboardEvent) => { if (e.key === "Escape" && cancelNudge()) e.preventDefault(); };
 
   // ---------------------------------------------------------------- controls
   const changeZoom = (value: number) => { setZoom(value); bump(false); };
   const changeRange = (hours: ScheduleRangeHours) => { setPrefs({ rangeHours: hours }); bump(false); };
   const changeScope = (all: boolean) => { setPrefs({ allProjects: all }); bump(false); };
   const scopeItems = (): MenuItem[] => [
-    { label: project === null ? "This project" : `This project · ${project.name}`, checked: !prefs.allProjects, onSelect: () => changeScope(false) },
-    { label: "All projects", checked: prefs.allProjects, onSelect: () => changeScope(true) },
+    { kind: "radio", group: "scope", label: project === null ? "This project" : `This project · ${project.name}`, checked: !prefs.allProjects, onSelect: () => changeScope(false) },
+    { kind: "radio", group: "scope", label: "All projects", checked: prefs.allProjects, onSelect: () => changeScope(true) },
   ];
   const zoneItems = (): MenuItem[] => [
-    { label: joinDisplayParts([`This ${remoteHost()}`, zoneLabel(macZone, now)]), checked: prefs.zone === "", onSelect: () => setPrefs({ zone: "" }) },
+    { kind: "radio", group: "zone", label: joinDisplayParts([`This ${remoteHost()}`, zoneLabel(macZone, now)]), checked: prefs.zone === "", onSelect: () => setPrefs({ zone: "" }) },
     { kind: "separator" },
-    ...ZONE_CHOICES.map((id): MenuItem => ({ label: joinDisplayParts([id.replaceAll("_", " "), zoneLabel(id, now)]), checked: prefs.zone === id, onSelect: () => setPrefs({ zone: id }) })),
+    ...ZONE_CHOICES.map((id): MenuItem => ({ kind: "radio", group: "zone", label: joinDisplayParts([id.replaceAll("_", " "), zoneLabel(id, now)]), checked: prefs.zone === id, onSelect: () => setPrefs({ zone: id }) })),
   ];
   const scopeLabel = appScope ? "All projects" : props.selectedProjectId === null || !prefs.allProjects ? (project === null ? "This project" : `This project · ${project.name}`) : "All projects";
 
   const builds = data.builds ?? [];
-  const count = layout.jobs.length - layout.jobs.filter((job) => job.build !== undefined).length;
   const waitingBuilds = builds.filter((b) => b.state === "waiting").length;
   const runningBuilds = builds.length - waitingBuilds;
   const detailClip = activeDetail === null ? undefined : clipById.get(activeDetail.clipId);
-  const laneTop = METRICS.rulerHeight + 1;
-  const bodyHeight = layout.groups.reduce((h, g) => h + (layout.showsGroupTitles ? METRICS.groupHeight : 0) + g.tracks.reduce((s, t) => s + t.height + 1, 0), 0);
   const clipState: ClipState = { selectedId: activeSelectedId, detailId: activeDetail?.clipId ?? null, hoveredId, offsets };
 
   let body;
@@ -301,7 +268,7 @@ export function ScheduleView(props: Props & { now: number }) {
       <div className="sch-state" role="alert">
         <p className="sch-state-title">The schedule could not load.</p>
         <p className="sch-state-text">{data.error}</p>
-        <button type="button" onClick={actions.reload}>Retry</button>
+        <Button onClick={actions.reload}>Retry</Button>
       </div>
     );
   } else if (!data.loaded) {
@@ -309,135 +276,127 @@ export function ScheduleView(props: Props & { now: number }) {
   } else if (layout.groups.length === 0) {
     body = (
       <div className="sch-state">
-        <span className="sch-state-icon"><IconSchedule size={28} /></span>
         <p className="sch-state-title">Nothing scheduled</p>
-        <p className="sch-state-text">{EMPTY_TEXT}</p>
+        <p className="sch-state-text">{EMPTY_TEXT.split(EMPTY_COMMAND)[0]}<code>{EMPTY_COMMAND}</code>{EMPTY_TEXT.split(EMPTY_COMMAND)[1]}</p>
       </div>
     );
   } else {
+    // --sch-head-width: the lane names' column, for CSS; the heads, the grid and the clips' text keep clear of it.
     body = (
-      <div className="sch-scroll" ref={scrollRef} onScroll={onScroll}>
+      <div className="sch-scroll" ref={scrollRef} onScroll={onScroll} style={{ "--sch-head-width": `${METRICS.headerWidth}px` } as CSSProperties}>
         <div className="sch-canvas" style={{ width: METRICS.headerWidth + contentWidth }}>
           <div className="sch-row sch-ruler-row">
             <div className="sch-head sch-zone-head" style={{ height: METRICS.rulerHeight }}>
               <span className="sch-zone-title">Times in {zoneShortName(now, zone)}</span>
-              <span className="sch-zone-sub">{prefs.zone === "" ? zoneLabel(zone, now) : `This ${remoteHost()}: ${zoneLabel(macZone, now)}`}</span>
+              {/* Only when another zone is chosen: then this computer's is worth knowing. */}
+              {prefs.zone === "" ? null : <span className="sch-zone-sub">This {remoteHost()}: {zoneLabel(macZone, now)}</span>}
             </div>
-            <Ruler window={win} visible={visibleRange} pxPerMs={pxPerMs} now={now} zone={zone} width={contentWidth} />
+            <Ruler window={win} visible={visibleRange} pxPerMs={pxPerMs} now={now} zone={zone} width={contentWidth} from={view.left} to={view.left + view.width - METRICS.headerWidth} />
           </div>
-          <Grid window={win} visible={visibleRange} pxPerMs={pxPerMs} now={now} zone={zone} top={laneTop} height={bodyHeight} width={contentWidth} />
-          {layout.groups.map(({ group, tracks }) => (
-            <div key={group.id} className="sch-group" role="group" aria-label={group.title}>
-              {layout.showsGroupTitles ? (
-                <div className="sch-row sch-group-row" style={{ height: METRICS.groupHeight }}>
-                  <div className="sch-head sch-group-title">{group.title}</div>
-                  <div className="sch-group-band" style={{ width: contentWidth }} />
-                </div>
-              ) : null}
-              {tracks.map((item) => (
-                <div key={item.track.id} className="sch-row sch-lane-row" style={{ height: item.height }}>
-                  {item.track.taskId !== null ? (
-                    <button type="button" className="sch-head sch-lane-head" title={`Open ${item.track.title}`} onClick={() => props.openTask(item.track.taskId!)}>
-                      <span className="sch-lane-title">{item.track.title}</span>
-                      <span className="sch-lane-sub">{item.track.subtitle}</span>
-                    </button>
-                  ) : (
-                    <div className="sch-head sch-lane-head" title={item.track.subtitle}>
-                      <span className="sch-lane-title">{item.track.title}</span>
-                      <span className="sch-lane-sub">{item.track.subtitle}</span>
-                    </div>
-                  )}
-                  <Lane item={item} window={win} pxPerMs={pxPerMs} width={contentWidth} zone={zone} state={clipState} handlers={handlers}
-                    onEmptyClick={clearSelection} />
-                </div>
-              ))}
-            </div>
-          ))}
+          <div className="sch-lanes">
+            <Grid window={win} visible={visibleRange} pxPerMs={pxPerMs} now={now} zone={zone} width={contentWidth} from={view.left} />
+            {layout.groups.map(({ group, tracks }) => (
+              <div key={group.id} className="sch-group" role="group" aria-label={group.title}>
+                {layout.showsGroupTitles ? (
+                  <div className="sch-row sch-group-row" style={{ height: METRICS.groupHeight }}>
+                    <div className="sch-head sch-group-title">{group.title}</div>
+                    <div className="sch-group-band" style={{ width: contentWidth }} />
+                  </div>
+                ) : null}
+                {tracks.map((item) => (
+                  <div key={item.track.id} className="sch-row sch-lane-row" style={{ height: item.height }}>
+                    {item.track.taskId !== null ? (
+                      <button type="button" className="sch-head sch-lane-head" title={`Open ${item.track.title}`} onClick={() => props.openTask(item.track.taskId!)}>
+                        <span className="sch-lane-title">{item.track.title}</span>
+                        <span className="sch-lane-sub">{item.track.subtitle}</span>
+                      </button>
+                    ) : (
+                      <div className="sch-head sch-lane-head" title={item.track.subtitle}>
+                        <span className="sch-lane-title">{item.track.title}</span>
+                        <span className="sch-lane-sub">{item.track.subtitle}</span>
+                      </div>
+                    )}
+                    <Lane item={item} window={win} pxPerMs={pxPerMs} width={contentWidth} zone={zone} state={clipState} handlers={handlers} visibleLeft={view.left}
+                      onEmptyClick={clearSelection} />
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className={`schedule-page${props.embedded ? " embedded" : ""}`} ref={pageRef} tabIndex={-1} aria-label="Schedule">
-      {props.embedded ? null : (
-        <header className="sch-header">
-          <span className="sch-header-icon"><IconSchedule /></span>
-          <div className="sch-heading">
-            <span className="sch-title">Schedule</span>
-            <span className="sch-sub">{joinDisplayParts([`${count} scheduled job${count === 1 ? "" : "s"}`, ...(builds.length === 0 ? [] : [`${runningBuilds} build${runningBuilds === 1 ? "" : "s"} running, ${waitingBuilds} waiting`])])}</span>
-          </div>
-          <span className="sch-spacer" />
-          <button type="button" className="sch-icon-button" aria-label="Reload schedule" title="Reload scheduled jobs" onClick={actions.reload}><IconReload /></button>
-          <button type="button" className="sch-icon-button" aria-label="Close schedule" title="Close schedule (Esc)" onClick={props.close}><IconClose /></button>
-        </header>
-      )}
+    <div className="schedule-page" ref={pageRef} tabIndex={-1} aria-label="Schedule" onKeyDown={onEscape}>
       <div className="sch-controls">
         <div className="sch-controls-group">
-          <MenuButton className="sch-menu" label={<>{scopeLabel} <span className="sch-caret" aria-hidden="true">▾</span></>} ariaLabel={`Projects: ${scopeLabel}`}
+          <MenuButton variant="secondary" size="sm" label={scopeLabel} ariaLabel={`Projects: ${scopeLabel}`}
             title="Show jobs for the selected project, or for every project" disabled={props.selectedProjectId === null || appScope} items={scopeItems} />
-          <div className="fq-segmented sch-range" role="radiogroup" aria-label="Range" title="How far ahead of now the timeline shows">
-            {SCHEDULE_RANGES.map((h) => (
-              <button key={h} type="button" role="radio" aria-checked={prefs.rangeHours === h} className={prefs.rangeHours === h ? "on" : ""} onClick={() => changeRange(h)}>{rangeLabel(h)}</button>
-            ))}
-          </div>
+          <SegmentedControl size="sm" ariaLabel="Range" value={String(prefs.rangeHours)} onValueChange={(v) => changeRange(Number(v) as ScheduleRangeHours)}
+            options={SCHEDULE_RANGES.map((h) => ({ value: String(h), label: rangeLabel(h), title: `Show ${rangeLabel(h)} ahead of now` }))} />
         </div>
         <div className="sch-controls-group sch-controls-end">
           <label className="sch-zoom" title="Zoom in on the timeline. Keeps the selected clip centered, or now at the left edge.">
-            <IconZoomOut />
+            <ZoomOutIcon size={12} />
             <input type="range" min={0} max={1} step={0.01} value={zoom} aria-label="Zoom" onChange={(e) => changeZoom(Number(e.target.value))} />
-            <IconZoomIn />
+            <ZoomInIcon size={12} />
           </label>
           <span className="sch-spacer" />
-          <MenuButton className="sch-menu" align="end" label={<><IconGlobe /> {zoneLabel(zone, now)}</>} ariaLabel={`Time zone, ${zoneLabel(zone, now)}`}
+          {builds.length > 0 ? <span className="sch-builds">{plural(runningBuilds, "build")} running, {waitingBuilds} waiting</span> : null}
+          <MenuButton variant="secondary" size="sm" align="end" label={<><GlobeIcon /> {zoneLabel(zone, now)}</>} ariaLabel={`Time zone, ${zoneLabel(zone, now)}`}
             title={`Show times in another zone. Jobs still run on this ${remoteHost()}'s clock.`} items={zoneItems} />
-          {props.embedded ? <button type="button" className="sch-icon-button" aria-label="Reload schedule" title="Reload scheduled jobs" onClick={actions.reload}><IconReload /></button> : null}
+          <IconButton size="sm" label="Reload schedule" icon={<RotateCwIcon />} onClick={actions.reload} />
         </div>
       </div>
       {data.unsupported ? <div className="sch-note" role="note">{UNSUPPORTED_TEXT}</div> : null}
       {status !== null ? <div className="sch-status" role="status">{status}</div> : null}
       <div className="sch-body">{body}</div>
-      <Legend />
+      {/* The legend explains clips; loading, failed or empty, the page has none to explain. */}
+      {hasBody ? <Legend /> : null}
       {activeDetail !== null && detailClip !== undefined ? (
-        <div ref={popover} className="sch-popover" role="dialog" aria-label={`${detailClip.job.title} details`} style={{ left: activeDetail.left, top: activeDetail.top, width: POPOVER_WIDTH, visibility: activeDetail.measured ? "visible" : "hidden" }}>
-          <ClipDetail clip={detailClip} zone={zone} zoneText={zoneLabel(zone, now)} run={clipText(detailClip, 0, pxPerMs, zone).run} busy={busy}
-            onOpenTask={(taskId) => { closeDetail(); props.openTask(taskId); }}
-            onCancel={(id) => void cancel(id, detailClip.job.title)}
-            {...(props.openReportSettings !== undefined ? { onOpenReports: () => { closeDetail(); props.openReportSettings!(); } } : {})} />
-        </div>
+        // Keyed by clip, so choosing another clip opens fresh details with focus in them.
+        <Popover key={detailClip.id} open onOpenChange={(open) => { if (!open) closeDetail(); }}>
+          <PopoverAnchor virtualRef={activeDetail.anchor} />
+          <PopoverContent className="sch-popover" align="start" aria-label={`${detailClip.job.title} details`}
+            // A press on a clip selects it and opens its details; it is not an outside press.
+            onInteractOutside={(event) => { if (event.target instanceof Element && event.target.closest(".sch-clip") !== null) event.preventDefault(); }}
+            // Back to the clip, or to the page once the clip is gone, when closing would lose focus.
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (focusIsLost()) detailReturnTarget(pageRef.current, detailClip.id)?.focus({ preventScroll: true });
+            }}>
+            <ClipDetail clip={detailClip} zone={zone} run={clipText(detailClip, 0, pxPerMs, zone).run} busy={busy}
+              onOpenTask={(taskId) => { closeDetail(); props.openTask(taskId); }}
+              onCancel={(id) => void cancel(id, detailClip.job.title)}
+              {...(props.openReportSettings !== undefined ? { onOpenReports: () => { closeDetail(); props.openReportSettings!(); } } : {})} />
+          </PopoverContent>
+        </Popover>
       ) : null}
     </div>
   );
 }
 
-/** Below the clip, or above it when the window is too short; inside the window either way. */
-function popoverPosition(anchor: { left: number; top: number; bottom: number }, height: number): { left: number; top: number } {
-  const vw = typeof window === "undefined" ? 1440 : window.innerWidth, vh = typeof window === "undefined" ? 900 : window.innerHeight;
-  const left = Math.max(8, Math.min(anchor.left, vw - POPOVER_WIDTH - 8));
-  let top = anchor.bottom + 6;
-  if (top + height > vh - 8) {
-    const above = anchor.top - 6 - height;
-    top = above >= 8 ? above : Math.max(8, vh - 8 - height);
-  }
-  return { left, top };
+/** Where focus goes when Escape closes a clip's details: back to the clip, or to the page when the clip is gone. */
+export function detailReturnTarget(page: HTMLElement | null, clipId: string): HTMLElement | null {
+  if (page === null) return null;
+  return page.querySelector<HTMLElement>(`.sch-clip[data-clip-id=${JSON.stringify(clipId)}]`) ?? page;
 }
 
-/** Line 1: each kind's swatch and meaning. Line 2: the past-run outcomes. */
+/** One quiet line: each kind's swatch, then the marks a past run can carry. What each means is in its tooltip. */
 export function Legend() {
   return (
     <div className="sch-legend">
-      <div className="sch-legend-line">
-        {JOB_KINDS.map((kind) => (
-          <span key={kind} className="sch-legend-item"><span className="sch-swatch" style={{ background: KIND_COLORS[kind] }} />{KIND_INFO[kind].label} · {KIND_INFO[kind].explanation.toLowerCase()}</span>
-        ))}
-      </div>
-      <div className="sch-legend-line">
-        <span>Past runs:</span>
-        {RUN_OUTCOMES.map((outcome) => {
-          const Icon = OUTCOME_ICONS[outcome];
-          return <span key={outcome} className="sch-legend-item"><span style={{ color: OUTCOME_COLORS[outcome] }}><Icon size={10} /></span>{OUTCOME_INFO[outcome].label.toLowerCase()} · {OUTCOME_INFO[outcome].explanation.toLowerCase()}</span>;
-        })}
-      </div>
+      {JOB_KINDS.map((kind) => (
+        <span key={kind} className="sch-legend-item" title={KIND_INFO[kind].explanation}><span className="sch-swatch" style={{ background: KIND_COLORS[kind] }} />{KIND_INFO[kind].label}</span>
+      ))}
+      <span className="sch-legend-gap" aria-hidden="true" />
+      {/* Completed is the normal case and carries no mark, so the legend shows only the others. */}
+      {RUN_OUTCOMES.filter((outcome) => outcome !== "completed").map((outcome) => {
+        const Icon = OUTCOME_ICONS[outcome];
+        return <span key={outcome} className="sch-legend-item" title={`Past run: ${OUTCOME_INFO[outcome].explanation.toLowerCase()}`}><span style={{ color: OUTCOME_COLORS[outcome] }}><Icon size={12} /></span>{OUTCOME_INFO[outcome].label}</span>;
+      })}
     </div>
   );
 }

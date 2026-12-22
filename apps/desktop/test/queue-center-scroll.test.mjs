@@ -3,7 +3,7 @@
 // column of cards whose heights the test changes between animation frames.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { centeredScrollTop, followCenter, TALL_CARD_MARGIN, USER_INPUT_EVENTS } from "../dist/renderer/queue/center-scroll.js";
+import { centeredScrollTop, followCenter, revealedScrollTop, TALL_CARD_MARGIN, USER_INPUT_EVENTS } from "../dist/renderer/queue/center-scroll.js";
 
 /** A rail 400 px tall at viewport y 100, holding cards stacked with a 10 px gap. */
 function fakeRail(heights, { viewTop = 100, view = 400, gap = 10 } = {}) {
@@ -80,10 +80,53 @@ test("centeredScrollTop clamps at both ends of the scroll range", () => {
   assert.equal(centeredScrollTop(rail, rail.card(19)), rail.scrollHeight - rail.clientHeight);
 });
 
+test("a picked card that opened past the bottom edge scrolls up just enough to show all of it", () => {
+  const rail = fakeRail(Array(20).fill(100));
+  // Card 3 spans 330-430 inside a 400 px view: 30 px past the edge, plus the margin.
+  rail.scrollTop = revealedScrollTop(rail, rail.card(3));
+  assert.equal(rail.scrollTop, 30 + TALL_CARD_MARGIN);
+  const box = rail.card(3).getBoundingClientRect();
+  assert.equal(box.top + box.height, 100 + 400 - TALL_CARD_MARGIN, "its bottom sits at the edge");
+});
+
+test("a picked card that is already in view does not move the rail", () => {
+  const rail = fakeRail(Array(20).fill(100));
+  rail.scrollTop = 200;
+  assert.equal(revealedScrollTop(rail, rail.card(3)), 200);
+});
+
+test("a picked card taller than the rail keeps its top in view, below a sticky header", () => {
+  const rail = fakeRail([100, 100, 100, 900, 100]);
+  const header = 60;
+  rail.scrollTop = revealedScrollTop(rail, rail.card(3), header);
+  assert.equal(rail.card(3).getBoundingClientRect().top, 100 + header + TALL_CARD_MARGIN);
+});
+
+test("a picked card partly under the sticky header scrolls down to clear it", () => {
+  const rail = fakeRail(Array(20).fill(100));
+  rail.scrollTop = 500;
+  const header = 60;
+  // Card 5 starts at 550, 50 px below the scroll top: under the 60 px header.
+  rail.scrollTop = revealedScrollTop(rail, rail.card(5), header);
+  assert.equal(rail.card(5).getBoundingClientRect().top, 100 + header + TALL_CARD_MARGIN);
+});
+
 test("a card taller than the rail shows its top, not its middle", () => {
   const rail = fakeRail([100, 100, 900, 100, 100]);
   rail.scrollTop = centeredScrollTop(rail, rail.card(2));
   assert.equal(rail.card(2).getBoundingClientRect().top, 100 + TALL_CARD_MARGIN);
+});
+
+test("under a sticky header, a card centers in the part below it and a tall card's top stays clear of it", () => {
+  const header = 60;
+  const rail = fakeRail(Array(20).fill(100));
+  rail.scrollTop = centeredScrollTop(rail, rail.card(10), header);
+  const box = rail.card(10).getBoundingClientRect();
+  const top = rail.getBoundingClientRect().top;
+  assert.equal(box.top - (top + header), top + rail.clientHeight - (box.top + box.height), "equal space above and below");
+  const tall = fakeRail([100, 100, rail.clientHeight - header, 100, 100]);
+  tall.scrollTop = centeredScrollTop(tall, tall.card(2), header);
+  assert.equal(tall.card(2).getBoundingClientRect().top - tall.getBoundingClientRect().top, header + TALL_CARD_MARGIN);
 });
 
 test("followCenter glides to the centered card and stops once settled", () => {

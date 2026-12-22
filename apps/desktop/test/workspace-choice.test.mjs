@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NO_EDIT, WorkspaceField, folderChoices, placesOf, wantsWorktree, workspaceNote, workspaceOptions } from "../dist/renderer/queue/workspace-choice.js";
-import { viewPrefs } from "../dist/renderer/shell/view-prefs.js";
+import { NO_EDIT, WorkspaceField, folderChoices, placesOf, wantsWorktree, workspaceChange, workspaceNote, workspaceOptions } from "../dist/renderer/queue/workspace-choice.js";
 
 const FOLDER = "/Users/me/Kairos/projects/p1/workspace";
 const none = { repositories: [], folder: FOLDER };
@@ -45,23 +44,31 @@ test("an answer that is not a project.repositories one hides the field", () => {
   assert.equal(workspaceNote(null, NO_EDIT), null);
 });
 
-test("Custom and Maximal show the toggle; Minimal shows none, and the note still says there is no worktree", () => {
+test("Options shows the toggle, the folder only with it off, and a note only where the usual case does not hold", () => {
   const field = (places, value = NO_EDIT, extra = {}) => renderToStaticMarkup(createElement(WorkspaceField, { remote: false, ...extra, choice: { places, edit: value, setEdit() {}, pickFolder() {}, apply: (plan) => plan } }));
-  try {
-    for (const viewStyle of ["custom", "maximal"]) {
-      viewPrefs.update({ viewStyle });
-      assert.match(field(none), /<input type="checkbox"\/><span>Own worktree<\/span>/);
-      assert.match(field(none), /aria-label="Works in".*Project folder.*Choose folder…/s);
-      assert.match(field(one), /<input type="checkbox" checked=""\/><span>Own worktree<\/span>/);
-      assert.doesNotMatch(field(one), /Works in/);
-      assert.doesNotMatch(field(none, NO_EDIT, { remote: true }), /Works in/);
-      assert.equal(field(null), "", "an older kairosd");
-    }
-    viewPrefs.update({ viewStyle: "minimal" });
-    assert.equal(field(none), "");
-    assert.match(workspaceNote(none, NO_EDIT), /no Git repository.*no worktree/);
-    assert.equal(workspaceNote(one, NO_EDIT), "The agent gets its own worktree.");
-  } finally {
-    viewPrefs.update({ viewStyle: "custom" });
-  }
+  const toggle = (html) => /role="switch" aria-checked="(true|false)"[^>]*>.*?Own worktree/s.exec(html)?.[1];
+  assert.equal(toggle(field(none)), "false");
+  assert.match(field(none), /no Git repository.*no worktree/s);
+  assert.match(field(none), /Works in.*Project folder.*Choose folder…/s);
+  assert.equal(toggle(field(one)), "true");
+  assert.doesNotMatch(field(one), /Works in|The agent gets/, "a worktree of the project's repository needs no note");
+  assert.match(field(one, edit({ worktree: false })), /alongside anyone else using it.*Works in/s);
+  assert.match(field(none, edit({ worktree: true })), /private repository Kairos keeps/);
+  assert.doesNotMatch(field(none, NO_EDIT, { remote: true }), /Works in|no Git repository/, "another Mac decides by its own copy");
+  const phone = renderToStaticMarkup(createElement(WorkspaceField, { remote: false, choice: { places: none, edit: NO_EDIT, setEdit() {}, pickFolder: null, apply: (plan) => plan } }));
+  assert.doesNotMatch(phone, /Choose folder/, "no folder chooser where there is none");
+  assert.equal(field(null), "", "an older kairosd");
+  assert.equal(workspaceNote(one, NO_EDIT), "The agent gets its own worktree.");
+});
+
+test("the Options button names a choice that differs from the rule, and nothing otherwise", () => {
+  const change = (places, value = NO_EDIT, remote = false) => workspaceChange({ places, edit: value }, remote);
+  assert.equal(change(null), null);
+  assert.equal(change(none), null);
+  assert.equal(change(one), null);
+  assert.equal(change(one, edit({ worktree: false })), "no worktree");
+  assert.equal(change(none, edit({ worktree: true })), "own worktree");
+  assert.equal(change(none, edit({ worktree: false, folder: FOLDER })), null);
+  assert.equal(change(none, edit({ worktree: false, folder: "/Users/me/notes/" })), "in notes");
+  assert.equal(change(none, edit({ worktree: false, folder: "/Users/me/notes" }), true), null, "no folder is sent to another Mac");
 });

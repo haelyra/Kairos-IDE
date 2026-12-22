@@ -76,7 +76,7 @@ test("failures are Outcomes with kairosd's code; an older kairosd reads as unsup
   const out = await listSchedules(bridge);
   assert.equal(out.ok, false);
   assert.equal(out.code, "E_UNKNOWN_TYPE");
-  assert.match(out.error, /no schedules/);
+  assert.equal(out.error, "Schedules need the updated Kairos service.");
   bridge.on("schedule.cancel", () => Object.assign(new Error("schedule is claimed"), { code: "E_CONFLICT" }));
   const cancelled = await cancelSchedule(bridge, SID);
   assert.deepEqual(cancelled, { ok: false, code: "E_CONFLICT", error: "The schedule already ran or changed: schedule is claimed" });

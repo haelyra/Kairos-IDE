@@ -5,7 +5,7 @@
 
 export type FuzzyMatch = { score: number; indices: number[] };
 
-const isWordStart = (text: string, i: number): boolean => {
+export const isWordStart = (text: string, i: number): boolean => {
   if (i === 0) return true;
   const prev = text[i - 1]!;
   const here = text[i]!;

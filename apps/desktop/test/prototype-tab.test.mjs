@@ -135,14 +135,14 @@ test("nothing is lost behind the hidden worktree", async () => {
 
 test("the worktree button is a labelled button that tells its state", () => {
   const html = (open) => renderToStaticMarkup(createElement(WorktreeToggle, { open, onToggle() {} }));
-  assert.match(html(false), /^<button type="button"[^>]*aria-expanded="false".*Show worktree<\/button>$/s);
-  assert.match(html(true), /^<button type="button"[^>]*aria-expanded="true".*Hide worktree<\/button>$/s);
+  assert.match(html(false), /^<button [^>]*type="button"[^>]*aria-expanded="false".*Show worktree<\/span><\/button>$/s);
+  assert.match(html(true), /^<button [^>]*type="button"[^>]*aria-expanded="true".*Hide worktree<\/span><\/button>$/s);
 });
 
 test("the canvas names both modes and marks the one that is on", () => {
   const html = (mode) => renderToStaticMarkup(createElement(CanvasModeSwitch, { mode, onMode() {} }));
-  assert.match(html("edit"), /aria-pressed="true"[^>]*>Edit<.*aria-pressed="false"[^>]*>Interact</s);
-  assert.match(html("interact"), /aria-pressed="false"[^>]*>Edit<.*aria-pressed="true"[^>]*>Interact</s);
+  assert.match(html("edit"), /aria-checked="true"[^>]*>(?:<[^>]+>)*Edit<.*aria-checked="false"[^>]*>(?:<[^>]+>)*Interact</s);
+  assert.match(html("interact"), /aria-checked="false"[^>]*>(?:<[^>]+>)*Edit<.*aria-checked="true"[^>]*>(?:<[^>]+>)*Interact</s);
 });
 
 /** The Rust side (preview_canvas.rs): a page counts as shown once its show lands, and calls naming another page do nothing. */

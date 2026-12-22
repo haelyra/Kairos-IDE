@@ -1,31 +1,34 @@
-// KAI-131 (the maintainer 2026-12-04): Settings › Appearance › Highlight color, the app's accent. It is the
-// blue every surface reads through --fq-accent and its family: primary buttons (the queue's New Agent
-// button among them), selection, toggles, links, focus rings, and the "Match Kairos" terminal's
-// selection. The agent status colors (Working's blue, and the rest) are not part of it: Accent
-// colors (appearance-prefs.ts) sets those.
+// KAI-131 (the maintainer 2026-12-04): Settings › Appearance › Highlight color, the app's accent:
+// primary buttons, selection, switches, links, and focus rings, everything that reads --color-accent
+// and its family. The status colors (Working's blue and the rest) are not part of it.
 //
-// Blue is tokens.css's own accent and emits nothing. Any other choice is one base color per
-// appearance; the link and label color (--fq-accent-text) is the base, moved in OKLCH lightness where
-// needed until it reads at 4.5:1 on the window and on cards of the chosen background (background-theme.ts), so the
-// sheet is rewritten whenever the background changes. Per device, like the rest of Appearance.
-import {
-  backgroundPrefs, browserStorage, documentRoot, documentSink, hexToOklch, isHex, oklchToHex, rgba, tokensFor,
-  type BackgroundChoice, type Mode, type Root, type Storage, type StyleSink,
-} from "./background-theme.js";
+// Indigo is tokens.css's own accent and emits nothing. Any other choice is one base color per
+// appearance; the link and label color (--color-accent-text) is the base, moved in OKLCH lightness
+// only as far as it must to reach APCA Lc 60 on the window, the panel, cards, and menus of the chosen
+// background (background-theme.ts), the target scripts/check-design-system.mjs sets for tokens.css.
+// So the sheet is rewritten whenever the background changes. The rings (--focus-ring and the rest)
+// read --color-focus, which this sheet writes. Per device, like the rest of Appearance.
+//
+// A background's lightness, not the appearance, decides which way the colors move: a light custom
+// background in dark mode gets the light presets and darker links, as its color-scheme does.
+import { browserStorage, type KeyValueStore } from "../storage.js";
+import { READABLE_LC, apca, contrast, hexToOklch, isHex, oklchToHex, rgba } from "./color.js";
+import { backgroundFor, backgroundPrefs, isDarkBackground, tokensFor, type BackgroundChoice } from "./background-theme.js";
+import { appearanceRules, colorDeclarations, documentSink, MODES, type Mode, type StyleSink } from "./document-css.js";
 
 export type HighlightPresetId =
-  "blue" | "indigo" | "purple" | "pink" | "red" | "orange" | "yellow" | "green" | "teal" | "graphite";
+  "indigo" | "blue" | "purple" | "pink" | "red" | "orange" | "yellow" | "green" | "teal" | "graphite";
 export type HighlightChoice = { preset: HighlightPresetId | "custom"; custom: string | null };
 
-export const DEFAULT_HIGHLIGHT: HighlightChoice = { preset: "blue", custom: null };
+export const DEFAULT_HIGHLIGHT: HighlightChoice = { preset: "indigo", custom: null };
 export const HIGHLIGHT_KEY = "kairos.appearance.highlight";
 
 export type HighlightPreset = { id: HighlightPresetId; label: string; dark: string; light: string };
 
-/** Apple's system colors, dark and light (Blue's are tokens.css's --fq-accent). */
+/** tokens.css's indigo first, then Apple's system colors, dark and light. */
 export const HIGHLIGHT_PRESETS: readonly HighlightPreset[] = [
+  { id: "indigo", label: "Indigo", dark: "#6872e0", light: "#5b64d6" },
   { id: "blue", label: "Blue", dark: "#0a84ff", light: "#007aff" },
-  { id: "indigo", label: "Indigo", dark: "#5e5ce6", light: "#5856d6" },
   { id: "purple", label: "Purple", dark: "#bf5af2", light: "#af52de" },
   { id: "pink", label: "Pink", dark: "#ff375f", light: "#ff2d55" },
   { id: "red", label: "Red", dark: "#ff453a", light: "#ff3b30" },
@@ -36,126 +39,136 @@ export const HIGHLIGHT_PRESETS: readonly HighlightPreset[] = [
   { id: "graphite", label: "Graphite", dark: "#8e8e93", light: "#8e8e93" },
 ];
 
-/** The accent tokens a highlight sets, by name without the --fq- prefix. */
-export type HighlightTokens = { accent: string; "accent-text": string; "accent-soft": string; "on-accent": string; "focus-ring": string };
-
-/** tokens.css's own Blue accent tokens, per appearance. */
-export const BLUE_TOKENS: Readonly<Record<Mode, HighlightTokens>> = {
-  dark: { accent: "#0a84ff", "accent-text": "#4aa3ff", "accent-soft": "rgba(10, 132, 255, 0.18)", "on-accent": "#ffffff", "focus-ring": "0 0 0 1px rgba(10, 132, 255, 0.5)" },
-  light: { accent: "#007aff", "accent-text": "#0066d6", "accent-soft": "rgba(0, 122, 255, 0.12)", "on-accent": "#ffffff", "focus-ring": "0 0 0 1px rgba(0, 122, 255, 0.42)" },
+/** The accent tokens a highlight sets, by name without the --color- prefix. */
+export type HighlightTokens = {
+  accent: string; "accent-hover": string; "accent-text": string; "accent-soft": string; "on-accent": string; selection: string;
+  /** Focus and selection rings: the fill where it shows at 3:1 on every ground, else the link color. */
+  focus: string;
 };
 
-// ---------------------------------------------------------------- contrast
-
-const channel = (v: number) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-const luminance = (hex: string) => {
-  const [r, g, b] = [1, 3, 5].map((i) => channel(parseInt(hex.slice(i, i + 2), 16))) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+/** tokens.css's own accent tokens, per appearance (test/settings-highlight compares them). */
+export const INDIGO_TOKENS: Readonly<Record<Mode, HighlightTokens>> = {
+  dark: {
+    accent: "#6872e0", "accent-hover": "#7680e8", "accent-text": "#b4b9f8", "accent-soft": "rgba(104, 114, 224, 0.2)",
+    "on-accent": "#ffffff", selection: "rgba(104, 114, 224, 0.24)", focus: "#6872e0",
+  },
+  light: {
+    accent: "#5b64d6", "accent-hover": "#4d56c7", "accent-text": "#4b54c4", "accent-soft": "rgba(91, 100, 214, 0.1)",
+    "on-accent": "#ffffff", selection: "rgba(91, 100, 214, 0.14)", focus: "#5b64d6",
+  },
 };
-/** WCAG contrast ratio of two #rrggbb colors. */
-export function contrast(a: string, b: string): number {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p) as [number, number];
-  return (x + 0.05) / (y + 0.05);
-}
 
-/** Text on the base color: white where it reads at 3:1 (Apple's own buttons), else near-black. */
-export const ON_DARK_TEXT = "#1c1c1e";
-const onAccent = (base: string) => (contrast("#ffffff", base) >= 3 ? "#ffffff" : ON_DARK_TEXT);
+/** WCAG ratio a ring reaches against every ground (1.4.11, non-text contrast). */
+export const RING_CONTRAST = 3;
+/** APCA Lc the link color reaches on every ground (check-design-system's target for --color-accent-text). */
+export const TEXT_LC = READABLE_LC;
+/** The label on a filled button when white reads worse: near-black. */
+export const ON_LIGHT_FILL = "#1c1c1e";
 
-/** Text contrast the link color must reach on the window and on cards. */
-export const TEXT_CONTRAST = 4.5;
-
-/**
- * The accent tokens for a base color on a background. The text color is the base itself where it
- * already reads on both the window and the cards; otherwise it moves lighter (dark) or darker
- * (light) only as far as it must, so a bright hue keeps its color; hue holds, and chroma gives way
- * only where the gamut runs out.
- */
-export function highlightTokens(base: string, mode: Mode, surfaces: { bg: string; surface: string }): HighlightTokens {
-  const lch = hexToOklch(base);
-  const step = mode === "dark" ? 0.01 : -0.01;
+/** `color` moved in OKLCH lightness by `step` until `reads(color)`, or as far as it goes; hue holds. */
+function moveUntil(color: string, step: number, reads: (hex: string) => boolean): string {
+  const lch = hexToOklch(color);
   let L = lch.L;
-  let text = base;
-  while (Math.min(contrast(text, surfaces.bg), contrast(text, surfaces.surface)) < TEXT_CONTRAST) {
+  let hex = color;
+  while (!reads(hex)) {
     const next = Math.min(1, Math.max(0, L + step));
     if (next === L) break; // White or black already: as far as it goes.
     L = next;
-    text = oklchToHex({ ...lch, L });
+    hex = oklchToHex({ ...lch, L });
   }
+  return hex;
+}
+
+/**
+ * The accent tokens for a base color on a background's grounds (#rrggbb, the window first), each
+ * moved in lightness only as far as check-design-system's targets need, so a bright hue keeps its color:
+ * - the label on a filled button is white or near-black, whichever reads better; where neither
+ *   reaches Lc 60 (a mid orange or teal), the fill darkens under white or lightens under black;
+ * - the link color is `link` (the base unless given) where it reads on every ground, else lighter
+ *   on a dark window or darker on a light one;
+ * - the rings are the fill where it shows at 3:1 on every ground, else the link color.
+ */
+export function highlightTokens(base: string, grounds: readonly string[], link = base): HighlightTokens {
+  const dark = isDarkBackground(grounds[0] ?? "#000000");
+  const label = apca("#ffffff", base) >= apca(ON_LIGHT_FILL, base) ? "#ffffff" : ON_LIGHT_FILL;
+  const fill = moveUntil(base, label === "#ffffff" ? -0.01 : 0.01, (hex) => apca(label, hex) >= TEXT_LC);
+  const text = moveUntil(link, dark ? 0.01 : -0.01, (hex) => Math.min(...grounds.map((ground) => apca(hex, ground))) >= TEXT_LC);
+  const lch = hexToOklch(fill);
   return {
-    accent: base,
+    accent: fill,
+    "accent-hover": oklchToHex({ ...lch, L: lch.L + (label === "#ffffff" ? -0.04 : 0.04) }),
     "accent-text": text,
-    "accent-soft": rgba(base, mode === "dark" ? 0.18 : 0.12),
-    "on-accent": onAccent(base),
-    "focus-ring": `0 0 0 1px ${rgba(base, mode === "dark" ? 0.5 : 0.42)}`,
+    "accent-soft": rgba(base, dark ? 0.2 : 0.1),
+    "on-accent": label,
+    selection: rgba(base, dark ? 0.24 : 0.14),
+    focus: grounds.every((ground) => contrast(fill, ground) >= RING_CONTRAST) ? fill : text,
   };
 }
 
 export const highlightPresetById = (id: string): HighlightPreset | undefined => HIGHLIGHT_PRESETS.find((p) => p.id === id);
 
-/** The base color for an appearance, or null for Blue (tokens.css's own). */
+/** The base color for an appearance, or null for Indigo (tokens.css's own). */
 export function highlightBase(choice: HighlightChoice, mode: Mode): string | null {
   if (choice.preset === "custom") return choice.custom;
-  if (choice.preset === "blue") return null;
+  if (choice.preset === "indigo") return null;
   return highlightPresetById(choice.preset)?.[mode] ?? null;
 }
 
-/** The tokens in force for a choice on a background: Blue's own, or derived. */
-export function highlightTokensFor(choice: HighlightChoice, mode: Mode, background: BackgroundChoice): HighlightTokens {
-  const base = highlightBase(choice, mode);
-  if (base === null) return BLUE_TOKENS[mode];
+/** The grounds the link color must read on: the window (first), the panel, cards, and menus. */
+export const groundsOf = (background: BackgroundChoice, mode: Mode): string[] => {
   const t = tokensFor(background, mode);
-  return highlightTokens(base, mode, { bg: t.bg, surface: t.surface });
+  return [t.bg, t.panel, t.surface, t.raised];
+};
+
+/** Whether the tokens are tokens.css's own: Indigo on Neutral. Indigo on another background is fitted to it like any color. */
+const asWritten = (choice: HighlightChoice, mode: Mode, background: BackgroundChoice) =>
+  highlightBase(choice, mode) === null && backgroundFor(background, mode) === null;
+
+/** The tokens in force for a choice on a background: tokens.css's own, or derived. */
+export function highlightTokensFor(choice: HighlightChoice, mode: Mode, background: BackgroundChoice): HighlightTokens {
+  if (asWritten(choice, mode, background)) return INDIGO_TOKENS[mode];
+  const grounds = groundsOf(background, mode);
+  // The preset's dark or light color by the window it sits on.
+  const side: Mode = isDarkBackground(grounds[0] ?? "#000000") ? "dark" : "light";
+  const base = highlightBase(choice, side);
+  const indigo = INDIGO_TOKENS[side];
+  // Indigo starts from tokens.css's own link color, so it looks the same on every background that lets it.
+  return base === null ? highlightTokens(indigo.accent, grounds, indigo["accent-text"]) : highlightTokens(base, grounds);
 }
 
 /** The swatch color a choice shows for an appearance. */
-export const highlightSwatch = (choice: HighlightChoice, mode: Mode) => highlightBase(choice, mode) ?? BLUE_TOKENS[mode].accent;
+export const highlightSwatch = (choice: HighlightChoice, mode: Mode) => highlightBase(choice, mode) ?? INDIGO_TOKENS[mode].accent;
 
-const declarations = (t: HighlightTokens) =>
-  Object.entries(t).map(([k, v]) => `--fq-${k}: ${v};`).join(" ");
-
-/**
- * The stylesheet: each appearance's tokens, scoped as the background's are (by the OS appearance
- * unless forced the other way, and by the forced theme), so neither reaches the other.
- */
+/** The stylesheet: each appearance's tokens, scoped by appearanceRules as the background's are. */
 export function highlightCss(choice: HighlightChoice, background: BackgroundChoice): string {
-  const rules: string[] = [];
-  for (const mode of ["dark", "light"] as const) {
-    if (highlightBase(choice, mode) === null) continue;
-    const body = declarations(highlightTokensFor(choice, mode, background));
-    const other = mode === "dark" ? "light" : "dark";
-    rules.push(`@media (prefers-color-scheme: ${mode}) { :root:root:not([data-theme="${other}"]) { ${body} } }`);
-    rules.push(`:root:root[data-theme="${mode}"] { ${body} }`);
-  }
-  return rules.join("\n");
-}
-
-/** data-highlight on <html>: null for Blue, else the preset or the custom color, for the terminal's observer. */
-export function highlightAttribute(choice: HighlightChoice): string | null {
-  if (choice.preset === "blue" || (choice.preset === "custom" && choice.custom === null)) return null;
-  return choice.preset === "custom" ? `custom ${choice.custom}` : choice.preset;
+  return MODES.filter((mode) => !asWritten(choice, mode, background))
+    .flatMap((mode) => appearanceRules(mode, colorDeclarations(highlightTokensFor(choice, mode, background))))
+    .join("\n");
 }
 
 // ---------------------------------------------------------------- storage
 
-/** A valid choice from a stored value; anything malformed reads as Blue. Custom without a color is Blue. */
-export function parseHighlight(raw: string | null | undefined): HighlightChoice {
-  if (typeof raw !== "string" || raw === "") return DEFAULT_HIGHLIGHT;
-  let value: unknown;
-  try { value = JSON.parse(raw); } catch { return DEFAULT_HIGHLIGHT; }
+/** A valid choice from any value (a parsed store, a synced setting); anything malformed reads as Indigo. Custom without a color is Indigo. */
+export function normalizeHighlight(value: unknown): HighlightChoice {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULT_HIGHLIGHT;
   const r = value as Record<string, unknown>;
   const custom = isHex(r["custom"]) ? (r["custom"] as string).toLowerCase() : null;
   const preset = r["preset"];
-  if (preset === "custom") return custom === null ? { preset: "blue", custom: null } : { preset: "custom", custom };
+  if (preset === "custom") return custom === null ? { preset: "indigo", custom: null } : { preset: "custom", custom };
   if (typeof preset === "string" && highlightPresetById(preset) !== undefined) return { preset: preset as HighlightPresetId, custom };
   return DEFAULT_HIGHLIGHT;
 }
 
-const isDefault = (c: HighlightChoice) => c.preset === "blue" && c.custom === null;
+/** A valid choice from a stored string; see normalizeHighlight. */
+export function parseHighlight(raw: string | null | undefined): HighlightChoice {
+  if (typeof raw !== "string" || raw === "") return DEFAULT_HIGHLIGHT;
+  try { return normalizeHighlight(JSON.parse(raw)); } catch { return DEFAULT_HIGHLIGHT; }
+}
+
+const isDefault = (c: HighlightChoice) => c.preset === "indigo" && c.custom === null;
 export const sameHighlight = (a: HighlightChoice, b: HighlightChoice) => a.preset === b.preset && a.custom === b.custom;
 
-export function readHighlight(storage: Pick<Storage, "getItem"> | null): HighlightChoice {
+export function readHighlight(storage: Pick<KeyValueStore, "getItem"> | null): HighlightChoice {
   try { return parseHighlight(storage?.getItem(HIGHLIGHT_KEY)); } catch { return DEFAULT_HIGHLIGHT; }
 }
 
@@ -163,35 +176,36 @@ export type HighlightPatch = { preset?: HighlightChoice["preset"]; custom?: stri
 
 /** `current` with the patch's parts changed, checked like a stored choice. */
 export const mergeHighlight = (current: HighlightChoice, patch: HighlightPatch): HighlightChoice =>
-  parseHighlight(JSON.stringify({ preset: patch.preset ?? current.preset, custom: patch.custom ?? current.custom }));
+  normalizeHighlight({ preset: patch.preset ?? current.preset, custom: patch.custom ?? current.custom });
 
+/** What the store follows of the background, whose colors the highlight is fitted to. */
+export type BackgroundSource = { readonly current: BackgroundChoice; subscribe(listener: () => void): () => void };
+
+/**
+ * One observable store per window, like AppearanceStore (appearance-prefs.ts). It follows the
+ * background itself: a new background refits the sheet and tells its listeners (the terminals).
+ */
 export class HighlightStore {
   #current: HighlightChoice;
   readonly #listeners = new Set<() => void>();
-  readonly #storage: Storage | null;
-  readonly #root: Root | null;
+  readonly #storage: KeyValueStore | null;
   readonly #sink: StyleSink | null;
-  readonly #background: () => BackgroundChoice;
-  constructor(storage: Storage | null, root: Root | null, sink: StyleSink | null, background: () => BackgroundChoice) {
+  readonly #background: BackgroundSource;
+  constructor(storage: KeyValueStore | null, sink: StyleSink | null, background: BackgroundSource) {
     this.#storage = storage;
-    this.#root = root;
     this.#sink = sink;
     this.#background = background;
     this.#current = readHighlight(storage);
+    background.subscribe(() => { this.apply(); this.#notify(); });
   }
   get current(): HighlightChoice { return this.#current; }
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => { this.#listeners.delete(listener); };
   }
-  /** Writes the stylesheet for the current background, then the attribute. Call again after the background changes. */
+  /** Writes the stylesheet for the current background. */
   apply(): void {
-    try { this.#sink?.(highlightCss(this.#current, this.#background())); } catch { /* No document. */ }
-    try {
-      const attribute = highlightAttribute(this.#current);
-      if (attribute === null) this.#root?.removeAttribute("data-highlight");
-      else this.#root?.setAttribute("data-highlight", attribute);
-    } catch { /* No document. */ }
+    try { this.#sink?.(highlightCss(this.#current, this.#background.current)); } catch { /* No document. */ }
   }
   update(patch: HighlightPatch): void {
     const next = mergeHighlight(this.#current, patch);
@@ -215,5 +229,5 @@ export class HighlightStore {
   #notify(): void { for (const listener of this.#listeners) listener(); }
 }
 
-/** The window's one store, reading the window's background. */
-export const highlightPrefs = new HighlightStore(browserStorage(), documentRoot(), documentSink("kairos-highlight-color"), () => backgroundPrefs.current);
+/** The window's one store, fitted to the window's background. */
+export const highlightPrefs = new HighlightStore(browserStorage(), documentSink("kairos-highlight-color"), backgroundPrefs);

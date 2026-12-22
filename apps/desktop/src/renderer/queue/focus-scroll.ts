@@ -5,11 +5,9 @@
 /** Anywhere here, ArrowUp belongs to what has focus. */
 export const ARROW_UP_OWNERS = [
   ".terminal-wrap", ".cm-editor", "input", "textarea", "select", "[contenteditable]:not([contenteditable='false'])", "[role='menu']", "[role='listbox']",
-  ".context-menu", "[aria-modal='true']", ".qchat", ".settings-page", ".schedule-page", ".taskmap-page", ".remote-sheet", ".shell-inspector", ".shell-main",
+  "[data-radix-popper-content-wrapper]", "[aria-modal='true']", ".qchat", ".settings-page", ".schedule-page", ".taskmap-page", ".remote-sheet", ".shell-inspector", ".shell-main",
 ].join(", ");
 
-/** An open menu or dialog takes the keyboard wherever focus is. */
-export const OPEN_MODALS = "[role='menu'], .context-menu, [aria-modal='true']";
 /** A page over the workbench takes the keyboard while nothing else has focus. */
 export const OPEN_PAGES = ".settings-page, .schedule-page, .taskmap-page, .remote-sheet";
 
@@ -30,7 +28,7 @@ export type FocusScrollContext = {
   /** The event's target and document.activeElement; null for the body, the document, or nothing. */
   target: Located | null;
   active: Located | null;
-  /** OPEN_MODALS matches something on the page. */
+  /** A menu, popover or modal dialog is open (ui/focus-return.ts layerOpen). */
   modalOpen: boolean;
   /** OPEN_PAGES matches something on the page. */
   pageOpen: boolean;

@@ -9,9 +9,10 @@ import type { ListModel } from "../load.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import type { SyncStore } from "../devices-sync/store.js";
 import type { UpdatesStore } from "../updates/store.js";
+import { readStored, writeStored } from "../storage.js";
 
-/** Focus Queue's QueueSettingsTab, in its order, plus KAI-193's Devices (M21 section 10) before Harness. */
-export const SETTINGS_TABS = ["agents", "appearance", "general", "devices", "harness"] as const;
+/** Focus Queue's QueueSettingsTab, General first, plus KAI-193's Devices (M21 section 10) before Harness. */
+export const SETTINGS_TABS = ["general", "agents", "appearance", "devices", "harness"] as const;
 export type SettingsTabId = (typeof SETTINGS_TABS)[number];
 
 /** Focus Queue opens on General until another tab has been chosen. */
@@ -20,31 +21,24 @@ export const DEFAULT_SETTINGS_TAB: SettingsTabId = "general";
 export const SETTINGS_TAB_KEY = "kairos.settings.tab";
 
 export const SETTINGS_TAB_INFO: Readonly<Record<SettingsTabId, { title: string; help: string }>> = {
-  agents: { title: "Agent Configs", help: "Sign-in, permissions, and how the agents you launch behave" },
-  appearance: { title: "Appearance", help: "Light or dark, accent colors, and the look of agent terminals" },
-  general: { title: "General", help: "Updates, projects, Supervise, shortcuts, notifications, reports, and diagnostics" },
-  devices: { title: "Devices", help: "Your devices and mobile apps: which projects each one holds, whether it is in sync, and per-device updates" },
-  harness: { title: "Harness Configs", help: "Default and core agents, project contracts, and Kairos's built-in prompts" },
+  agents: { title: "Agents", help: "Sign-in, permissions, and how the agents you launch behave" },
+  appearance: { title: "Appearance", help: "Theme and colors, what the queue and status bar show, and the look of agent terminals" },
+  general: { title: "General", help: "Notifications, idle and maximum agents, restarts, backup, projects, shortcuts, experimental features, reports, updates, and diagnostics" },
+  devices: { title: "Devices", help: "Your devices and phones: which projects each one holds, whether it is in sync, and its updates" },
+  harness: { title: "Automation", help: "The agents Kairos runs for you and the models they use" },
 };
 
 export const isSettingsTab = (value: unknown): value is SettingsTabId =>
   typeof value === "string" && (SETTINGS_TABS as readonly string[]).includes(value);
 
-type ReadStorage = { getItem(key: string): string | null };
-type WriteStorage = { setItem(key: string, value: string): void };
-
-/** The tab Settings reopens on: the last one chosen on this device. */
-export function readSettingsTab(storage: ReadStorage | null): SettingsTabId {
-  try {
-    const value = storage?.getItem(SETTINGS_TAB_KEY) ?? null;
-    return isSettingsTab(value) ? value : DEFAULT_SETTINGS_TAB;
-  } catch {
-    return DEFAULT_SETTINGS_TAB;
-  }
+/** The tab Settings reopens on: the last one chosen on this device, else `fallback`. */
+export function readSettingsTab(storage: Pick<Storage, "getItem"> | null, fallback: SettingsTabId = DEFAULT_SETTINGS_TAB): SettingsTabId {
+  const value = readStored(SETTINGS_TAB_KEY, storage);
+  return isSettingsTab(value) ? value : fallback;
 }
 
-export function saveSettingsTab(storage: WriteStorage | null, tab: SettingsTabId): void {
-  try { storage?.setItem(SETTINGS_TAB_KEY, tab); } catch { /* A preference only: the tab resets next time. */ }
+export function saveSettingsTab(storage: Pick<Storage, "setItem"> | null, tab: SettingsTabId): void {
+  writeStored(SETTINGS_TAB_KEY, tab, storage);
 }
 
 /**
@@ -87,20 +81,4 @@ export interface SettingsContext {
   canWrite?: boolean;
   /** KAI-161: why Mac settings are read-only on this phone, if they are. */
   readOnlyReason?: string | null;
-}
-
-/**
- * The tab an arrow key moves to in the tab bar (WAI-ARIA tabs): Left and Right step and wrap,
- * Home and End jump to the ends. Null for any other key, so the bar leaves it alone.
- */
-export function adjacentSettingsTab(current: SettingsTabId, key: string): SettingsTabId | null {
-  const index = SETTINGS_TABS.indexOf(current);
-  const last = SETTINGS_TABS.length - 1;
-  switch (key) {
-    case "ArrowRight": return SETTINGS_TABS[index === last ? 0 : index + 1]!;
-    case "ArrowLeft": return SETTINGS_TABS[index === 0 ? last : index - 1]!;
-    case "Home": return SETTINGS_TABS[0];
-    case "End": return SETTINGS_TABS[last]!;
-    default: return null;
-  }
 }

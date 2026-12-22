@@ -3,28 +3,28 @@
 // options join this record. Kept per device in localStorage, like the other
 // window preferences: a lost or malformed value reads as the defaults.
 // KAI-129: Focus Queue's capacity panel joins it, off unless the user turns it on in Settings.
-// KAI-231: the Minimal, Custom, and Maximal style, the Supervise pane header, and task notices on cards.
+// KAI-231: task notices on cards. Features marked experimental (the
+// Dev plan, Queue chat) stay hidden until Settings › General turns them on.
 import { useSyncExternalStore } from "react";
 import { tilesPerPage } from "../supervise/model.js";
+import { browserStorage, readStored, writeStored } from "../storage.js";
 
 /** KAI-231: where QChat opens: over the queue in the left rail, or in the side panel on the right. */
 export type QChatSide = "left" | "right";
 
-/** KAI-231: a preset for the task cards, Supervise panes, and capacity panel (shell/view-style.ts), or Custom. */
-export type ViewStyle = "minimal" | "custom" | "maximal";
-
 export type ViewPrefs = {
   panesPerPage: number; capacityPanel: boolean; qchatSide: QChatSide;
-  viewStyle: ViewStyle;
-  /** Minimal: a Supervise pane's header is its name, agent count, state, and time. */
-  supervisePanes: "minimal" | "maximal";
+  /** Shows features still being built: Queue chat and Process › Dev plan. Off for a new install. */
+  experimental: boolean;
   /** Whether task cards show agents' notices (kairos notify). */
   taskNotices: boolean;
+  /** Shows every provider's usage meter. Off: a meter shows only near its limit (nearLimit). */
+  allUsage: boolean;
 };
 
 export const VIEW_PREFS_KEY = "kairos.view.prefs";
 
-export const DEFAULT_VIEW_PREFS: ViewPrefs = { panesPerPage: tilesPerPage(undefined), capacityPanel: false, qchatSide: "left", viewStyle: "custom", supervisePanes: "maximal", taskNotices: true };
+export const DEFAULT_VIEW_PREFS: ViewPrefs = { panesPerPage: tilesPerPage(undefined), capacityPanel: false, qchatSide: "left", experimental: false, taskNotices: true, allUsage: false };
 
 export function parseViewPrefs(raw: string | null): ViewPrefs {
   if (raw === null || raw === "") return DEFAULT_VIEW_PREFS;
@@ -32,30 +32,41 @@ export function parseViewPrefs(raw: string | null): ViewPrefs {
     const value = JSON.parse(raw) as unknown;
     if (typeof value !== "object" || value === null) return DEFAULT_VIEW_PREFS;
     const record = value as Record<string, unknown>;
-    const style = record["viewStyle"];
     return {
       panesPerPage: tilesPerPage(record["panesPerPage"]), capacityPanel: record["capacityPanel"] === true, qchatSide: record["qchatSide"] === "right" ? "right" : "left",
-      viewStyle: style === "minimal" || style === "maximal" ? style : "custom",
-      supervisePanes: record["supervisePanes"] === "minimal" ? "minimal" : "maximal",
+      experimental: record["experimental"] === true,
       taskNotices: record["taskNotices"] !== false,
+      allUsage: record["allUsage"] === true,
     };
   } catch {
     return DEFAULT_VIEW_PREFS;
   }
 }
 
-type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
+type PrefsStorage = Pick<Storage, "getItem" | "setItem">;
+
+/** Written once a project is chosen (load.ts), by every version that had these features. */
+const USED_KEY = "kairos.queue.project";
+
+function storesExperimental(raw: string | null): boolean {
+  try { return raw !== null && typeof (JSON.parse(raw) as Record<string, unknown> | null)?.["experimental"] === "boolean"; } catch { return false; }
+}
 
 /** A small observable store for useSyncExternalStore. */
 export class ViewPrefsStore {
   #current: ViewPrefs;
   readonly #listeners = new Set<() => void>();
-  readonly #storage: Storage | null;
-  constructor(storage: Storage | null) {
+  readonly #storage: PrefsStorage | null;
+  constructor(storage: PrefsStorage | null) {
     this.#storage = storage;
-    let raw: string | null = null;
-    try { raw = storage?.getItem(VIEW_PREFS_KEY) ?? null; } catch { /* Preferences only; defaults apply. */ }
+    const raw = readStored(VIEW_PREFS_KEY, storage);
     this.#current = parseViewPrefs(raw);
+    if (storage !== null && !storesExperimental(raw)) {
+      // Decided once: an install that has used a project keeps the Process view and Queue chat it
+      // already had; a new install starts without them.
+      this.#current = { ...this.#current, experimental: readStored(USED_KEY, storage) !== null };
+      writeStored(VIEW_PREFS_KEY, JSON.stringify(this.#current), storage);
+    }
   }
   get current(): ViewPrefs { return this.#current; }
   subscribe(listener: () => void): () => void {
@@ -66,13 +77,9 @@ export class ViewPrefsStore {
     const next = parseViewPrefs(JSON.stringify({ ...this.#current, ...patch }));
     if ((Object.keys(next) as (keyof ViewPrefs)[]).every((key) => next[key] === this.#current[key])) return;
     this.#current = next;
-    try { this.#storage?.setItem(VIEW_PREFS_KEY, JSON.stringify(next)); } catch { /* Kept for this run only. */ }
+    writeStored(VIEW_PREFS_KEY, JSON.stringify(next), this.#storage);
     for (const listener of this.#listeners) listener();
   }
-}
-
-function browserStorage(): Storage | null {
-  try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
 }
 
 /** The window's one store. */

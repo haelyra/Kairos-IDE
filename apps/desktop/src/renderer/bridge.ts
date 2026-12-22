@@ -191,3 +191,6 @@ export function hostBridge(): KairosBridge {
   if (installed === null) throw new BridgeError("E_DAEMON_UNAVAILABLE", "the Kairos bridge is not installed");
   return installed;
 }
+
+/** A paired phone's bridge: the only one whose control channel reports its state. */
+export const isPairedClient = (bridge: KairosBridge): boolean => typeof (bridge as { control?: { onState?: unknown } }).control?.onState === "function";

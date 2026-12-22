@@ -1,24 +1,91 @@
-//! The macOS menu bar: Tauri's default menu plus File › New Window (KAI-330), which opens
-//! another workbench window in this process, so every window shares the one relay and kairosd.
+//! The macOS menu bar: Tauri's default menu with File › New Window (KAI-330), which opens another
+//! workbench window in this process, so every window shares the one relay and kairosd.
+//!
+//! Close Window shows only while a window other than a workbench is in front. A menu key
+//! equivalent acts before the web view sees the key, so in a workbench its ⌘W closed the window,
+//! and with the last one Kairos, though the app keeps ⌘W for Close pane and swallows it when no
+//! pane can close (renderer/commands/keyboard.ts). The compact queue window keeps ⌘W to close
+//! itself, and a workbench's red close button still closes it.
 
-use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
 use tauri::{AppHandle, Runtime};
+
+use crate::security::is_workbench;
 
 const NEW_WINDOW: &str = "new-window";
 /// Free in the renderer: `commands/keyboard.ts` reserves ⇧⌘N (New Task), not ⌘N.
 const NEW_WINDOW_KEYS: &str = "Cmd+N";
 
+/// The menu bar at launch, when the first workbench is in front.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let menu = Menu::default(app)?;
-    let new_window = MenuItem::with_id(app, NEW_WINDOW, "New Window", true, Some(NEW_WINDOW_KEYS))?;
-    for item in menu.items()? {
-        if let Some(file) = item.as_submenu()
-            && file.text()? == "File"
-        {
-            file.insert_items(&[&new_window, &PredefinedMenuItem::separator(app)?], 0)?;
-        }
+    menu(app, false)
+}
+
+/// The menu bar; `close_window` adds File › Close Window (⌘W).
+fn menu<R: Runtime>(app: &AppHandle<R>, close_window: bool) -> tauri::Result<Menu<R>> {
+    let info = app.package_info();
+    let about = AboutMetadata {
+        name: Some(info.name.clone()),
+        version: Some(info.version.to_string()),
+        copyright: app.config().bundle.copyright.clone(),
+        authors: app.config().bundle.publisher.clone().map(|p| vec![p]),
+        ..Default::default()
+    };
+    let file = Submenu::with_items(app, "File", true, &[&MenuItem::with_id(app, NEW_WINDOW, "New Window", true, Some(NEW_WINDOW_KEYS))?])?;
+    if close_window {
+        file.append_items(&[&PredefinedMenuItem::separator(app)?, &PredefinedMenuItem::close_window(app, None)?])?;
     }
-    Ok(menu)
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                info.name.clone(),
+                true,
+                &[
+                    &PredefinedMenuItem::about(app, None, Some(about))?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::services(app, None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::hide(app, None)?,
+                    &PredefinedMenuItem::hide_others(app, None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::quit(app, None)?,
+                ],
+            )?,
+            &file,
+            &Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &PredefinedMenuItem::undo(app, None)?,
+                    &PredefinedMenuItem::redo(app, None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::cut(app, None)?,
+                    &PredefinedMenuItem::copy(app, None)?,
+                    &PredefinedMenuItem::paste(app, None)?,
+                    &PredefinedMenuItem::select_all(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(app, "View", true, &[&PredefinedMenuItem::fullscreen(app, None)?])?,
+            &Submenu::with_id_and_items(
+                app,
+                WINDOW_SUBMENU_ID,
+                "Window",
+                true,
+                &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?],
+            )?,
+            &Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[])?,
+        ],
+    )
+}
+
+/// Swaps the menu bar as windows take focus, so ⌘W closes every window but a workbench.
+pub fn follow_focus<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    if let Ok(menu) = menu(app, !is_workbench(label)) {
+        let _ = app.set_menu(menu);
+    }
 }
 
 pub fn on_event(app: &AppHandle, event: MenuEvent) {

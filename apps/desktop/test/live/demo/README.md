@@ -10,21 +10,20 @@ Needs Node, installed dependencies (`pnpm install`), and Google Chrome in `/Appl
 node apps/desktop/test/live/demo/screenshot.mjs --out /tmp/kai091-shots
 ```
 
-The script builds the workspace packages, starts the demo server, and writes 1440x900 PNGs plus `manifest.json`. The manifest records the commit, each scenario's steps, console errors, and demo warnings.
+The script builds the workspace packages, starts the demo server, runs every `scenarios*.mjs` in this folder, and writes 1440x900 PNGs plus `manifest.json`. The manifest records the commit, each scenario's steps, console errors, and demo warnings.
 
 | Option | Effect |
 |---|---|
 | `--only supervise,agent-light` | Run some scenarios |
 | `--ref <branch or sha>` | Screenshot another commit with this harness: export, offline install, build, run |
-| `--scenarios my.mjs` | Use your own `SCENARIOS` list (step forms: top of `scenarios.mjs`) |
+| `--scenarios my.mjs` | Run only these `SCENARIOS` lists (step forms: top of `scenarios.mjs`) |
 | `--no-build` | Skip `tsc -b apps/desktop` |
 
 `--scenarios apps/desktop/test/live/demo/scenarios.toolbar.mjs` checks the top bar at 900, 1024 and 1440 px: one line, nothing overlapping, and every control still reachable.
 `scenarios.menu-focus.mjs` checks that a choice in a menu gives the keyboard focus back to its button, unless the choice opens a field or dialog.
+`scenarios.status-menu.mjs` checks that the status in an agent's pane and in a Supervise pane opens the agent's menu, whole and on top, by a click or a right-click (KAI-335).
 
-`scenarios.status-menu.mjs` checks that the status in an agent's pane and in a Supervise pane opens the agent's menu, whole and on top (KAI-335).
-
-Exit status 1 means a page failed: the bridge never installed, a required step found nothing, the page threw, or a PNG had the wrong size. Scenarios marked `needs: "step"` report `skip` on branches that lack the view.
+Exit status 1 means a page failed: the bridge never installed, a step found nothing, the page threw, the demo warned (a call the app's allowlist would refuse, a response off the protocol schema), the layout audit found something, or a PNG had the wrong size. Scenarios marked `needs: "step"` report `skip` only with `--ref`, on a commit that lacks the view.
 
 `--scenarios apps/desktop/test/live/demo/scenarios.notices.mjs` checks the notices over a terminal (a waiting message, hooks off) in Supervise and on the phone: one line, and the terminal keeps its size.
 

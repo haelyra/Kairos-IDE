@@ -4,8 +4,10 @@
 // step title; a contract file (or its draft) shows "Live" or "Sign off" (signs
 // exactly the displayed text); the editor's Save becomes "Save & sign off".
 // Outside a workbench (tests, the phone) the bar renders nothing.
+import { CircleCheckIcon } from "lucide-react";
 import { useContext, useMemo } from "react";
 import { BridgeContext } from "../bridge.js";
+import { Badge, Button } from "../ui/index.js";
 import { WorkbenchServicesContext } from "../workbench/services.js";
 import { developmentFor, useDevelopment, type DevelopmentModel, type DevelopmentSnapshot } from "./model.js";
 import { artifactReviewFor, contractForPath, CONTRACT_TITLES, reviewHelp, signOffHelp, signOffLabel } from "./view.js";
@@ -41,24 +43,23 @@ export function ReviewBarView(props: { dev: DevelopmentModel | null; snap: Devel
   if (contract !== null) {
     const { status, isDraft } = contract;
     if (!isDraft && status.state === "live") {
-      return <span className="dev-live" title={`Signed off. ${CONTRACT_TITLES[status.role]} agents get its Essentials on their next launch or chat turn.`}
-        aria-label={`${CONTRACT_TITLES[status.role]} contract is signed off and live`}>✓ Live</span>;
+      return <Badge title={`Signed off. ${CONTRACT_TITLES[status.role]} agents get its Essentials on their next launch or chat turn.`}>Live</Badge>;
     }
     return (
-      <button type="button" className="dev-signoff" disabled={busy || props.text === null} title={signOffHelp(isDraft, status)} aria-label={`Sign off ${props.path}`}
+      <Button variant="primary" size="sm" disabled={busy || props.text === null} title={signOffHelp(isDraft, status)} aria-label={`Sign off ${props.path}`}
         onClick={() => { if (props.text !== null) void dev.signContract(status.role, props.text, isDraft); }}>
-        ✍ {signOffLabel(isDraft, status)}
-      </button>
+        {signOffLabel(isDraft, status)}
+      </Button>
     );
   }
   const review = artifactReviewFor(snap.data, props.path);
   if (review === null) return null;
   return (
-    <button type="button" className={`dev-review${review.checked ? " checked" : ""}`} disabled={busy} title={reviewHelp(review.step.title)}
+    <Button variant="ghost" size="sm" icon={review.checked ? <CircleCheckIcon /> : undefined} disabled={busy} title={reviewHelp(review.step.title)}
       aria-label={review.checked ? `Reviewed: ${props.path}` : `Mark ${props.path} reviewed`} aria-pressed={review.checked}
       onClick={() => void dev.mutate({ kind: "set_artifact_checked", step: review.step.id, artifact: review.artifact, checked: !review.checked })}>
-      {review.checked ? "✓ Reviewed" : "○ Mark reviewed"}
-    </button>
+      {review.checked ? "Reviewed" : "Mark reviewed"}
+    </Button>
   );
 }
 

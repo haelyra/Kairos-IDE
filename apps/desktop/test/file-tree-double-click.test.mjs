@@ -59,7 +59,7 @@ test("FileTreeView renders inline Reveal in Finder prompt for non-openable files
     onRowClick: () => {},
     onKeyDown: () => {},
   }));
-  assert.match(html, /role="alertdialog"/);
+  assert.match(html, /role="alert"/);
   assert.match(html, /run\.command is not auto-opened/);
   assert.match(html, />Reveal in Finder</);
   assert.match(html, />Cancel</);

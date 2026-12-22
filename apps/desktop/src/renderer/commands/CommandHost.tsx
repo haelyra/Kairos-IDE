@@ -4,20 +4,23 @@
 // whose command is disabled, continues untouched to the focused element, so a focused
 // terminal receives it. Nothing here moves focus except a user's command: opening the
 // palette focuses its field, and closing it returns focus to where it was.
-import { isAppProject } from "@kairos/domain/project-rules";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
 import type { ListModel, ListState } from "../load.js";
 import { NewTaskSheet } from "../queue/Sheets.js";
+import { showNextAsking } from "../supervise/SupervisePanel.js";
 import type { WorkbenchController } from "../workbench/controller.js";
 import type { TaskMapView } from "../taskmap/model.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import { defaultTitle } from "../workbench/panels.js";
-import { appRegistry, commandTitle, type AppActions, type FocusContext } from "./app-commands.js";
+import { viewPrefs } from "../shell/view-prefs.js";
+import { appRegistry, commandShown, commandTitle, type AppActions, type FocusContext } from "./app-commands.js";
 import { readFocusContext } from "./focus.js";
 import { detectPlatform, formatShortcut, SWALLOWED_WHEN_DISABLED, type Platform } from "./keyboard.js";
 import { Palette } from "./Palette.js";
-import { agentLabel, paletteItems, type PaletteItem, type PalettePanel, type PaletteTask } from "./palette-model.js";
+import type { AgentView } from "@kairos/ksp/ksp";
+import { agentDisplayTitle, type AgentTaskContext } from "../queue/agent-labels.js";
+import { paletteItems, type PaletteItem, type PalettePanel, type PaletteTask } from "./palette-model.js";
 
 export type CommandHostProps = {
   bridge: KairosBridge;
@@ -26,9 +29,15 @@ export type CommandHostProps = {
   intents: WorkbenchIntents;
   listState: ListState;
   toggleRail: () => void;
+  /** An agent launched from ⌘N's New task sheet (the rail then gives its task's card the keyboard). */
+  onLaunched?: (agentId: string) => void;
   toggleInspector: () => void;
   /** KAI-127: opens the Settings page (⌘, and "Settings…" in the palette). Without it the command does nothing. */
   openSettings?: () => void;
+  /** KAI-325: the Process page is open; the palette then offers Close Process. */
+  processOpen?: boolean;
+  /** KAI-325: opens the Process page on its last tab, or closes it. */
+  toggleProcess?: () => void;
   /** KAI-130: opens a task map view over the workbench. Without it the palette offers no task map commands. */
   openTaskMap?: (view: TaskMapView) => void;
   /** KAI-128: the Schedule page is open; the palette then offers Close schedule. */
@@ -41,20 +50,24 @@ export type CommandHostProps = {
   toggleQChat?: () => void;
 };
 
-const PANEL_KIND_LABELS: Readonly<Record<string, string>> = { agent: "Terminal", document: "Document", editor: "Editor", files: "Files", evidence: "Evidence", placeholder: "Placeholder", welcome: "Welcome" };
+/** A panel's kind where it adds to the title; other kinds (Preview, Process…) are named by their title alone. */
+const PANEL_KIND_LABELS: Readonly<Record<string, string>> = { agent: "Terminal", document: "Document", editor: "Editor", files: "Files", evidence: "Evidence" };
 
 /** Open panels with readable titles (an agent panel shows the agent's label) and where they belong. */
 export function panelEntries(controller: Pick<WorkbenchController, "openPanels">, state: Pick<ListState, "tasks">): PalettePanel[] {
-  const agents = new Map(state.tasks.flatMap((task) => (task.agents ?? []).map((agent) => [agent.agent_id, agent] as const)));
+  // Each agent with its task's context, so an unnamed agent is named as the queue names it.
+  const agents = new Map(state.tasks.flatMap((task) => (task.agents ?? []).map((agent) => [agent.agent_id, { agent, task: { title: task.title, agentCount: task.agents?.length ?? 0 } }] as const)));
+  const agentName = (entry: { agent: AgentView; task: AgentTaskContext }) => agentDisplayTitle(entry.agent, entry.task);
   const taskName = (taskId: string) => { const task = state.tasks.find((t) => t.task_id === taskId); return task === undefined ? null : task.key ?? task.title; };
   return controller.openPanels().map((panel) => {
     const params = panel.params;
     const agent = params.kind === "agent" ? agents.get(params.agentId) : undefined;
-    const kind = PANEL_KIND_LABELS[panel.kind] ?? panel.kind;
+    const kind = PANEL_KIND_LABELS[panel.kind] ?? null;
     const root = params.kind === "document" || params.kind === "editor" || params.kind === "files" ? params.root : null;
     const owner = root?.kind === "task" ? taskName(root.task_id) : params.kind === "evidence" ? taskName(params.taskId)
-      : root?.kind === "workspace" ? (agents.has(root.agent_id) ? agentLabel(agents.get(root.agent_id)!) : null) : null;
-    return { id: panel.id, kind: panel.kind, title: agent !== undefined ? agentLabel(agent) : defaultTitle(params), detail: owner === null ? kind : `${kind} in ${owner}` };
+      : root?.kind === "workspace" ? (agents.has(root.agent_id) ? agentName(agents.get(root.agent_id)!) : null) : null;
+    return { id: panel.id, kind: panel.kind, title: agent !== undefined ? agentName(agent) : defaultTitle(params),
+      ...(owner === null ? (kind === null ? {} : { detail: kind }) : { detail: kind === null ? owner : `${kind} in ${owner}` }) };
   });
 }
 
@@ -70,7 +83,8 @@ export function createCommandHub(deps: {
   intents: WorkbenchIntents;
   platform: Platform;
   setPalette: (state: PaletteState) => void;
-  setNewTask: (open: boolean) => void;
+  /** The New task request to show, or null. Each request has its own number. */
+  setNewTask: (request: number | null) => void;
   /** KAI-119: the host's window API; without it the compact queue command is not registered. */
   windows?: KairosBridge["windows"];
 }) {
@@ -78,6 +92,7 @@ export function createCommandHub(deps: {
   let props: CommandHostProps | null = null;
   let paletteOpen = false;
   let returnFocus: HTMLElement | null = null;
+  let newTaskRequest = 0;
 
   const context = (): FocusContext => ({
     ...readFocusContext({
@@ -85,9 +100,11 @@ export function createCommandHub(deps: {
       paletteOpen,
       hasProject: props?.listState.selectedProjectId != null,
     }),
-    appScope: isAppProject(props?.listState.selectedProjectId), // KAI-187
+    processOpen: props?.processOpen === true, // KAI-325
     scheduleOpen: props?.scheduleOpen === true, // KAI-128
     qchatSideOpen: props?.qchatSideOpen === true, // KAI-130 QChat port
+    experimental: viewPrefs.current.experimental, // KAI-231: read at keydown, so the switch applies at once
+    supervising: controller.current.mode === "supervise",
   });
   const rememberFocus = () => {
     if (typeof document === "undefined") return;
@@ -110,18 +127,14 @@ export function createCommandHub(deps: {
       deps.setPalette({ ctx, items: snapshotItems(ctx) });
     },
     setMode: (mode) => intents.setMode(mode),
-    newTask: () => {
-      // From the palette, the focus to return to was saved when it opened.
-      if (!paletteOpen) rememberFocus();
-      deps.setNewTask(true);
-    },
+    newTask: () => deps.setNewTask(++newTaskRequest),
     toggleRail: () => props?.toggleRail(),
+    showNextAsking: () => showNextAsking(props?.listState.tasks ?? [], intents, controller, { from: typeof document === "undefined" ? null : document.activeElement }),
     closePanel: (panelId) => controller.closePanel(panelId),
     resetLayout: () => controller.resetLayout(),
     toggleInspector: () => props?.toggleInspector(),
     ...(deps.windows === undefined ? {} : { openCompactQueue: () => { void deps.windows?.openCompactQueue().catch(() => {}); } }),
-    // KAI-110 lane 4. KAI-127: through the intent when there is one, so it also closes Settings.
-    openProcess: () => (intents.openDevelopment !== undefined ? intents.openDevelopment() : controller.openDevelopment()),
+    toggleProcess: () => props?.toggleProcess?.(), // KAI-325
     openSettings: () => props?.openSettings?.(), // KAI-127
     openTaskMap: (view) => props?.openTaskMap?.(view), // KAI-130
     toggleSchedule: () => props?.toggleSchedule?.(), // KAI-128
@@ -132,7 +145,7 @@ export function createCommandHub(deps: {
   const snapshotItems = (ctx: FocusContext): PaletteItem[] => {
     const tasks = props?.listState.tasks ?? [];
     return paletteItems({
-      commands: registry.list().filter((spec) => spec.id !== "palette.toggle").map((spec) => ({
+      commands: registry.list().filter((spec) => spec.id !== "palette.toggle" && commandShown(spec, ctx)).map((spec) => ({
         id: spec.id, title: commandTitle(spec, ctx), ...(spec.group === undefined ? {} : { group: spec.group }),
         ...(spec.keywords === undefined ? {} : { keywords: spec.keywords }),
         ...(spec.shortcut === undefined ? {} : { shortcut: formatShortcut(spec.shortcut, platform) }),
@@ -168,14 +181,17 @@ export function createCommandHub(deps: {
       spec.run(ctx);
     },
     closePalette,
-    /** A palette pick: close and give focus back first, so a command that opens a panel can move focus itself. */
+    /** A palette pick: close and give focus back first, so a command that opens a panel can move focus
+     *  itself, and a dialog it opens (New task) returns focus there when it closes (ui/Dialog). */
     runItem(item: PaletteItem) {
-      const target = returnFocus;
       closePalette();
-      returnFocus = target; // New Task returns focus here when its sheet closes.
       item.run();
     },
-    closeNewTask() { deps.setNewTask(false); restoreFocus(); },
+    /**
+     * A launch closes its sheet a moment before it reports the close here (Sheets.tsx useLeave). New task
+     * asked for in that moment is a new request, which the late close leaves open.
+     */
+    closeNewTask(request: number) { if (request === newTaskRequest) deps.setNewTask(null); },
   };
 }
 
@@ -183,7 +199,7 @@ export function CommandHost(props: CommandHostProps) {
   const { bridge, model, controller, intents, listState } = props;
   const platform = useMemo(() => detectPlatform(), []);
   const [palette, setPalette] = useState<PaletteState>(null);
-  const [newTask, setNewTask] = useState(false);
+  const [newTask, setNewTask] = useState<number | null>(null);
   const windows = bridge.windows;
   const hub = useMemo(() => createCommandHub({ controller, intents, platform, setPalette, setNewTask, ...(windows === undefined ? {} : { windows }) }), [controller, intents, platform, windows]);
   useLayoutEffect(() => { hub.update(props); });
@@ -199,8 +215,8 @@ export function CommandHost(props: CommandHostProps) {
   return (
     <>
       {palette !== null ? <Palette items={palette.items} onRun={hub.runItem} onClose={hub.closePalette} /> : null}
-      {newTask && project !== null ? (
-        <NewTaskSheet bridge={bridge} model={model} projectId={project.project_id} projectName={project.name} onClose={hub.closeNewTask} onLaunched={(id) => intents.openAgent(id)} />
+      {newTask !== null && project !== null ? (
+        <NewTaskSheet key={newTask} bridge={bridge} model={model} projectId={project.project_id} projectName={project.name} onClose={() => hub.closeNewTask(newTask)} onLaunched={(id) => { props.onLaunched?.(id); intents.openAgent(id); }} />
       ) : null}
     </>
   );

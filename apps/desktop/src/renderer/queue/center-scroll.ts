@@ -21,18 +21,36 @@ export type CenterTarget = { getBoundingClientRect(): { readonly top: number; re
 export const TALL_CARD_MARGIN = 8;
 
 /**
- * The scrollTop that puts the card's middle at the rail's middle, clamped to the
- * scroll range. A card taller than the rail shows its top (title and badges) instead.
+ * The scrollTop that puts the card's middle at the middle of the rail's visible
+ * part, clamped to the scroll range. insetTop is the height of the sticky header
+ * the list scrolls under: the visible part starts below it. A card taller than
+ * that part shows its top (title and badges) instead.
  */
-export function centeredScrollTop(scroller: CenterScroller, card: CenterTarget): number {
-  const view = scroller.clientHeight;
+export function centeredScrollTop(scroller: CenterScroller, card: CenterTarget, insetTop = 0): number {
+  const view = scroller.clientHeight - insetTop;
   const box = card.getBoundingClientRect();
-  const offset = box.top - scroller.getBoundingClientRect().top;
+  const offset = box.top - (scroller.getBoundingClientRect().top + insetTop);
   const wanted = box.height > view - 2 * TALL_CARD_MARGIN
     ? scroller.scrollTop + offset - TALL_CARD_MARGIN
     : scroller.scrollTop + offset - (view - box.height) / 2;
   const max = Math.max(0, scroller.scrollHeight - view);
   return Math.min(max, Math.max(0, Math.round(wanted)));
+}
+
+/**
+ * The scrollTop that shows all of a card the user just picked in the rail (a click, the arrow
+ * keys), moving as little as possible: a card that opened past the bottom edge scrolls up into
+ * view, but its top, where the user clicked, never goes above the visible part. Picks made
+ * elsewhere center the card instead (centeredScrollTop).
+ */
+export function revealedScrollTop(scroller: CenterScroller, card: CenterTarget, insetTop = 0): number {
+  const top = scroller.getBoundingClientRect().top + insetTop + TALL_CARD_MARGIN;
+  const bottom = scroller.getBoundingClientRect().top + scroller.clientHeight - TALL_CARD_MARGIN;
+  const box = card.getBoundingClientRect();
+  const below = box.top + box.height - bottom;
+  const delta = box.top < top ? box.top - top : below > 0 ? Math.min(below, box.top - top) : 0;
+  const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  return Math.min(max, Math.max(0, Math.round(scroller.scrollTop + delta)));
 }
 
 export type FollowTiming = {
@@ -72,6 +90,7 @@ export function followCenter(
   find: () => CenterTarget | null,
   env: FollowEnv,
   timing: FollowTiming = FOLLOW_TIMING,
+  insetTop: () => number = () => 0,
 ): () => void {
   const start = env.now();
   let last = start;
@@ -98,7 +117,7 @@ export function followCenter(
       handle = env.frame(step);
       return;
     }
-    const target = centeredScrollTop(scroller, card);
+    const target = centeredScrollTop(scroller, card, insetTop());
     const from = scroller.scrollTop;
     const gap = target - from;
     // A glide toward a target that moves with the layout. A step under a pixel
@@ -132,9 +151,26 @@ export function browserFollowEnv(): FollowEnv {
   };
 }
 
+/** The project header stays at the top while the list scrolls under it (queue.css). */
+function headerInset(rail: HTMLElement): number {
+  const header = rail.querySelector<HTMLElement>(":scope > .fq-project-header");
+  return header === null ? 0 : Math.max(0, header.getBoundingClientRect().bottom - rail.getBoundingClientRect().top);
+}
+
 /** Centers the card for taskId inside rail (the .queue-rail element); returns the stop. */
 export function centerRailCard(rail: HTMLElement | null, taskId: string): () => void {
   if (rail === null || typeof globalThis.requestAnimationFrame !== "function") return () => {};
   const selector = `[data-task-id="${CSS.escape(taskId)}"]`;
-  return followCenter(rail, () => rail.querySelector<HTMLElement>(selector), browserFollowEnv());
+  return followCenter(rail, () => rail.querySelector<HTMLElement>(selector), browserFollowEnv(), FOLLOW_TIMING, () => headerInset(rail));
+}
+
+/** Once the picked card has opened (two frames), scrolls the rail just enough to show all of it. */
+export function revealRailCard(rail: HTMLElement | null, taskId: string): void {
+  if (rail === null || typeof globalThis.requestAnimationFrame !== "function") return;
+  globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(() => {
+    const card = rail.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(taskId)}"]`);
+    if (card === null) return;
+    const target = revealedScrollTop(rail, card, headerInset(rail));
+    if (target !== rail.scrollTop) rail.scrollTo({ top: target, behavior: browserFollowEnv().reducedMotion ? "auto" : "smooth" });
+  }));
 }

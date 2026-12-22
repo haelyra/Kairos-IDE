@@ -1,12 +1,12 @@
 // KAI-327 (the maintainer, 2026-12-21): the Own worktree toggle of New Task and New Agent (M16
-// section 5; M8 section 3.5b). It shows in the Custom and Maximal styles and starts as kairosd's own
-// rule has it: on when the project has a Git repository, off when it has none. Off, the agent works
-// directly in a folder: the project's checkout or its own folder, or one picked here. Only a choice
-// that differs from the rule is sent, in provider_options, so an older kairosd sees nothing new.
+// section 5; M8 section 3.5b), under the composer's Options. It starts as kairosd's own rule has it:
+// on when the project has a Git repository, off when it has none. Off, the agent works directly in a
+// folder: the project's checkout or its own folder, or one picked here. Only a choice that differs
+// from the rule is sent, in provider_options, so an older kairosd sees nothing new.
 import { useEffect, useState } from "react";
 import { choosePath } from "../api/projects.js";
 import type { KairosBridge } from "../bridge.js";
-import { useViewPrefs } from "../shell/view-prefs.js";
+import { Field, Select, Switch } from "../ui/index.js";
 
 /** A `project.repositories` answer: the project's checkouts here, and its folder for work without one. */
 export type ProjectPlaces = { repositories: string[]; folder: string };
@@ -59,8 +59,18 @@ export function workspaceNote(places: ProjectPlaces | null, edit: WorkspaceEdit)
     return hasRepository ? "The agent gets its own worktree." : "The agent gets its own worktree of a private repository Kairos keeps for this project.";
   }
   return hasRepository
-    ? "No worktree: the agent works directly in this folder, on whatever branch is checked out, alongside anyone else using it."
+    ? "The agent works directly in the folder below, on whatever branch is checked out, alongside anyone else using it."
     : "This project has no Git repository, so the agent works directly in the project's folder, with no worktree.";
+}
+
+/** The Options button's word for a choice that differs from the rule, or null when it does not. */
+export function workspaceChange(choice: WorkspaceChoice, remote: boolean): string | null {
+  const { places, edit } = choice;
+  if (places === null) return null;
+  const worktree = wantsWorktree(places, edit);
+  if (worktree !== places.repositories.length > 0) return worktree ? "own worktree" : "no worktree";
+  if (worktree || remote || edit.folder === null || edit.folder === folderChoices(places, edit)[0]) return null;
+  return `in ${edit.folder.split("/").filter(Boolean).pop() ?? edit.folder}`;
 }
 
 export type WorkspaceChoice = {
@@ -76,8 +86,6 @@ export type WorkspaceChoice = {
 export function useWorkspaceChoice(bridge: KairosBridge, projectId: string, input: { active: boolean; picker: boolean }): WorkspaceChoice {
   const [places, setPlaces] = useState<ProjectPlaces | null>(null);
   const [edit, setEdit] = useState<WorkspaceEdit>(NO_EDIT);
-  // The controls show only in Custom and Maximal, so a choice made there is not sent from Minimal.
-  const minimal = useViewPrefs().viewStyle === "minimal";
   const { active } = input;
   useEffect(() => {
     if (!active) return;
@@ -91,35 +99,35 @@ export function useWorkspaceChoice(bridge: KairosBridge, projectId: string, inpu
       if (paths[0] !== undefined) setEdit({ worktree: false, folder: paths[0] });
     }, () => {}); // Cancelled: the folder stays as it was.
   };
-  const current = minimal ? NO_EDIT : edit;
   return {
-    places, edit: current, setEdit, pickFolder,
-    apply: (plan, remote) => ({ ...plan, options: { ...plan.options, ...workspaceOptions(places, current, remote) } }),
+    places, edit, setEdit, pickFolder,
+    apply: (plan, remote) => ({ ...plan, options: { ...plan.options, ...workspaceOptions(places, edit, remote) } }),
   };
 }
 
-/** The toggle, and with it off the folder. Minimal shows only the note (AgentLaunchFields). */
-export function WorkspaceField(props: { choice: WorkspaceChoice; remote: boolean; disabled?: boolean | undefined }) {
+/** The toggle, and with it off the folder. Hidden until kairosd answers (an older one never does). */
+export function WorkspaceField(props: { choice: WorkspaceChoice; remote: boolean; disabled?: boolean }) {
   const { places, edit, setEdit, pickFolder } = props.choice;
-  const minimal = useViewPrefs().viewStyle === "minimal";
-  if (places === null || minimal) return null;
+  if (places === null) return null;
   const worktree = wantsWorktree(places, edit);
   const folders = folderChoices(places, edit);
+  // Another Mac decides by its own copy of the project, so nothing is claimed for it; and the
+  // usual case, a worktree of the project's repository, needs no words beyond the label.
+  const note = props.remote || (worktree && places.repositories.length > 0) ? null : workspaceNote(places, edit);
   return (
     <>
-      <label className="fq-toggle">
-        <input type="checkbox" checked={worktree} onChange={(e) => setEdit({ ...edit, worktree: e.target.checked })} disabled={props.disabled} />
-        <span>Own worktree</span>
-      </label>
+      <Switch label="Own worktree" checked={worktree} onCheckedChange={(on) => setEdit({ ...edit, worktree: on })}
+        disabled={props.disabled === true} {...(note === null ? {} : { description: note })} />
       {worktree || props.remote ? null : (
-        <label className="fq-field">
-          <span>Works in</span>
-          <select aria-label="Works in" value={edit.folder ?? folders[0]} disabled={props.disabled}
-            onChange={(e) => { if (e.target.value === CHOOSE) pickFolder?.(); else setEdit({ worktree: false, folder: e.target.value }); }}>
-            {folders.map((path) => <option key={path} value={path}>{path === places.folder ? "Project folder" : path}</option>)}
-            {pickFolder === null ? null : <option value={CHOOSE}>Choose folder…</option>}
-          </select>
-        </label>
+        <Field label="Works in">
+          {(id) => (
+            <Select id={id} value={edit.folder ?? folders[0]} disabled={props.disabled === true}
+              onChange={(e) => { if (e.target.value === CHOOSE) pickFolder?.(); else setEdit({ worktree: false, folder: e.target.value }); }}>
+              {folders.map((path) => <option key={path} value={path}>{path === places.folder ? "Project folder" : path}</option>)}
+              {pickFolder === null ? null : <option value={CHOOSE}>Choose folder…</option>}
+            </Select>
+          )}
+        </Field>
       )}
     </>
   );

@@ -6,18 +6,19 @@ import { DEVICE_TEXT_SIZE_MAX, DEVICE_TEXT_SIZE_MIN, type DeviceSettingKey, type
 import { capital, remoteHost } from "@kairos/domain/host";
 import type { CoreSettings } from "../../api/core-agents.js";
 import type { KairosBridge } from "../../bridge.js";
-import type { LineBreaks } from "../../mobile/preferences.js";
-import { Segmented, SettingCaption, SettingRow, SettingsSection, SettingToggle } from "../primitives.js";
+import { LINE_BREAK_LABELS, PHONE_SETTING_LABELS, type LineBreaks } from "../../mobile/preferences.js";
+import { Banner, Button, SegmentedControl, Select } from "../../ui/index.js";
+import { SettingCaption, SettingRow, SettingsSection, SettingToggle } from "../primitives.js";
 import { DeviceAppearance } from "../sections/AppearanceTab.js";
 import { PhoneSettingsStore, type PhoneRecord } from "./phone-store.js";
 
 const lineBreaks = (): readonly { value: LineBreaks; label: string }[] => [
-  { value: "wrap", label: "Wrap to fit" },
-  { value: "mac", label: `Match this ${remoteHost()}` },
+  { value: "wrap", label: LINE_BREAK_LABELS.wrap },
+  { value: "mac", label: LINE_BREAK_LABELS.mac },
 ];
 
 const OWN_LABELS: Partial<Record<DeviceSettingKey, string>> = {
-  "terminal.line_breaks": "line breaks", "terminal.text_size": "wrapped text size", "terminal.gpu": "GPU rendering", "appearance.separate": "separate theme",
+  "terminal.line_breaks": "line breaks", "terminal.text_size": "wrapped text size", "terminal.gpu": "GPU rendering", "appearance.separate": "separate appearance",
 };
 
 /** "line breaks, theme and colors": each waiting setting once. */
@@ -59,22 +60,20 @@ export function PhoneSettingsView(props: {
   return (
     <>
       <DeliveryNote label={label} connected={record.connected} waiting={waiting} />
-      <SettingsSection title="Mobile companion device"
-        detail={`${label} connects through Remote access to view and control this ${host}. Mobile apps (iPhone and Android) cannot run a session persistence daemon or host their own agent jobs.`} />
-      <SettingsSection title="Terminals on this phone" detail={`How agent terminals are drawn on ${label}. They never resize this ${host}'s terminals.`}>
+      <SettingsSection title={PHONE_SETTING_LABELS.terminal} detail={`How agent terminals are drawn on ${label}. They never resize this ${host}'s terminals.`}>
         <SettingRow label="Line breaks" detail={wrap ? "Agent text wraps at the phone's width." : `Shows this ${host}'s lines as they are, scaled down to fit the phone.`}>
-          <div className="settings-line-breaks"><Segmented<LineBreaks> label="Line breaks" value={wrap ? "wrap" : "mac"} choices={lineBreaks()} onChange={(next) => change({ "terminal.line_breaks": next })} /></div>
+          <SegmentedControl<LineBreaks> ariaLabel="Line breaks" value={wrap ? "wrap" : "mac"} options={lineBreaks()} onValueChange={(next) => change({ "terminal.line_breaks": next })} />
         </SettingRow>
         <SettingRow label="Wrapped text size" detail={wrap ? undefined : "Used only while lines wrap for the phone."}>
-          <select aria-label="Wrapped text size" value={String(size)} disabled={!wrap} onChange={(e) => change({ "terminal.text_size": Number(e.target.value) })}>
+          <Select aria-label="Wrapped text size" value={String(size)} disabled={!wrap} onChange={(e) => change({ "terminal.text_size": Number(e.target.value) })}>
             {sizes.map((n) => <option key={n} value={String(n)}>{n} px</option>)}
-          </select>
+          </Select>
         </SettingRow>
-        <SettingToggle label="Use GPU (WebGL) rendering for visible terminals" checked={wanted["terminal.gpu"] === true} onChange={(next) => change({ "terminal.gpu": next })}
-          detail="Off draws every terminal with the slower DOM renderer. Try it if terminal text looks wrong on the phone." />
+        <SettingToggle label={PHONE_SETTING_LABELS.gpu} checked={wanted["terminal.gpu"] === true} onChange={(next) => change({ "terminal.gpu": next })}
+          detail="Off draws every terminal with the slower DOM renderer. Turn it off if terminal text looks wrong on the phone." />
       </SettingsSection>
-      <SettingsSection title="Theme on this phone" detail={separate ? `${label} keeps its own theme, colors, and terminal look.` : `${label} follows this ${host}'s theme, colors, and terminal look.`}>
-        <SettingToggle label="Separate theme" checked={separate} onChange={(next) => change({ "appearance.separate": next })}
+      <SettingsSection title={PHONE_SETTING_LABELS.appearance} detail={separate ? `${label} keeps its own theme, colors, Queue options, and terminal look.` : `${label} follows this ${host}'s theme, colors, Queue options, and terminal look.`}>
+        <SettingToggle label={PHONE_SETTING_LABELS.separate} checked={separate} onChange={(next) => change({ "appearance.separate": next })}
           detail={`On: the appearance cards below are the phone's own. Off: it looks like this ${host}.`} />
         {separate && !("appearance.theme" in record.values) ? <SettingCaption>The phone&apos;s own theme appears here once it has turned this on.</SettingCaption> : null}
       </SettingsSection>
@@ -83,14 +82,14 @@ export function PhoneSettingsView(props: {
       <SettingsSection title={`Shared with this ${host}`}
         detail={`Everything else in Settings on ${label} shows and changes this ${host}'s settings. A change on either one is the same change.`}>
         <ul className="settings-only-there">
-          {separate ? null : <li>Theme, colors, and terminal look, while Separate theme is off</li>}
+          {separate ? null : <li>Theme, colors, Queue options, and terminal look, while Separate appearance is off</li>}
           <li>Agent permissions</li>
           <li>Notifications, idle agents, and restarts</li>
-          <li>QChat, task placement, and the other core agents</li>
+          <li>Queue chat, task placement, and the other core agents</li>
         </ul>
         <div className="settings-actions">
-          <button type="button" onClick={props.onShowThis}>Show this {host}&apos;s settings</button>
-          {props.openRemote !== undefined ? <button type="button" onClick={props.openRemote} title={`What ${label} may do on this ${host}, and unpairing it`}>Access and pairing</button> : null}
+          <Button onClick={props.onShowThis}>Show this {host}&apos;s settings</Button>
+          {props.openRemote !== undefined ? <Button onClick={props.openRemote} tooltip={`What ${label} may do on this ${host}, and unpairing it`}>Access and pairing</Button> : null}
         </div>
       </SettingsSection>
     </>
@@ -114,7 +113,7 @@ export function PhoneSettings(props: {
   }
   return (
     <>
-      {view.error !== null ? <div className="fq-card-message" role="alert">{capital(label)}&apos;s settings may be out of date: {view.error}</div> : null}
+      {view.error !== null ? <Banner tone="warning" role="alert">{capital(label)}&apos;s settings may be out of date: {view.error}</Banner> : null}
       <PhoneSettingsView label={label} record={view.record} wanted={store.wanted} waiting={store.waiting} change={(changes) => store.change(changes)}
         onShowThis={props.onShowThis} openRemote={props.openRemote} />
     </>

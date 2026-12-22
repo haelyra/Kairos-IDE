@@ -388,7 +388,7 @@ export class TerminalViews {
       });
     } catch (error) {
       if (error instanceof BridgeError) throw error;
-      throw new BridgeError("E_DAEMON_UNAVAILABLE", `cannot connect to kairosd: ${(error as Error).message}`);
+      throw new BridgeError("E_DAEMON_UNAVAILABLE", `cannot connect to the Kairos service: ${(error as Error).message}`);
     }
     if (this.stopped || generation !== this.generation) {
       opened.conn.close();

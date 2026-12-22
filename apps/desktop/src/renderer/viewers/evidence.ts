@@ -333,9 +333,3 @@ export function contextUnwritten(sections: readonly EvidenceSection[], documents
     && (item.size === 0 || (documents.has(item.path) && isSeedText(documents.get(item.path)!))));
 }
 
-export function formatBytes(size: number | null): string {
-  if (size === null) return "";
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}

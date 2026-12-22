@@ -11,13 +11,11 @@ import type { ScopeAutoStructure, ScopeMaxDepth } from "@kairos/domain/scopes";
 import type { StrategyId } from "@kairos/domain/task-matching";
 import { uuidv7 } from "../uuid.js";
 import { orchestratorSettingsChanged } from "../qchat/model.js";
-import { isProviderPermissionMode, type PermissionMode, type PermissionProvider } from "../launch-options.js";
-import type { AccentStyle, ThemeChoice } from "../theme/appearance-prefs.js";
+import { isProviderPermissionMode, PROVIDER_PERMISSION_MODES, type PermissionMode, type PermissionProvider } from "../launch-options.js";
+import type { ThemeChoice } from "../theme/appearance-prefs.js";
 import type { BackgroundChoice } from "../theme/background-theme.js";
 import type { HighlightChoice } from "../theme/highlight-color.js";
 import type { TerminalAppearance } from "../terminal-appearance.js";
-import type { ViewStyle } from "../shell/view-prefs.js";
-import type { CardMode } from "../queue/density-prefs.js";
 
 export type CoreProvider = "claude" | "codex" | "copilot";
 export type CoreSettings = {
@@ -98,24 +96,21 @@ export type CoreSettings = {
   "sessions.idle_suspend_minutes"?: number | null;
   /** KAI-178: Settings › Maximum agents (1 to 400); null or absent is Auto. Absent from a kairosd before KAI-178. */
   "sessions.max_agents"?: number | null;
-  /** KAI-161: shared Appearance settings synced between Mac and paired phones. Absent from an older kairosd. */
+  /**
+   * KAI-161: the Appearance settings the Mac and its paired phones share (theme/appearance-sync.ts).
+   * Absent from an older kairosd. Its other appearance.* keys are for options the app no longer offers.
+   */
   "appearance.theme"?: ThemeChoice;
-  "appearance.accent"?: AccentStyle;
-  "appearance.opaque"?: boolean;
   "appearance.background"?: BackgroundChoice | null;
   "appearance.highlight"?: HighlightChoice | null;
   "appearance.terminal"?: TerminalAppearance | null;
-  "appearance.view_style"?: ViewStyle;
-  "appearance.task_layout"?: CardMode;
-  "appearance.task_view"?: CardMode;
-  "appearance.supervise_panes"?: CardMode;
   "appearance.task_notices"?: boolean;
   "appearance.capacity_panel"?: boolean;
 } & Partial<NotifySettings>;
-/** A provider's launch permission default from Settings; "ask" when kairosd does not report it. */
+/** A provider's launch permission default from Settings; its first mode ("ask", where it has one) when kairosd does not report it. */
 export const permissionSetting = (settings: Partial<CoreSettings> | null | undefined, provider: PermissionProvider): PermissionMode => {
   const value = settings?.[`permissions.${provider}`];
-  return isProviderPermissionMode(provider, value) ? value : "ask";
+  return isProviderPermissionMode(provider, value) ? value : PROVIDER_PERMISSION_MODES[provider][0] ?? "ask";
 }; // KAI-118: absent from a kairosd before M20 device delivery; read through readNotifySettings.
 /** The Live agent status default when kairosd does not report the key (before KAI-104's backend lands). */
 export const ACTIVITY_DEFAULT = true;

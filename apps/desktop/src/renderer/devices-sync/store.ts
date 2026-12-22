@@ -10,16 +10,14 @@
 import type { KairosBridge, LoadMessage } from "../bridge.js";
 import { asCommandError, runCommand, type CommandPhase } from "../commands.js";
 import { eventMeaning } from "../load.js";
+import { isMissingService } from "../service-version.js";
 import { uuidv7 } from "../uuid.js";
 import { systemClock, type Clock } from "../remote/store.js";
 import { parseCatalog, parseConflicts, parseGithub, parsePeers, parsePeerState, parsePhones, parseProposal, parseSyncStatus } from "./parse.js";
-import type { AddProgress, CatalogProject, ConflictFile, GithubState, Host, Peers, PhoneDevice, ProposedRepo, RowState, SyncStatus } from "./types.js";
-import type { InstallStatus } from "../updates/store.js";
+import type { AddProgress, CatalogProject, ConflictFile, GithubState, Peers, PhoneDevice, ProposedRepo, RowState, SyncStatus } from "./types.js";
 import { remoteHost } from "@kairos/domain/host";
 
 export const SYNC_POLL_MS = 5_000;
-/** Codes that mean "this row does not exist here yet". */
-export const MISSING_CODES: ReadonlySet<string> = new Set(["E_UNKNOWN_TYPE", "E_IPC_DENIED"]);
 
 export type SyncView = {
   status: SyncStatus | null;
@@ -66,9 +64,6 @@ export function isOnlyCopyRefusal(result: SyncResult | null): boolean {
 }
 
 type Listener = (view: SyncView) => void;
-
-const isMissing = (code: string): boolean => MISSING_CODES.has(code);
-const missingMessage = (message: string): boolean => [...MISSING_CODES].some((code) => message.startsWith(`${code}:`));
 
 export class SyncStore {
   private view: SyncView = {
@@ -155,7 +150,7 @@ export class SyncStore {
       return value === null ? { row: "failed", value: null, error: `${type} returned an unexpected shape` } : { row: "ready", value };
     } catch (error) {
       const e = asCommandError(error);
-      return isMissing(e.code) ? { row: "missing", value: null } : { row: "failed", value: null, error: `${e.code}: ${e.message}` };
+      return isMissingService(e.code) ? { row: "missing", value: null } : { row: "failed", value: null, error: `${e.code}: ${e.message}` };
     }
   }
 
@@ -197,7 +192,7 @@ export class SyncStore {
     const message = phase.phase === "failed" ? phase.message : "Needs a human";
     // runCommand words a failure "E_CODE: text"; keep both halves so a sheet can show kairosd's own sentence.
     const split = /^(E_[A-Z0-9_]+): ([\s\S]*)$/.exec(message);
-    return { ok: false, missing: missingMessage(message), message, ...(split !== null ? { code: split[1]!, detail: split[2]! } : {}) };
+    return { ok: false, missing: isMissingService(message), message, ...(split !== null ? { code: split[1]!, detail: split[2]! } : {}) };
   }
 
   /** The sync switch (L2's receipted `peer.configure`): saves intent, then shows kairosd's answer. */
@@ -224,7 +219,7 @@ export class SyncStore {
         this.patch({ peers: { ...this.view.peers, ...parsePeerState(result.body, this.view.peers) } });
       }
     } else {
-      this.patch({ error: result.missing ? `Saving this setting is not available yet on this ${remoteHost()}.` : result.detail ?? result.message });
+      this.patch({ error: result.missing ? `Saving this setting is not available yet on this device.` : result.detail ?? result.message });
     }
     this.patch({ saving: false });
     await this.refresh();
@@ -265,7 +260,7 @@ export class SyncStore {
   async add(projectId: string, choices: ReadonlyArray<{ originUrl: string; path: string }>): Promise<SyncResult> {
     this.setAdd(projectId, { projectId, step: "Starting…", done: 0, total: choices.length, finished: false, error: null });
     const result = await this.mutate("sync.project.add", "Adding…", { project_id: projectId, choices: choices.map((c) => ({ origin_url: c.originUrl, path: c.path })) });
-    if (!result.ok) this.setAdd(projectId, { projectId, step: "Not added", done: 0, total: choices.length, finished: true, error: result.missing ? `Not available yet on this ${remoteHost()}` : result.message });
+    if (!result.ok) this.setAdd(projectId, { projectId, step: "Not added", done: 0, total: choices.length, finished: true, error: result.missing ? "Not available yet on this device" : result.message });
     else if (result.body["finished"] === true) this.setAdd(projectId, { projectId, step: "Added", done: choices.length, total: choices.length, finished: true, error: null });
     await this.refresh();
     return result;
@@ -281,11 +276,11 @@ export class SyncStore {
     for (const projectId of projectIds) {
       const proposal = await this.propose(projectId);
       if (!("repos" in proposal)) {
-        this.setAdd(projectId, { projectId, step: "Not added", done: 0, total: 0, finished: true, error: "missing" in proposal ? `Not available yet on this ${remoteHost()}` : proposal.error });
+        this.setAdd(projectId, { projectId, step: "Not added", done: 0, total: 0, finished: true, error: "missing" in proposal ? "Not available yet on this device" : proposal.error });
         continue;
       }
       if (proposal.repos.some((repo) => !repo.existing)) {
-        this.setAdd(projectId, { projectId, step: "Not added", done: 0, total: 0, finished: true, error: `Choose its folders with Add to this ${remoteHost()}` });
+        this.setAdd(projectId, { projectId, step: "Not added", done: 0, total: 0, finished: true, error: "Choose its folders with Add to this device" });
         continue;
       }
       const result = await this.add(projectId, proposal.repos);
@@ -370,32 +365,5 @@ export class SyncStore {
     const r = await this.read("sync.files.conflicts", { project_id: projectId }, parseConflicts);
     if (r.value !== null) return { files: r.value };
     return r.row === "missing" ? { missing: true } : { error: r.error ?? "No list" };
-  }
-
-  /** KAI-343: reads install/drain status for this device or any connected peer/linked node. */
-  async installStatus(host: Pick<Host, "hostId" | "kind">): Promise<InstallStatus | { error: string }> {
-    try {
-      const body = host.kind === "this"
-        ? await this.bridge.ksp.call("install.status", { max_age_ms: 0 })
-        : await this.bridge.ksp.call("owner.request", { command_id: uuidv7(), host_id: host.hostId, type: "install.status", body: { max_age_ms: 0 } });
-      return body as unknown as InstallStatus;
-    } catch (error) {
-      const e = asCommandError(error);
-      return { error: `${e.code}: ${e.message}` };
-    }
-  }
-
-  /** KAI-343: starts a drain/update on this device or any connected peer/linked node. */
-  async drainHost(host: Pick<Host, "hostId" | "kind">, expected: string): Promise<SyncResult> {
-    if (host.kind === "this") return this.mutate("install.drain", "Starting drain…", { expected });
-    try {
-      const body = await this.bridge.ksp.call("owner.request", {
-        command_id: uuidv7(), host_id: host.hostId, type: "install.drain", body: { command_id: uuidv7(), expected },
-      });
-      return { ok: true, body: body as Record<string, unknown> };
-    } catch (error) {
-      const e = asCommandError(error);
-      return { ok: false, missing: isMissing(e.code), message: `${e.code}: ${e.message}`, code: e.code, detail: e.message };
-    }
   }
 }

@@ -6,11 +6,15 @@
 // section that starts collapsed, at normal size, so the graph's zoom never
 // shrinks them. The vertical layout (KAI-238) wraps its rows to the pane's
 // width, so it only scrolls down; the page header holds the switch.
+import { ChevronDownIcon, ChevronRightIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { QueueTask } from "../api/tasks.js";
-import { isOpenStatus, matchesSearch, statusLabel, taskHandle, taskPriority } from "../queue/queue-view.js";
+import { isOpenStatus, matchesSearch, statusLabel, taskHandle } from "../queue/queue-view.js";
 import { lineage, type TreeGraph } from "./model.js";
-import { AgentsChip, IconChevron, IconFit, StatusDot } from "./parts.js";
+import { Button, IconButton } from "../ui/index.js";
+import { leadAttention } from "@kairos/domain/format-status";
+import { TaskStatusGlyph } from "../queue/glyphs.js";
+import { AgentsChip } from "./parts.js";
 import { layoutTree, type Orientation, type TreeLayoutOptions } from "./tree-layout.js";
 
 /** Card sizes and gaps per direction: wide, short cards side by side down a layer when the flow runs right. */
@@ -203,21 +207,24 @@ export function DependencyTree(props: {
   const renderNode = (task: QueueTask, place: { x: number; y: number; width: number; height: number } | null) => {
     const closed = !isOpenStatus(task.status);
     const blockedBy = props.blocked.get(task.task_id) ?? [];
+    // One line holds one fact: an agent asking for the user comes before what the lines already show.
+    const asking = leadAttention((task.agents ?? []).flatMap((agent) => agent.attention ?? [])) !== null;
     const hasPrereqs = (props.dependencies?.[task.key?.toUpperCase() ?? ""] ?? []).length > 0;
     const faded = (lit !== null && !lit.nodes.has(task.task_id)) || !matches(task);
     const role = lit === null ? "" : task.task_id === selectedId ? "" : lit.up.has(task.task_id) ? " upstream" : lit.down.has(task.task_id) ? " downstream" : "";
     const { waitsOn, neededBy } = waits(task);
     return (
       <button key={task.task_id} type="button" data-task-id={task.task_id}
-        className={`tm-node status-${task.status}${closed ? " closed" : ""}${task.task_id === selectedId ? " selected" : ""}${faded ? " faded" : ""}${q !== "" && matches(task) ? " match" : ""}${role}`}
+        className={`tm-node${closed ? " closed" : ""}${task.task_id === selectedId ? " selected" : ""}${faded ? " faded" : ""}${q !== "" && matches(task) ? " match" : ""}${role}`}
         style={place === null ? undefined : { left: place.x, top: place.y, width: place.width, height: place.height }}
         title={nodeTitle(task, waitsOn, neededBy)}
         onClick={(e) => { e.stopPropagation(); props.onSelect(task); }}
         onDoubleClick={(e) => { e.stopPropagation(); props.onOpen(task); }}>
         <span className="tm-node-head">
-          <StatusDot status={task.status} />
-          <span className={`fq-key priority-${taskPriority(task)}`}>{taskHandle(task)}</span>
+          <TaskStatusGlyph status={task.status} size={12} label={statusLabel(task.status)} />
+          <span className="fq-key">{taskHandle(task)}</span>
           {closed ? <span className="tm-node-flag done">{statusLabel(task.status)}</span>
+            : asking ? null
             : blockedBy.length > 0 ? <span className="tm-node-flag blocked">waits on {blockedBy.length}</span>
             : hasPrereqs ? <span className="tm-node-flag ready">ready</span> : null}
           <span className="tm-spacer" />
@@ -258,24 +265,25 @@ export function DependencyTree(props: {
         ) : null}
         {unlinked.length > 0 ? (
           <section className="tm-unlinked" style={viewport.width > 0 ? { width: viewport.width } : undefined} aria-label="Tasks without dependencies">
-            <h3>
-              {collapsible ? (
+            {/* Alone on the page, the list needs no heading: the page's subtitle already counts it. */}
+            {collapsible ? (
+              <h3>
                 <button type="button" className="tm-unlinked-toggle" aria-expanded={unlinkedOpen} onClick={() => setUnlinkedOpen((o) => !o)}>
-                  <IconChevron /> No dependencies <span className="tm-count">{unlinked.length}</span>
+                  {unlinkedOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />} No dependencies <span className="tm-count">{unlinked.length}</span>
                   {unlinkedMatches > 0 ? <span className="tm-unlinked-matches">{unlinkedMatches} match{unlinkedMatches === 1 ? "" : "es"}</span> : null}
                 </button>
-              ) : <>Tasks <span className="tm-count">{unlinked.length}</span></>}
-            </h3>
+              </h3>
+            ) : null}
             {!collapsible || unlinkedOpen ? <div className="tm-unlinked-grid">{unlinked.map((t) => renderNode(t, null))}</div> : null}
           </section>
         ) : null}
       </div>
       {linked.length > 0 ? (
         <div className="tm-tree-controls" role="toolbar" aria-label="Tree view controls">
-          <button type="button" aria-label="Zoom out" title="Zoom out (⌘ scroll)" onClick={() => zoomTo(zoom / 1.2)} disabled={zoom <= ZOOM_MIN}>−</button>
-          <button type="button" className="tm-zoom-value" title="Actual size" onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
-          <button type="button" aria-label="Zoom in" title="Zoom in (⌘ scroll)" onClick={() => zoomTo(zoom * 1.2)} disabled={zoom >= ZOOM_MAX}>+</button>
-          <button type="button" aria-label="Fit" title="Fit the whole graph" onClick={() => { userZoomed.current = true; setZoomState(fitZoom(layout, viewport)); scrollRef.current?.scrollTo({ left: 0, top: 0 }); }}><IconFit /></button>
+          <IconButton size="sm" label="Zoom out" tooltip="Zoom out (⌘ scroll)" icon={<MinusIcon />} onClick={() => zoomTo(zoom / 1.2)} disabled={zoom <= ZOOM_MIN} />
+          <Button variant="ghost" size="sm" className="tm-zoom-value" title="Actual size" aria-label={`Zoom ${Math.round(zoom * 100)}%, reset to actual size`} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</Button>
+          <IconButton size="sm" label="Zoom in" tooltip="Zoom in (⌘ scroll)" icon={<PlusIcon />} onClick={() => zoomTo(zoom * 1.2)} disabled={zoom >= ZOOM_MAX} />
+          <IconButton size="sm" label="Fit" tooltip="Fit the whole graph" icon={<ScanIcon />} onClick={() => { userZoomed.current = true; setZoomState(fitZoom(layout, viewport)); scrollRef.current?.scrollTo({ left: 0, top: 0 }); }} />
         </div>
       ) : null}
     </div>

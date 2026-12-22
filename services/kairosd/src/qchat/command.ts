@@ -116,7 +116,7 @@ export function qchatCommand(input: QChatCommandInput): QChatCommand {
     return { argv, cwd };
   }
   if (provider === "copilot") {
-    if (!input.prompt || !input.kairos) throw new Error("Copilot QChat needs its complete prompt and resolved Kairos CLI");
+    if (!input.prompt || !input.kairos) throw new Error("Copilot in Queue chat needs its complete prompt and resolved Kairos CLI");
     const names = ["kairos_command", "read_file", "list_files", "search_files", "write_task_file", "edit_task_file", ...(mode === "orchestrator" ? ["web_fetch"] : [])];
     const gateway = { mode, support, cwd, kairos: input.kairos };
     const config = { mcpServers: { kairos_qchat: { type: "local", command: process.execPath,
@@ -135,7 +135,7 @@ export function qchatCommand(input: QChatCommandInput): QChatCommand {
     return { argv, cwd: turnDir };
   }
   if (provider === "antigravity") {
-    if (!input.prompt) throw new Error("Antigravity QChat needs its complete prompt");
+    if (!input.prompt) throw new Error("Antigravity in Queue chat needs its complete prompt");
     const tasksDir = join(support, "tasks");
     const trustedWorkspaces = cwd === tasksDir ? [cwd] : [cwd, tasksDir];
     const settingsObj: Record<string, unknown> = permission === "bypass"
@@ -153,7 +153,7 @@ export function qchatCommand(input: QChatCommandInput): QChatCommand {
     return { argv, cwd };
   }
   if (provider === "kimi") {
-    if (!input.prompt) throw new Error("Kimi QChat needs its complete prompt");
+    if (!input.prompt) throw new Error("Kimi in Queue chat needs its complete prompt");
     // Qualified on Kimi 2.10.1: `--prompt` cannot be combined with `--auto`, `--yolo`, or `--plan`,
     // runs tools directly in non-interactive mode, and accepts `--prompt=<text>` even with a leading `-`.
     // Kimi exits 1 if `--add-dir` names a missing directory, so add `<support>/tasks` only when present.
@@ -184,7 +184,7 @@ const tail = (text: string, chars = 600): string => {
 };
 
 const capped = (text: string): string =>
-  text.length > QCHAT_LIMITS.replyChars ? `${text.slice(0, QCHAT_LIMITS.replyChars - 80)}\n\n[QChat kept the first ${QCHAT_LIMITS.replyChars - 80} characters of this reply.]` : text;
+  text.length > QCHAT_LIMITS.replyChars ? `${text.slice(0, QCHAT_LIMITS.replyChars - 80)}\n\n[Queue chat kept the first ${QCHAT_LIMITS.replyChars - 80} characters of this reply.]` : text;
 
 const exitWords = (code: number | null): string => (code === null ? "" : ` (exit ${code})`);
 

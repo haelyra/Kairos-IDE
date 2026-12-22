@@ -177,7 +177,7 @@ async function code(promise) {
     const huge = messageWindow([{ id: "h", role: "agent", text: "é".repeat(150_000), at: "2026-12-05T10:00:00.000Z", failed: true }], undefined);
     assert.equal(huge.messages.length, 1);
     assert.ok(Buffer.byteLength(JSON.stringify(huge.messages[0])) <= 196_608);
-    assert.match(huge.messages[0].text, /QChat shows the first part of this message/);
+    assert.match(huge.messages[0].text, /Queue chat shows the first part of this message/);
     assert.equal(huge.messages[0].failed, true);
   });
 
@@ -333,7 +333,7 @@ async function code(promise) {
     await missing.s.idle();
     const reply = (await missing.s.get(REQUEST, MAIN)).conversation.messages[1];
     assert.equal(reply.failed, true);
-    assert.match(reply.text, /^Codex is not installed, or kairosd cannot find it\. .*Settings › Harness › QChat\.$/);
+    assert.match(reply.text, /^Codex is not installed, or the Kairos service cannot find it\. .*Settings › Automation\.$/);
     assert.equal(missing.runner.turns.length, 0);
   });
 

@@ -7,10 +7,10 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  DEVICE_KEY, LaunchDeviceField, THIS_MAC, defaultDevice, lastSeenText, parseLaunchDevices, rememberDevice, rememberedDevice, selectable,
+  DEVICE_KEY, LaunchDeviceField, THIS_MAC, defaultDevice, parseLaunchDevices, rememberDevice, rememberedDevice, selectable,
 } from "../dist/renderer/queue/LaunchDevices.js";
 import { ListModel } from "../dist/renderer/load.js";
-import { NewTaskSheet, TaskFieldsBlock } from "../dist/renderer/queue/Sheets.js";
+import { NewTaskForm, TaskFieldsBlock } from "../dist/renderer/queue/Sheets.js";
 import { FakeBridge } from "./fake-bridge.mjs";
 
 const BODY = {
@@ -60,16 +60,6 @@ test("rememberDevice round-trips through localStorage and survives its absence",
   }
 });
 
-test("lastSeenText", () => {
-  const now = Date.parse("2026-12-11T12:00:00Z");
-  assert.equal(lastSeenText(null, now), null);
-  assert.equal(lastSeenText("2026-12-11T11:59:50Z", now), "just now");
-  assert.equal(lastSeenText("2026-12-11T11:15:00Z", now), "45 min ago");
-  assert.equal(lastSeenText("2026-12-11T07:00:00Z", now), "5 h ago");
-  assert.equal(lastSeenText("2026-12-10T12:00:00Z", now), "yesterday");
-  assert.equal(lastSeenText("2026-12-08T12:00:00Z", now), "3 days ago");
-});
-
 test("the Device box: status line, one radio per desktop, unselectable rows disabled with a reason", () => {
   const parsed = parseLaunchDevices(BODY);
   const devices = { state: { phase: "ready", ...parsed }, selected: parsed.devices[0], select() {}, refresh() {} };
@@ -77,8 +67,9 @@ test("the Device box: status line, one radio per desktop, unselectable rows disa
   assert.match(html, /<span class="fq-device-title">Device<\/span>/);
   assert.match(html, /tone-live.*Tailscale connected/);
   assert.equal((html.match(/role="radio"/g) ?? []).length, 4);
-  assert.match(html, /aria-checked="true" class="fq-device on" title="Launch on MacBook"/);
-  assert.match(html, /disabled="" class="fq-device unavailable" title="Kairos cannot launch on another device yet"/);
+  assert.match(html, /role="radiogroup"[^>]*data-slot="radio-group"[^>]*aria-label="Device"/, "a ui RadioGroup: arrow keys move and choose");
+  assert.match(html, /aria-checked="true"[^>]*data-variant="card" class="ui-radio-item fq-device" title="Launch on MacBook"/);
+  assert.match(html, /aria-checked="false"[^>]*disabled=""[^>]*class="ui-radio-item fq-device" title="Kairos cannot launch on another device yet"/);
   assert.match(html, /Mac mini.*<span>Mac<\/span><span>Online<\/span>.*Kairos cannot launch on another device yet/);
   assert.match(html, /tower.*<span>Linux<\/span><span>Offline<\/span><span>seen [^<]+ ago<\/span>/);
   assert.doesNotMatch(html, /title="Launch on tower"/);
@@ -86,26 +77,27 @@ test("the Device box: status line, one radio per desktop, unselectable rows disa
   assert.equal(renderToStaticMarkup(createElement(LaunchDeviceField, { devices: hidden })), "");
   const failed = { ...devices, state: { phase: "failed", devices: [THIS_MAC], tailscale: null, note: "Update Kairos to list other devices" }, selected: THIS_MAC };
   assert.match(renderToStaticMarkup(createElement(LaunchDeviceField, { devices: failed })), /tone-down.*Update Kairos to list other devices/);
+  // Without Tailscale and with no other device there is nothing to choose, so there is no box.
+  const alone = { ...devices, state: { phase: "ready", devices: [THIS_MAC], tailscale: { state: "not_installed", note: "Tailscale is not installed; only this Mac is listed" } }, selected: THIS_MAC };
+  assert.equal(renderToStaticMarkup(createElement(LaunchDeviceField, { devices: alone })), "");
+  const stopped = { ...alone, state: { ...alone.state, tailscale: { state: "stopped", note: null } } };
+  assert.match(renderToStaticMarkup(createElement(LaunchDeviceField, { devices: stopped })), /Tailscale disconnected/, "a stopped Tailscale still says how to reach other devices");
 });
 
-test("Title and summary start collapsed with a preview", () => {
-  const blank = renderToStaticMarkup(createElement(TaskFieldsBlock, { title: "", summary: "", onTitle() {}, onSummary() {} }));
-  assert.match(blank, /^<details class="fq-task-fields">/, "not open");
-  assert.match(blank, /Named from the prompt/);
-  assert.match(blank, /Title \(optional\)/);
-  const typed = renderToStaticMarkup(createElement(TaskFieldsBlock, { title: "Ship it", summary: "  two\n lines ", onTitle() {}, onSummary() {} }));
-  assert.match(typed, /fq-task-fields-preview muted"><span>Ship it<\/span><span>two lines<\/span></);
-  assert.match(typed, /aria-label="Title and summary: Ship it, two lines"/);
-  const summaryOnly = renderToStaticMarkup(createElement(TaskFieldsBlock, { title: "", summary: "why", onTitle() {}, onSummary() {} }));
-  assert.match(summaryOnly, /<span>Title from the prompt<\/span><span>why<\/span>/);
+test("Title and summary are plain optional fields: a blank title is named from the prompt", () => {
+  const html = renderToStaticMarkup(createElement(TaskFieldsBlock, { title: "Ship it", summary: "why", onTitle() {}, onSummary() {} }));
+  assert.match(html, /^<div class="fq-task-fields">/, "no second disclosure inside Options");
+  assert.match(html, /<label class="ui-field-label" for="[^"]+">Title<\/label><input data-slot="input"[^>]*value="Ship it"/);
+  assert.match(html, /Left blank, Kairos names the task from the prompt\./);
+  assert.match(html, />Summary<\/label><textarea data-slot="textarea"[^>]*>why<\/textarea>/);
 });
 
-test("New Task: the collapsed block follows the prompt, and the Device box follows the Agent box", () => {
+test("New Task: the agent and priority menus sit under the prompt; Options opens with the title block, then the Device box before Start", () => {
   const bridge = new FakeBridge();
-  const html = renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {} }));
-  const order = ['aria-label="Task prompt"', 'class="fq-task-fields"', 'aria-label="Priority"', 'aria-label="Provider"', 'class="fq-launch-fields fq-device-box"', 'aria-label="Start"'].map((m) => html.indexOf(m));
+  const html = renderToStaticMarkup(createElement(NewTaskForm, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, defaultOptionsOpen: true }));
+  const order = ['aria-label="Task prompt"', 'aria-label="Agent: ', 'aria-label="Auto priority"', 'class="fq-task-fields"', 'class="fq-launch-fields fq-device-box"', '>Start</label>'].map((m) => html.indexOf(m));
   assert.ok(order.every((i) => i >= 0), JSON.stringify(order));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "prompt, title block, priority, agent, device, start");
-  const phone = renderToStaticMarkup(createElement(NewTaskSheet, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, devices: false }));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "prompt, agent, priority, title block, device, start");
+  const phone = renderToStaticMarkup(createElement(NewTaskForm, { bridge, model: new ListModel(bridge), projectId: "p1", projectName: "Kairos", onClose() {}, devices: false, defaultOptionsOpen: true }));
   assert.doesNotMatch(phone, /fq-device-box/);
 });

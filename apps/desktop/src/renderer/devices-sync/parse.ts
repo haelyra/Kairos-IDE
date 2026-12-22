@@ -34,6 +34,14 @@ export function inferPlatform(label: string, explicit: unknown): DevicePlatform 
   return null;
 }
 
+const PLATFORMS: Readonly<Record<DevicePlatform, string>> = { iphone: "iPhone", ipad: "iPad", android: "Android", browser: "Browser" };
+
+/** What a phone adds to its name (KAI-343): "Android" for "Pixel 9", nothing for "Alex's iPhone" or an unknown platform. */
+export function platformLabel(platform: DevicePlatform | null | undefined, label: string): string | null {
+  const name = platform == null ? null : PLATFORMS[platform];
+  return name === null || label.toLowerCase().includes(name.toLowerCase()) ? null : name;
+}
+
 function parseHost(v: unknown): Host | null {
   const r = rec(v);
   const hostId = str(r?.["host_id"]);

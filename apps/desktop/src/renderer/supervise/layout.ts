@@ -15,6 +15,7 @@
 //   the view's side         the dragged pane becomes the main pane on that side;
 //   the view's corner       tiled grid with the dragged pane in that corner.
 // Pure: no React and no DOM, so the panel and tests share it.
+import { readStored, writeStored } from "../storage.js";
 
 export type LayoutPreset =
   | "auto"
@@ -465,9 +466,7 @@ export class SuperviseLayouts {
   constructor(storage: Store | null, windowId: string) {
     this.storage = storage;
     this.windowId = windowId;
-    let raw: string | null = null;
-    try { raw = storage?.getItem(layoutStorageKey(windowId)) ?? null; } catch { raw = null; }
-    this.layouts = parseLayouts(raw);
+    this.layouts = parseLayouts(readStored(layoutStorageKey(windowId), storage));
   }
 
   /** Bumps on every change, for useSyncExternalStore. */
@@ -500,7 +499,7 @@ export class SuperviseLayouts {
 
   private changed(): void {
     this.version += 1;
-    try { this.storage?.setItem(layoutStorageKey(this.windowId), serializeLayouts(this.layouts)); } catch { /* storage full or blocked: the layout still applies this session */ }
+    writeStored(layoutStorageKey(this.windowId), serializeLayouts(this.layouts), this.storage); // Storage full or blocked: the layout still applies this session.
     for (const listener of this.listeners) listener();
   }
 }

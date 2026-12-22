@@ -42,33 +42,32 @@ test("only the modes that close the rail show the badge", () => {
 });
 
 const toolbar = (badge) => renderToStaticMarkup(createElement(ShellToolbar, {
-  title: "Review", badge, viewMenu: createElement("button", { className: "view-menu" }, "View"),
+  badge, viewMenu: createElement("button", { className: "view-menu" }, "View"),
   sidebarVisible: false, onToggleSidebar: () => {}, inspectorVisible: false, onToggleInspector: () => {},
 }));
 
-test("placement: queue toggle, then the badge, then the mode title, all before the View menu and inspector toggle", () => {
+test("placement: queue toggle, then the badge, both before the View menu", () => {
   const html = toolbar(createElement(TaskBadge, { task: badgeTask(state, "a1"), mode: "review", onOpen: () => {} }));
   const at = (needle) => { const i = html.indexOf(needle); assert.notEqual(i, -1, `missing ${needle}`); return i; };
-  const toggle = at('aria-label="Show queue"');
-  const badge = at('class="task-badge"');
-  const title = at('<span class="title">Review</span>');
-  assert.ok(toggle < badge && badge < title, html);
-  assert.ok(title < at('class="spacer"') && at('class="spacer"') < at('class="view-menu"') && at('class="view-menu"') < at('aria-label="Show inspector"'));
+  const toggle = at('aria-label="Task queue"');
+  const badge = at('task-badge"');
+  assert.ok(toggle < badge && badge < at('class="spacer"'), html);
+  assert.ok(at('class="spacer"') < at('class="view-menu"'));
   // Key and title render as their own spans (the key is never cut; the title takes the ellipsis).
   assert.match(html, /<span class="task-badge-key">KAI-122<\/span><span class="task-badge-title">Refine the review tab<\/span>/);
   assert.match(html, /aria-label="Reviewing KAI-122: Refine the review tab. Switch task or project"/);
   assert.match(html, /title="KAI-122: Refine the review tab\nClick to switch task or project"/);
 });
 
-test("without a badge the toolbar is unchanged: toggle, title", () => {
+test("without a badge the toolbar is unchanged: toggle, then the View menu", () => {
   const html = toolbar(undefined);
   assert.doesNotMatch(html, /task-badge/);
-  assert.ok(html.indexOf('aria-label="Show queue"') < html.indexOf('<span class="title">Review</span>'));
+  assert.ok(html.indexOf('aria-label="Task queue"') < html.indexOf('class="view-menu"'));
 });
 
 test("the empty state says no task is selected and still opens the search", () => {
   const html = renderToStaticMarkup(createElement(TaskBadge, { task: null, mode: "review", onOpen: () => {} }));
-  assert.match(html, /class="task-badge empty"/);
+  assert.match(html, /class="ui-button ui-button-ghost ui-size-md task-badge empty"/);
   assert.match(html, />No task selected</);
   assert.doesNotMatch(html, /task-badge-key/);
   assert.equal(taskBadgeLabel(null, "review"), "No task selected. Switch task or project");
@@ -79,14 +78,15 @@ test("Prototype names its own verb", () => {
   assert.equal(taskBadgeLabel(badgeTask(state, "a1"), "prototype"), "Prototyping KAI-122: Refine the review tab. Switch task or project");
 });
 
-test("clicking the badge calls the open handler, for a task and for the empty state", () => {
+test("the badge is a button that passes the popover trigger's click and state through, for a task and for the empty state", () => {
   for (const task of [badgeTask(state, "a1"), null]) {
     let opened = 0;
-    const element = TaskBadge({ task, mode: "review", onOpen: () => { opened += 1; } });
-    assert.equal(element.type, "button");
-    assert.equal(element.props.type, "button");
-    element.props.onClick();
+    const props = { task, mode: "review", onClick: () => { opened += 1; }, "aria-expanded": false, "aria-haspopup": "dialog" };
+    TaskBadge(props).props.onClick();
     assert.equal(opened, 1);
+    const html = renderToStaticMarkup(createElement(TaskBadge, props));
+    assert.match(html, /^<button data-slot="button" data-variant="ghost"[^>]* type="button"[^>]*task-badge/);
+    assert.match(html, /^<button[^>]* aria-expanded="false" aria-haspopup="dialog">/);
   }
 });
 

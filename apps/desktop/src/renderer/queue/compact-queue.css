@@ -1,23 +1,23 @@
 /* KAI-119, outline 3.4: the compact queue window (queue/CompactQueue.tsx). */
-.compact-queue { display: flex; flex-direction: column; height: 100vh; background: var(--fq-sidebar-bg); color: var(--fq-text); font: var(--fq-font-size) var(--fq-font); }
-.compact-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--fq-border); background: var(--fq-chrome); }
-.compact-queue-head select, .compact-queue-project { min-width: 0; max-width: 60%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compact-queue-counts { color: var(--fq-text-muted); font-size: 12px; white-space: nowrap; }
-.compact-queue-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 4px; }
-.compact-queue-row { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 6px 8px; border-radius: var(--fq-radius-sm); border: 1px solid transparent; background: var(--fq-surface); cursor: pointer; }
-.compact-queue-row:hover { background: var(--fq-surface-hover); }
-.compact-queue-row:focus-visible { outline: 2px solid var(--fq-focus-ring); }
+.compact-queue { display: flex; flex-direction: column; height: 100vh; background: var(--color-panel); color: var(--color-text); font: var(--text-base) var(--font-sans); }
+.compact-queue-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border-bottom: 1px solid var(--color-border); background: var(--color-panel); }
+.compact-queue-head select, .compact-queue-project { min-width: 0; max-width: 60%; font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-queue-counts { color: var(--color-text-muted); font-size: var(--text-sm); white-space: nowrap; }
+.compact-queue-list { list-style: none; margin: 0; padding: var(--space-1-5); overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: var(--space-1); }
+.compact-queue-row { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-2); padding: var(--space-1-5) var(--space-2); border-radius: var(--radius-sm); border: 1px solid transparent; background: var(--color-surface); cursor: pointer; }
+.compact-queue-row:hover { background: var(--color-active); }
+.compact-queue-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .compact-queue-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compact-queue-handle { color: var(--fq-text-muted); font-family: var(--fq-mono); font-size: 11px; }
-.compact-queue-pin { color: var(--fq-accent); margin-right: 4px; }
-.compact-queue-meta { display: flex; align-items: center; gap: 6px; }
-.compact-queue-agents { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
-.compact-queue .fq-badge { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fq-tone, var(--fq-text-muted)); }
+.compact-queue-handle { color: var(--color-text-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
+.compact-queue-pin { color: var(--color-accent); margin-right: var(--space-1); }
+.compact-queue-meta { display: flex; align-items: center; gap: var(--space-1-5); }
+.compact-queue-agents { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.compact-queue .fq-badge { font-size: var(--text-xs); font-weight: var(--weight-semibold);   color: var(--fq-tone, var(--color-text-muted)); }
 /* The rail's agent pill (queue.css, scoped to .queue-rail there), without the pointer: a click opens the workbench. */
-.compact-queue .fq-status-pill { display: inline-block; padding: 3px 9px; border-radius: 10px; font-size: 11px; line-height: 1.1; background: var(--fq-surface-sunken); border: 1px solid var(--fq-border); color: var(--fq-text-muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-queue .fq-status-pill { display: inline-block; padding: var(--space-1) var(--space-2-5); border-radius: var(--radius-lg); font-size: var(--text-xs); line-height: 1.1; background: var(--color-sunken); border: 1px solid var(--color-border); color: var(--color-text-muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* KAI-127: the agent's status color (tokens.css, tone-*). */
-.compact-queue .fq-status-pill[class*="tone-"] { color: var(--fq-agent-tone, var(--fq-text-muted)); }
+.compact-queue .fq-status-pill[class*="tone-"] { color: var(--fq-agent-tone, var(--color-text-muted)); }
 .compact-queue .fq-status-pill.tone-stale, .compact-queue .fq-status-pill.tone-unknown { font-style: italic; }
-.compact-queue-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
-.compact-queue-stale, .compact-queue-error { padding: 6px 10px; font-size: 12px; color: var(--fq-text-muted); border-top: 1px solid var(--fq-border); }
-.compact-queue-error { color: var(--fq-danger); }
+.compact-queue-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); }
+.compact-queue-stale, .compact-queue-error { padding: var(--space-1-5) var(--space-2-5); font-size: var(--text-sm); color: var(--color-text-muted); border-top: 1px solid var(--color-border); }
+.compact-queue-error { color: var(--color-danger); }

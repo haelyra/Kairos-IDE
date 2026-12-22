@@ -40,6 +40,9 @@ export class DemoSession {
     /** The transcript's last visible line, so a caller can tell the replay finished. */
     this.tail = lines.at(-1) ?? "";
     if (this.history === "") this.history = SHELL_PROMPT;
+    // KAI-299 (scenarios.chat.mjs): every session by its id, so a screenshot scenario can write an
+    // agent's reply into one (`globalThis.__kairosDemoSessions.get(id).write(text)`) for the Chat view to read.
+    (globalThis.__kairosDemoSessions ??= new Map()).set(key.session_id, this);
   }
 
   view() {

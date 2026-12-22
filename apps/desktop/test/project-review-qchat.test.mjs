@@ -184,5 +184,5 @@ test("docking QChat right via override keeps the task queue in the left rail and
   assert.doesNotMatch(rail({ qchatSide: "right" }), /Back to the task queue/, "with right override, the rail keeps the queue");
   const side = renderToStaticMarkup(createElement(QChatSidePanel, { bridge, projectId: "p1", projectName: "Kairos", onClose() {}, preferMode: "assistant", preferSeq: 1 }));
   assert.match(side, /Queue chat/);
-  assert.match(side, /Loading QChat…/);
+  assert.match(side, /Loading Queue chat…/);
 });

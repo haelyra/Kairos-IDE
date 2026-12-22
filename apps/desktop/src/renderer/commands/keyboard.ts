@@ -37,6 +37,8 @@ export const RESERVED_SHORTCUTS: Readonly<Record<string, Shortcut>> = {
   "mode.review": { key: "2" },
   "mode.prototype": { key: "3" },
   "task.new": { key: "n", shift: true },
+  // The toolbar's "N need you": the next agent that asks for the user, across every task.
+  "attention.next": { key: "j" },
   "rail.toggle": { key: "b" },
   "panel.close": { key: "w" },
   // KAI-110 lane 4: the full-screen Process view (spec "UI design brief").

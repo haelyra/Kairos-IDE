@@ -4,32 +4,31 @@
 // attention as count plus newest kind, completion, and the M15 status marker
 // ("Status wrong?" / "Status is right", surface "sidebar"). Clicking opens the
 // agent through WorkbenchIntents; attention styles the row but never selects
-// or opens it (M16 section 6). KAI-296: a right-click on the row (its status pill
-// included) and its ⋯ menu offer one menu: Play or Pause, rename, scope, the
-// Supervise pane's agent and task actions (Agent done, Archive agent, Complete
-// task, …; supervise/resolve.ts), the role, and the status marker. It closes on
-// any click outside it.
-import { useRef, useState } from "react";
+// or opens it (M16 section 6). KAI-296: the row's right-click and its ⋯ button
+// open one menu, which for an agent of this Mac adds the Supervise pane's agent
+// and task actions (Agent done, Archive agent, Complete task, …; supervise/resolve.ts).
+import { EllipsisIcon } from "lucide-react";
+import { useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type { AgentView, AttentionRecord, StatusView } from "@kairos/ksp/ksp";
 import { attentionCounts, attentionRecordWord, attentionTone, formatStateAge, formatStatus, joinDisplayParts, leadAttention, statusTone, type StatusTone } from "@kairos/domain/format-status";
 import type { KairosBridge } from "../bridge.js";
 import { completionLabel, completionTone } from "../completion.js";
 import { useNow } from "../hooks.js";
-import { sendFeedback, StatusMarkerPopover } from "../StatusMarker.js";
+import { sendFeedback, StatusMarkerPopover, type MarkerAnchor } from "../StatusMarker.js";
 import type { ListModel } from "../load.js";
 import { AGENT_DESCRIPTION_MAX, AGENT_TITLE_MAX, type QueueAgent, type QueueTask } from "../api/tasks.js";
-import { ContextMenu, MenuButton, type MenuItem } from "./Menu.js";
-import { otherLiveAgents, resolveFailure, resolveItems, resolveMenu, runItems, runResolve, type ResolvePlan } from "../supervise/resolve.js";
+import { Button, ConfirmStrip, ContextMenuArea, MenuButton, refocusIfLost, TextArea, TextInput, useFocusAfterEdit, type MenuItem } from "../ui/index.js";
+import { describeResolve, otherLiveAgents, resolveItems, resolveMenu, resolvesHere, runItems, type ResolvePlan } from "../supervise/resolve.js";
 import { resolveSteps } from "../supervise/resolve-steps.js";
 import { resumeRevision, runAgentUpdate } from "./task-commands.js";
-import { IconEllipsis, ProviderGlyph, RunIcon } from "./icons.js";
+import { ProviderGlyph, RunIcon, StateMark } from "./glyphs.js";
 import { RUN_WORD, runAgent, runControl, runFailure, useRunState } from "../agent-run.js"; // KAI-220
 import { RoleBadge, isOrchestrator, roleMenuItems, useRoleDropClass } from "../agent-role.js"; // KAI-236
 import { pausedCause, pausedText } from "../session-end-cause.js";
 import { HostBadge, hostStateText, hostTagOf } from "../peer-host.js"; // KAI-193 L5
-import { agentDevice, DeviceTag, runsOnText, useThisDeviceLabel } from "../device-origin.js"; // KAI-300
-import { agentActivity, agentDisplayTitle, agentGlyphKey, agentLabel, agentLabelParts, agentScope, agentSpecParts, agentStartedAt, formatShortTime, type AgentTaskContext } from "./agent-labels.js";
-import { formatTimestamp } from "./queue-view.js";
+import { agentDevice, runsOnText, useThisDeviceLabel } from "../device-origin.js"; // KAI-300
+import { agentActivity, agentDisplayTitle, agentGlyphKey, agentLabel, agentScope, agentSpecParts, agentStartedAt, formatShortTime, type AgentTaskContext } from "./agent-labels.js";
+import { composing } from "../commands/keyboard.js";
 
 /**
  * KAI-127: the status colors come from the shared rule in @kairos/domain (statusTone), re-exported
@@ -38,6 +37,17 @@ import { formatTimestamp } from "./queue-view.js";
 export { statusTone };
 
 export type AttentionSummary = { text: string; tone: StatusTone };
+
+/**
+ * What an agent that needs you is asking, in its own words: the summary of its most urgent open
+ * attention record ("Approve running pnpm run ci:quick."). Null unless the row's tone says it
+ * needs the user, so a finished turn's note never reads as a request.
+ */
+export function agentAsk(tone: StatusTone, records: readonly AttentionRecord[] | undefined): string | null {
+  if (tone !== "needs-you" && tone !== "error") return null;
+  const summary = leadAttention((records ?? []).filter(attentionCounts))?.summary;
+  return typeof summary === "string" && summary.trim() !== "" ? summary.trim() : null;
+}
 
 /**
  * The open-attention badge: how many records still call for the user, and the most urgent one's word
@@ -58,11 +68,6 @@ export function attentionSummary(records: readonly AttentionRecord[] | undefined
  * title when it is the task's only agent, else "<CLI> agent". A blank title counts as none.
  */
 export const agentTitle = (agent: AgentView, task?: AgentTaskContext): string => agentDisplayTitle(agent, task);
-/** The agent's one-line description, or null (KAI-091 lane 10). */
-export const agentDescription = (agent: AgentView): string | null => {
-  const description = (agent as Record<string, unknown>)["description"];
-  return typeof description === "string" && description.trim() !== "" ? description : null;
-};
 
 type AgentEdit = { field: "title" | "description"; value: string; conflict: boolean };
 
@@ -72,16 +77,11 @@ export function AgentRow(props: {
   selected: boolean;
   onOpen: () => void;
   stale?: boolean;
-  restoreTerminalFocus?: (() => void) | undefined;
   /** With a model, the row offers Rename agent and Edit description (agent.update). */
   model?: ListModel | undefined;
-  /** KAI-133/KAI-331: the condensed card's minimalist row — one line without provider until clicked. */
-  compact?: boolean | undefined;
-  /** KAI-331: when compact, expands the agent component into full details (only when clicked). Defaults to `selected`. */
-  expanded?: boolean | undefined;
-  /** The owning task's title, summary, and agent count, for the title and scope fallbacks (KAI-104). */
+  /** The owning task's title and agent count, for the title's fallback (KAI-104). */
   task?: AgentTaskContext | undefined;
-  /** KAI-296: the owning task, which with a model adds the agent and task actions (Archive agent, Complete task, …) to the menus. */
+  /** KAI-296: the owning task, which with a model adds the agent and task actions (Archive agent, Complete task, …) to the menu. */
   queueTask?: QueueTask | undefined;
 }) {
   const { agent } = props;
@@ -96,7 +96,7 @@ export function AgentRow(props: {
   // so they are off while it is offline (the badge says "<Mac> offline").
   const host = hostTagOf(agent);
   const canEdit = props.model !== undefined && (host === null || host.online);
-  // KAI-300: the computer the agent runs on. Minimal: in the status tooltip. Maximal: in the row's bottom right corner.
+  // KAI-300: the computer the agent runs on, in the status tooltip; another Mac's agent also shows its badge.
   const device = agentDevice(agent, useThisDeviceLabel());
   const begin = (field: AgentEdit["field"]) => {
     if (!canEdit) return;
@@ -125,9 +125,13 @@ export function AgentRow(props: {
     }
   };
   const cancel = () => { finished.current = true; setEdit(null); setEditMessage(null); };
+  // A closed rename or scope editor gives focus back to the row's title, so j/k keep working.
+  const titleRef = useRef<HTMLButtonElement>(null);
+  useFocusAfterEdit(edit !== null, () => titleRef.current);
   const now = useNow();
-  const [marker, setMarker] = useState<null | { x: number; y: number; shown: StatusView }>(null);
-  const [menu, setMenu] = useState<null | { x: number; y: number; shown: StatusView }>(null);
+  const [marker, setMarker] = useState<null | { anchor: MarkerAnchor; shown: StatusView }>(null);
+  // A right-click's place and the status the user saw then, which "Status wrong?" judges; null from ⋯, which judges the current one.
+  const opened = useRef<{ x: number; y: number; shown: StatusView } | null>(null);
   const [markError, setMarkError] = useState(false);
   const [pendingResolve, setPendingResolve] = useState<ResolvePlan | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
@@ -137,11 +141,10 @@ export function AgentRow(props: {
   const records = agent.attention;
   const attention = attentionSummary(records);
   const completion = completionLabel(status, agent.latest_completion, now);
-  const stage = (agent as Record<string, unknown>)["stage"] as string | undefined;
-  const title = agentTitle(agent, props.task);
-  const [cliName, ...labelRest] = agentLabelParts(agent);
+  // Under its task's card (queueTask), an unnamed agent is "Codex agent": the title above already says the task.
+  const title = agentTitle(agent, props.queueTask === undefined ? props.task : undefined);
   const label = agentLabel(agent);
-  const scope = agentScope(agent, props.task);
+  const scope = agentScope(agent);
   const activity = agentActivity(agent, now, props.stale === true);
   // KAI-220: Pause while the agent is live, Play while it sleeps; the row and both menus share one command.
   const run = useRunState(props.bridge, agent.agent_id);
@@ -155,23 +158,24 @@ export function AgentRow(props: {
   const hostState = host === null ? null : hostStateText(host, now);
   // KAI-220: a running command and a pause name themselves; kairosd's state for a pause is the plain "sleeping".
   const paused = pausedCause(agent);
-  const statusText = control?.note != null ? control.note : paused !== null ? pausedText(paused, now) : status === null ? (host === null ? "status unknown" : hostState === null ? `last state unknown (${host.label})` : `${hostState} (${host.label})`) : formatStateAge(status, now, records);
+  const statusText = resolving !== null ? resolving : control?.note != null ? control.note : paused !== null ? pausedText(paused, now) : status === null ? (host === null ? "status unknown" : hostState === null ? `last state unknown (${host.label})` : `${hostState} (${host.label})`) : formatStateAge(status, now, records);
   // The source, activity, and markers stay in the tooltip (KAI-231).
   const fullStatus = status === null ? statusText : formatStatus(status, now, undefined, records);
   const tone = control?.note != null ? "idle" : statusTone(status, records);
+  const ask = agentAsk(tone, records);
+  // The status is a button: clicking it (or Enter) opens the "Status wrong?" form under it.
+  const markStatus = (e: ReactMouseEvent<HTMLElement>) => {
+    if (status === null) return;
+    e.stopPropagation();
+    if (marker !== null) { setMarker(null); return; } // a second click closes it
+    setMarker({ anchor: { current: e.currentTarget }, shown: structuredClone(status) });
+  };
   const statusPill = (
-    <span
-      className={`status fq-status-pill tone-${tone}`}
-      title={`${fullStatus}\nStatus, source, and age. Click to mark it wrong.`}
-      onClick={(e) => {
-        if (status === null) return;
-        e.stopPropagation();
-        setMarker({ x: e.clientX, y: e.clientY, shown: structuredClone(status) });
-      }}
-    >
-      {resolving ?? statusText}
-    </span>
+    <button type="button" data-marker-trigger aria-haspopup="dialog" aria-label={`${statusText}. Mark the status wrong`} className={`status fq-status-pill tone-${tone}`} onClick={markStatus}>
+      {statusText}
+    </button>
   );
+  const markNote = markError ? <span className="mark-error">Mark not saved</span> : null;
 
   // KAI-231: the provider glyph is the Pause or Play button. It shows the glyph at rest and the action
   // under the pointer, with keyboard focus, or while a command runs (queue.css), so the button takes no
@@ -192,271 +196,150 @@ export function AgentRow(props: {
   const roleItems = canEdit ? roleMenuItems(props.bridge, props.model, named) : [];
   const roleBadge = <RoleBadge bridge={props.bridge} model={canEdit ? props.model : undefined} agent={named} />;
   const roleClass = `${isOrchestrator(named) ? " orchestrates" : ""}${useRoleDropClass(agent.agent_id)}`;
-  // KAI-296: the Supervise pane's resolve actions, for an agent of this Mac (another Mac's session ends on its owner).
-  const resolveTask = props.model !== undefined && props.queueTask !== undefined && host === null ? props.queueTask : null;
+  // KAI-296: the Supervise pane's resolve actions, for an agent of this Mac, on this Mac (another Mac's session
+  // ends on its owner, and a paired phone cannot send agent.update).
+  const resolveTask = props.model !== undefined && props.queueTask !== undefined && resolvesHere(props.bridge, agent) ? props.queueTask : null;
   const resolve = (plan: ResolvePlan) => {
     if (resolveTask === null || props.model === undefined) return;
     setResolveError(null);
     setResolving(plan.progress);
-    void runResolve(plan, resolveTask, named, resolveSteps(props.bridge, props.model)).then((result) => {
+    void describeResolve(plan, resolveTask, named, resolveSteps(props.bridge, props.model), title).then((failure) => {
       setResolving(null);
-      if (!result.ok) setResolveError(resolveFailure(result, title));
+      if (failure !== null) setResolveError(failure);
     });
   };
   const requestResolve = (plan: ResolvePlan) => { if (plan.confirm !== null) setPendingResolve(plan); else resolve(plan); };
-  const editItems: MenuItem[] = canEdit ? [{ label: "Rename agent…", onSelect: () => begin("title") }, { label: "Edit scope…", onSelect: () => begin("description") }] : [];
-  /** The one menu of the row's right-click and its ⋯ button; `at` places the status marker. */
-  const menuItems = (at: { x: number; y: number; shown: StatusView } | null): MenuItem[] => {
-    const statusItems: MenuItem[] = status === null || at === null ? [] : [
-      { kind: "separator" },
-      { label: "Status wrong?", onSelect: () => setMarker(at) },
-      { label: "Status is right", onSelect: () => void markRight(at.shown) },
-    ];
-    if (resolveTask !== null && resolving === null) {
-      return [...resolveItems({
-        plans: resolveMenu(resolveTask, named, title, now), roleItems, othersLive: otherLiveAgents(resolveTask, named),
-        control, onRun: toggleRun, onRequest: requestResolve, agentItems: editItems,
-      }), ...statusItems];
-    }
-    return [...runItems(control, toggleRun), ...editItems, ...roleItems, ...statusItems];
-  };
   const hasMenu = status !== null || canEdit || control !== null || resolveTask !== null;
 
-  const markRight = async (shown: StatusView) => {
+  const markRight = async () => {
     if (status === null) return;
     try {
-      await sendFeedback(props.bridge, { agent_id: agent.agent_id, verdict: "right", correct: null, note: null, surface: "sidebar", shown });
+      await sendFeedback(props.bridge, { agent_id: agent.agent_id, verdict: "right", correct: null, note: null, surface: "sidebar", shown: opened.current?.shown ?? status });
       setMarkError(false);
     } catch {
       setMarkError(true);
-    } finally { props.restoreTerminalFocus?.(); }
+    } finally { focusRow(); }
   };
 
+  // The row's menu, from its ⋯ button or a right-click. "Status wrong?" opens its marker where the
+  // right-click was, else under the row.
+  const rowRef = useRef<HTMLDivElement>(null);
+  // After the status form or "Status is right", focus stays on this row where the user acted:
+  // its status, else its ⋯ button. Never the agent's terminal, where the next keys would reach the agent.
+  const rowControl = () => {
+    const row = rowRef.current;
+    return row?.isConnected === true ? row.querySelector<HTMLElement>("[data-marker-trigger]") ?? row.querySelector<HTMLElement>(".fq-more") : null;
+  };
+  const focusRow = () => rowControl()?.focus({ preventScroll: true });
+  // A Dismiss button removes itself; the keyboard stays on the row instead of starting over at the window's top.
+  const dismissed = () => refocusIfLost(rowControl);
+  const markerAt = (): { x: number; y: number } => {
+    if (opened.current !== null) return opened.current;
+    const box = rowRef.current?.getBoundingClientRect();
+    return { x: box?.left ?? 0, y: box?.bottom ?? 0 };
+  };
+  const editItems: MenuItem[] = canEdit ? [{ label: "Rename agent…", onSelect: () => begin("title") }, { label: "Edit scope…", onSelect: () => begin("description") }] : [];
+  const statusItems: MenuItem[] = status === null ? [] : [
+    { kind: "separator" },
+    { label: "Status wrong?", onSelect: () => { const at = markerAt(); setMarker({ anchor: { current: { getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y, width: 0, height: 0 }) } }, shown: opened.current?.shown ?? structuredClone(status) }); } },
+    { label: "Status is right", onSelect: () => void markRight() },
+  ];
+  const rowMenuItems = (): MenuItem[] => resolveTask !== null && resolving === null
+    ? [...resolveItems({ plans: resolveMenu(resolveTask, named, title, now), roleItems, othersLive: otherLiveAgents(resolveTask, named), control, onRun: toggleRun, onRequest: requestResolve, agentItems: editItems }), ...statusItems]
+    : [...runItems(control, toggleRun), ...editItems, ...roleItems, ...statusItems];
+  // KAI-296: a resolve action that asks first, and one that failed, show under the row.
   const resolveNotes = (
     <>
-      {pendingResolve !== null ? (
-        <div className="fq-confirm" role="alertdialog" aria-label={pendingResolve.label} onClick={(e) => e.stopPropagation()}>
-          <span>{pendingResolve.confirm}</span>
-          <button type="button" onClick={() => setPendingResolve(null)}>Keep</button>
-          <button type="button" className={pendingResolve.danger ? "danger" : "primary"} onClick={() => { const plan = pendingResolve; setPendingResolve(null); resolve(plan); }}>{pendingResolve.label}</button>
+      {pendingResolve !== null && pendingResolve.confirm !== null ? (
+        <div className="fq-agent-confirm" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          <ConfirmStrip message={pendingResolve.confirm} action={pendingResolve.label} danger={pendingResolve.danger} returnTo={() => rowRef.current?.querySelector<HTMLElement>(".fq-more") ?? null}
+            onKeep={() => setPendingResolve(null)} onConfirm={() => { const plan = pendingResolve; setPendingResolve(null); resolve(plan); }} />
         </div>
       ) : null}
-      {resolveError !== null ? <div className="fq-agent-run-error" role="alert">{resolveError} <button type="button" className="fq-link" onClick={(e) => { e.stopPropagation(); setResolveError(null); }}>Dismiss</button></div> : null}
+      {resolveError !== null ? <div className="fq-agent-run-error" role="alert">{resolveError} <Button variant="link" onClick={(e) => { e.stopPropagation(); setResolveError(null); dismissed(); }}>Dismiss</Button></div> : null}
     </>
   );
-  const popovers = (
-    <>
-      {menu !== null ? <ContextMenu x={menu.x} y={menu.y} ariaLabel={`Actions for agent ${title}`} items={() => menuItems(menu)} onClose={() => setMenu(null)} /> : null}
-      {marker !== null && status !== null ? (
-        <div className="context-menu" style={{ left: marker.x, top: marker.y, position: "fixed" }} onClick={(event) => event.stopPropagation()}>
-          <StatusMarkerPopover bridge={props.bridge} agentId={agent.agent_id} surface="sidebar" shown={marker.shown} onClose={() => { setMarker(null); props.restoreTerminalFocus?.(); }} />
-        </div>
-      ) : null}
-    </>
+  const rememberOpen = (e: ReactMouseEvent) => { opened.current = { x: e.clientX, y: e.clientY, shown: structuredClone(status ?? ({} as StatusView)) }; };
+  // Opens against the status it corrects, or where the row's menu was opened.
+  const popovers = marker !== null && status !== null
+    ? <StatusMarkerPopover anchor={marker.anchor} bridge={props.bridge} agentId={agent.agent_id} surface="sidebar" shown={marker.shown} onClose={() => { setMarker(null); focusRow(); }} />
+    : null;
+  // The name is one line; the scope is a sentence or two, so it gets a box that shows all of it.
+  const editor = (edit: AgentEdit) => {
+    const shared = {
+      value: edit.value, autoFocus: true, onClick: (e: ReactMouseEvent) => e.stopPropagation(), onBlur: () => void save(),
+      onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setEdit({ ...edit, value: e.target.value }),
+      onKeyDown: (e: ReactKeyboardEvent) => {
+        e.stopPropagation();
+        if (composing(e.nativeEvent)) return;
+        if (e.key === "Enter") { e.preventDefault(); void save(); } else if (e.key === "Escape") cancel();
+      },
+    };
+    return edit.field === "title"
+      ? <TextInput className="fq-agent-input" aria-label="Agent name" maxLength={AGENT_TITLE_MAX} placeholder={title} {...shared} />
+      : <TextArea className="fq-agent-input" aria-label="Agent scope" maxLength={AGENT_DESCRIPTION_MAX} rows={3} placeholder="This agent's scope in the task" {...shared} />;
+  };
+  const moreMenu = (
+    <MenuButton variant="ghost" size="sm" iconOnly className="fq-more" align="end" ariaLabel={`Agent options for ${title}`} title="Agent options"
+      label={<EllipsisIcon />} disabled={editBusy} items={() => { opened.current = null; return rowMenuItems(); }} />
   );
 
-  // KAI-133 / KAI-331: in minimalist mode, an unclicked agent is a single clean line
-  // (title + plain status word and time, no provider). Clicking it expands into a larger
-  // component showing the full title, provider/model, effort, and start time.
-  const agentExpanded = props.expanded ?? props.selected;
-  const compactRow = props.compact === true && !agentExpanded && editMessage === null && runError === null && resolveError === null && pendingResolve === null && (edit === null || (edit.field === "title" && !edit.conflict));
-  if (compactRow) {
-    return (
-      <div
-        data-agent-id={agent.agent_id}
-        className={`agent-row fq-agent compact${roleClass}${props.selected ? " selected" : ""}${attention !== null ? " needs-attention" : ""}`}
-        onClick={() => { if (edit === null) props.onOpen(); }}
-        onContextMenu={(e) => {
-          if (!hasMenu) return;
-          e.preventDefault();
-          setMenu({ x: e.clientX, y: e.clientY, shown: structuredClone(status ?? ({} as StatusView)) });
-        }}
-        title={host === null ? "Click to expand agent details and open terminal" : `Click to expand agent details (runs on ${host.label})`}
-      >
-        <div className="fq-agent-body">
-          {edit !== null && edit.field === "title" ? (
-            <input className="fq-agent-input" aria-label="Agent name" value={edit.value} maxLength={AGENT_TITLE_MAX} autoFocus placeholder="Agent name"
-              onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, value: e.target.value })} onBlur={() => void save()}
-              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void save(); else if (e.key === "Escape") cancel(); }} />
-          ) : (
-            <span className="agent-title" title={canEdit ? `${title}\nDouble-click to rename` : title} onDoubleClick={(e) => { e.stopPropagation(); begin("title"); }}>{title}</span>
-          )}
-          {host !== null ? <HostBadge tag={host} now={now} /> : null}
-          <span
-            className={`status fq-status-pill tone-${tone}`}
-            title={`${runsOnText(device)}\n${fullStatus}\nStatus, source, and age. Click to mark it wrong.`}
-            onClick={(e) => {
-              if (status === null) return;
-              e.stopPropagation();
-              setMarker({ x: e.clientX, y: e.clientY, shown: structuredClone(status) });
-            }}
-          >
-            {resolving ?? statusText}
-          </span>
-        </div>
-        {roleBadge}
-        {popovers}
-      </div>
-    );
-  }
-
-  // KAI-331: clicked agent in minimalist mode expands to full title + started time, model, effort, and controls.
-  if (props.compact === true) {
-    const spec = agentSpecParts(agent);
-    const startedAt = agentStartedAt(agent);
-    const modelDisplay = spec.model !== null ? joinDisplayParts([spec.cli, spec.model]) : spec.cli;
-    return (
-      <div
-        data-agent-id={agent.agent_id}
-        className={`agent-row fq-agent compact-expanded${roleClass}${props.selected ? " selected" : ""}${attention !== null ? " needs-attention" : ""}`}
-        onClick={() => { if (edit === null) props.onOpen(); }}
-        onContextMenu={(e) => {
-          if (!hasMenu) return;
-          e.preventDefault();
-          setMenu({ x: e.clientX, y: e.clientY, shown: structuredClone(status ?? ({} as StatusView)) });
-        }}
-        title={host === null ? "Open this agent's terminal" : `Open this agent (runs on ${host.label})`}
-      >
-        {agentIcon}
-        <div className="fq-agent-body">
-          <div className="fq-agent-line">
-            {edit !== null && edit.field === "title" ? (
-              <input className="fq-agent-input" aria-label="Agent name" value={edit.value} maxLength={AGENT_TITLE_MAX} autoFocus placeholder="Agent name"
-                onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, value: e.target.value })} onBlur={() => void save()}
-                onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void save(); else if (e.key === "Escape") cancel(); }} />
-            ) : (
-              <span className="agent-title" title={canEdit ? `${title}\nDouble-click to rename` : title} onDoubleClick={(e) => { e.stopPropagation(); begin("title"); }}>{title}</span>
-            )}
-            {stage !== undefined ? <span className="fq-badge stage" title={`Stage: ${stage}`}>{stage}</span> : null}
-            {canEdit ? (
-              <span className="fq-agent-more" onClick={(e) => e.stopPropagation()}>
-                <MenuButton className="fq-more" align="end" ariaLabel={`More options for agent ${title}`} title={joinDisplayParts([control === null ? "Rename or describe this agent, or change its role" : "Pause or play, rename or describe this agent, or change its role", ...(resolveTask === null ? [] : ["archive or finish it, or complete the task"])])} label={<IconEllipsis />} disabled={editBusy}
-                  items={() => menuItems(null)} />
-              </span>
-            ) : null}
-          </div>
-          <div className="fq-agent-meta">
-            {statusPill}
-            {completion !== null ? <span className={`fq-badge completion${completion.attentionStyling ? ` attention-styled tone-${completionTone(completion, records)}` : ""}`}>{completion.text}</span> : null}
-            {markError ? <span className="mark-error">Mark not saved</span> : null}
-          </div>
-          <dl className="fq-agent-specs">
-            {startedAt !== null ? (
-              <>
-                <dt>Started</dt>
-                <dd title={formatTimestamp(new Date(startedAt).toISOString())}>{formatShortTime(startedAt, now)}</dd>
-              </>
-            ) : null}
-            <dt>Model</dt>
-            <dd title={label}>{modelDisplay}</dd>
-            {spec.effort !== null ? (
-              <>
-                <dt>Effort</dt>
-                <dd>{spec.effort}</dd>
-              </>
-            ) : null}
-          </dl>
-          {runErrorNote}
-          {resolveNotes}
-          {edit !== null && edit.field === "description" ? (
-            <input className="fq-agent-input" aria-label="Agent scope" value={edit.value} maxLength={AGENT_DESCRIPTION_MAX} autoFocus placeholder="This agent's scope in the task"
-              onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, value: e.target.value })} onBlur={() => void save()}
-              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void save(); else if (e.key === "Escape") cancel(); }} />
-          ) : scope !== null ? (
-            <div className={`fq-agent-desc${scope.wholeTask ? " whole-task" : ""}`} title={scope.wholeTask ? `Whole task: ${scope.text}` : scope.text}>
-              {scope.wholeTask ? <span className="fq-agent-scope-tag">Whole task: </span> : null}{scope.text}
-            </div>
-          ) : null}
-          <div className="fq-agent-tail">
-            {activity !== null ? (
-              <div className={`fq-agent-activity ${activity.live ? "live" : "idle"}`} title={activity.tooltip}>
-                <span className="fq-activity-dot" aria-hidden="true" />
-                <span className="fq-activity-text">{activity.text}</span>
-              </div>
-            ) : null}
-            <span className="fq-agent-corner">
-              <DeviceTag device={device} now={now} />
-              {roleBadge}
-            </span>
-          </div>
-          {edit !== null && edit.conflict ? (
-            <div className="fq-conflict-note" role="status">
-              Changed elsewhere. Latest {edit.field === "title" ? "name" : "scope"}: “{(edit.field === "title" ? named.title : named.description) ?? "(none)"}”. Enter saves yours over it, Escape keeps the latest.
-            </div>
-          ) : editMessage !== null ? <div className="fq-card-message">{editMessage}</div> : null}
-        </div>
-        {popovers}
-      </div>
-    );
-  }
-
+  // The row inside a task card: a state mark (spinning while working, a dot when it needs you, a check
+  // when it is ready for review), the agent's name, and one line saying what it is doing or waiting on.
+  // Color goes only to states that ask something of the user; working stays quiet. The scope's editor,
+  // a confirm and an error show under the name, so the row keeps its shape.
+  const editNote = editMessage === null ? null : <div className="fq-card-message" role="status">{editMessage} <Button variant="link" onClick={(e) => { e.stopPropagation(); setEditMessage(null); dismissed(); }}>Dismiss</Button></div>;
+  // KAI-331: the agent the user opened shows what it runs and since when, and its whole name; the
+  // other rows keep those in the name's tooltip, so a long queue stays one name and one status each.
+  const spec = props.selected ? agentSpecParts(agent) : null;
+  // An ID that only looks like a UUIDv7 can carry any time; one in the future is no start time.
+  const started = spec === null ? null : [agentStartedAt(agent)].find((ms) => ms !== null && ms <= now + 60_000) ?? null;
+  const specLine = spec === null ? null : joinDisplayParts([spec.model === null ? spec.cli : `${spec.cli} ${spec.model}`, spec.effort, started === null ? null : `started ${formatShortTime(started, now)}`].filter((part): part is string => part !== null));
   return (
+    <ContextMenuArea items={rowMenuItems} disabled={!hasMenu} onOpen={rememberOpen}>
     <div
+      ref={rowRef}
       data-agent-id={agent.agent_id}
-      className={`agent-row fq-agent${roleClass}${props.selected ? " selected" : ""}${attention !== null ? " needs-attention" : ""}`}
+      className={`agent-row fq-agent tone-${tone}${roleClass}${props.selected ? " selected" : ""}${attention !== null ? " needs-attention" : ""}`}
       onClick={() => { if (edit === null) props.onOpen(); }}
-      onContextMenu={(e) => {
-        if (!hasMenu) return;
-        e.preventDefault();
-        setMenu({ x: e.clientX, y: e.clientY, shown: structuredClone(status ?? ({} as StatusView)) });
-      }}
-      title={host === null ? "Open this agent's terminal" : `Open this agent (runs on ${host.label})`}
     >
-      {agentIcon}
+      <StateMark tone={tone} finished={status?.state === "completed"} />
       <div className="fq-agent-body">
         <div className="fq-agent-line">
-          {edit !== null && edit.field === "title" ? (
-            <input className="fq-agent-input" aria-label="Agent name" value={edit.value} maxLength={AGENT_TITLE_MAX} autoFocus placeholder="Agent name"
-              onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, value: e.target.value })} onBlur={() => void save()}
-              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void save(); else if (e.key === "Escape") cancel(); }} />
-          ) : (
-            <span className="agent-title" title={canEdit ? `${title}\nDouble-click to rename` : title} onDoubleClick={(e) => { e.stopPropagation(); begin("title"); }}>{title}</span>
+          {edit !== null && edit.field === "title" ? editor(edit) : (
+            // Plain rows: the agent's CLI and model, and its own scope (Edit scope…), are in the name's tooltip, not lines of their own.
+            <button ref={titleRef} type="button" className="agent-title" title={[title, label, scope, canEdit ? "Double-click to rename" : null].filter((line) => line !== null).join("\n")}
+              onDoubleClick={(e) => { e.stopPropagation(); begin("title"); }}>{title}</button>
           )}
-          {stage !== undefined ? <span className="fq-badge stage" title={`Stage: ${stage}`}>{stage}</span> : null}
-          {canEdit ? (
-            <span className="fq-agent-more" onClick={(e) => e.stopPropagation()}>
-              <MenuButton className="fq-more" align="end" ariaLabel={`More options for agent ${title}`} title={joinDisplayParts([control === null ? "Rename or describe this agent, or change its role" : "Pause or play, rename or describe this agent, or change its role", ...(resolveTask === null ? [] : ["archive or finish it, or complete the task"])])} label={<IconEllipsis />} disabled={editBusy}
-                items={() => menuItems(null)} />
-            </span>
-          ) : null}
+          {roleBadge}
         </div>
-        <div className="fq-agent-meta">
-          <span className="fq-agent-label" title={label}><span className="fq-agent-cli">{cliName}</span>{labelRest.map((part) => ` · ${part}`).join("")}</span>
+        <div className="fq-agent-sub" title={`${fullStatus}${activity !== null ? `\n${activity.tooltip}` : ""}\n${runsOnText(device)}\nClick the status to mark it wrong.`}>
           {statusPill}
-          {completion !== null ? <span className={`fq-badge completion${completion.attentionStyling ? ` attention-styled tone-${completionTone(completion, records)}` : ""}`}>{completion.text}</span> : null}
-          {markError ? <span className="mark-error">Mark not saved</span> : null}
+          {/* Another Mac's agent: where it runs is part of its status, so the name keeps the line. */}
+          {host !== null ? <HostBadge tag={host} now={now} /> : null}
+          {/* A reported completion is the latest news, so it takes the activity phrase's place. */}
+          {completion !== null ? <span className={`fq-agent-doing${completion.attentionStyling ? ` tone-${completionTone(completion, records) ?? "idle"}` : ""}`}>{completion.text}</span>
+            : activity !== null ? <span className="fq-agent-doing">{activity.text}</span> : null}
+          {markNote}
         </div>
+        {specLine !== null ? <div className="fq-agent-spec" title={started === null ? label : `${label}\nStarted ${new Date(started).toLocaleString()}`}>{specLine}</div> : null}
+        {ask !== null ? <div className="fq-agent-ask">{ask}</div> : null}
+        {edit !== null && edit.field === "description" ? editor(edit) : null}
         {runErrorNote}
         {resolveNotes}
-        {edit !== null && edit.field === "description" ? (
-          <input className="fq-agent-input" aria-label="Agent scope" value={edit.value} maxLength={AGENT_DESCRIPTION_MAX} autoFocus placeholder="This agent's scope in the task"
-            onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, value: e.target.value })} onBlur={() => void save()}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void save(); else if (e.key === "Escape") cancel(); }} />
-        ) : scope !== null ? (
-          <div className={`fq-agent-desc${scope.wholeTask ? " whole-task" : ""}`} title={scope.wholeTask ? `Whole task: ${scope.text}` : scope.text}>
-            {scope.wholeTask ? <span className="fq-agent-scope-tag">Whole task: </span> : null}{scope.text}
-          </div>
-        ) : null}
-        {/* KAI-300: the last line ends in the bottom right corner: the device the agent runs on, then the orchestrator's icon. */}
-        <div className="fq-agent-tail">
-          {activity !== null ? (
-            <div className={`fq-agent-activity ${activity.live ? "live" : "idle"}`} title={activity.tooltip}>
-              <span className="fq-activity-dot" aria-hidden="true" />
-              <span className="fq-activity-text">{activity.text}</span>
-            </div>
-          ) : null}
-          <span className="fq-agent-corner">
-            <DeviceTag device={device} now={now} />
-            {roleBadge}
-          </span>
-        </div>
         {edit !== null && edit.conflict ? (
           <div className="fq-conflict-note" role="status">
             Changed elsewhere. Latest {edit.field === "title" ? "name" : "scope"}: “{(edit.field === "title" ? named.title : named.description) ?? "(none)"}”. Enter saves yours over it, Escape keeps the latest.
           </div>
-        ) : editMessage !== null ? <div className="fq-card-message">{editMessage}</div> : null}
+        ) : editNote}
       </div>
+      {/* The run button, then ⋯ last: every row's ⋯ (task and agent) shares one column at the right. */}
+      {agentIcon}
+      {hasMenu ? (
+        <span className="fq-agent-more" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>{moreMenu}</span>
+      ) : null}
       {popovers}
     </div>
+    </ContextMenuArea>
   );
 }

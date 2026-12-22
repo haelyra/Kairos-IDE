@@ -1,6 +1,7 @@
 // KAI-191: the Device box's Screens list for the selected cluster node, one Open screen button each.
 import { useEffect, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
+import { Button } from "../ui/index.js";
 import { openNodeScreen, readNodeScreens, type NodeScreensState, type NodeScreenView } from "./node-status.js";
 
 /** Passing over a node with the arrow keys reads nothing; resting on it does. */
@@ -18,10 +19,10 @@ export function NodeScreensView(props: { node: string; state: NodeScreensState; 
           <div className="fq-node-screen" key={`${screen.kind}:${screen.port}`}>
             <span className="fq-device-name" title={screen.label}>{screen.label}</span>
             <span className="fq-device-meta">{screen.kind === "vm" ? "Virtual machine" : "Screen Sharing"}</span>
-            <button type="button" aria-label={`Open screen: ${screen.label}`} disabled={props.disabled === true || !screen.available || props.opening !== null}
+            <Button variant="secondary" size="sm" aria-label={`Open screen: ${screen.label}`} disabled={props.disabled === true || !screen.available || props.opening !== null}
               title={screen.note ?? `Control ${screen.label} in Screen Sharing`} onClick={() => props.onOpen(screen)}>
               {props.opening === screen.port ? "Opening…" : "Open screen"}
-            </button>
+            </Button>
             {screen.note !== null ? <span className="fq-device-detail">{screen.note}</span> : null}
           </div>
         ))}
