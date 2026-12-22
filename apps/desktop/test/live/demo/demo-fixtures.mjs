@@ -344,7 +344,8 @@ export const newTaskFiles = (task, project) => ({
 });
 export const newProjectFiles = (name) => ({ "plan.md": `# ${name} plan\n`, "prd.md": `# ${name} requirements\n`, "data.md": `# ${name} data\n` });
 
-export function createFixtures({ now, empty = false, hostAttention = false, sessions = 0, tones = false, providers = false, allProject = false, nodes = false }) {
+export function createFixtures({ now, empty = false, idle = false, hostAttention = false, sessions = 0, tones = false, providers = false, allProject = false, nodes = false }) {
+
   const t = now();
   const iso = (ago) => new Date(t - ago).toISOString();
   if (empty) return { projects: [], repositories: [], tasks: [], agents: [], attention: [], roots: [] };
@@ -417,7 +418,8 @@ export function createFixtures({ now, empty = false, hostAttention = false, sess
   };
   const agents = [
     agent("working", "workbench", "codex", 1, status("running", { age: 4_000, since: 3 * MIN })),
-    agent("approval", "workbench", providers ? "claude" : "generic", 2, status("waiting_approval", { age: 2 * MIN })),
+    // Its transcript is Claude through the generic adapter, which a real launch records as cli: "claude".
+    { ...agent("approval", "workbench", providers ? "claude" : "generic", 2, status("waiting_approval", { age: 2 * MIN })), ...(providers ? {} : { cli: "claude" }) },
     // KAI-127 `?tones=1`: the attach-retry agent's turn ends on a Claude API error (red) instead of a reported block.
     tones
       ? agent("blocked", "terminal", "claude", 3, status("blocked", { age: 6 * MIN, provider: "StopFailure", channel: "claude:hook:StopFailure" }), { epoch: 2 })
@@ -508,5 +510,6 @@ export function createFixtures({ now, empty = false, hostAttention = false, sess
     for (const [path, value] of Object.entries(tree)) if (value === undefined) delete tree[path];
     root(`workspace:${row.agent_id}`, tree, { age: 10 * MIN, base });
   }
+  if (idle) return { projects, repositories, tasks: tasks.map((task) => ({ ...task, agents: [], attention: [] })), agents: [], attention: [], roots };
   return { projects, repositories, tasks, agents, attention, roots };
 }

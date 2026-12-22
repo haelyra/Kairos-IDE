@@ -3,6 +3,7 @@
 // real entry renders the real App, with its own CSS, against the in-memory
 // daemon. URL query parameters pick the scenario (see README.md).
 import { kspBrowserRegistry } from "@kairos/ksp/browser/schemas";
+import { callableTypes } from "@kairos/remote-web/client";
 import { installHostBridge } from "../../../src/renderer/bridge.js";
 import { ControlConnection } from "../../../src/renderer/bridge/control.js";
 import { CALLABLE_TYPES } from "../../../src/renderer/bridge/create.js";
@@ -24,10 +25,17 @@ export function installTauriBridge(): boolean {
   const warnings: string[] = [];
   const opened: string[] = [];
   const demo = createDemoBridge({
-    ControlConnection, TerminalViews, allowlist: CALLABLE_TYPES, registry: kspBrowserRegistry(),
+    ControlConnection, TerminalViews, registry: kspBrowserRegistry(),
+    // A phone reaches kairosd through Remote access, which refuses what an Operate phone may not
+    // call (remote-web access.ts); the desktop's list only warns, a call missing from it being a bug.
+    ...(query.get("layout") === "mobile"
+      ? { allowlist: callableTypes("operate"), refuse: "E_ACCESS_LEVEL" }
+      : { allowlist: CALLABLE_TYPES }),
     warn: (message: string) => { warnings.push(message); console.warn(message); },
     daemonState: query.get("daemon") ?? "ready",
     empty: query.get("empty") === "1",
+    // `?idle=1`: the projects and tasks with no agents, so Supervise shows the new-task composer.
+    idle: query.get("idle") === "1",
     hostAttention: query.get("host") === "1",
     // KAI-119: `?sessions=30` seeds running agents up to that many live sessions (F3 no-polling check).
     sessions: Number(query.get("sessions") ?? 0),
@@ -58,6 +66,11 @@ export function installTauriBridge(): boolean {
     const agentId = select === null ? undefined : (demo.daemon.ids.agents as Record<string, string>)[select];
     // The 1.9a shell restores the selected agent from this key (App.tsx).
     if (agentId !== undefined) globalThis.localStorage.setItem("kairos.selectedAgent", agentId);
+    // `?tour=0` starts with the first-run walkthrough already dismissed (the screenshot default).
+    if (query.get("tour") === "0") globalThis.localStorage.setItem("kairos.walkthrough.completedAt", new Date().toISOString());
+    // Every provider's meter, not only those near a limit (Settings › Appearance › Always show usage meters).
+    // Through the store: it read localStorage when its module loaded, before this runs.
+    if (query.get("allUsage") === "1") viewPrefs.update({ allUsage: true });
     // KAI-128 lane 3: `?schedule=1` defaults the Schedule page to every project so the demo's
     // two projects both draw, and skips the first-run walkthrough so the page is unobstructed.
     if (query.get("nodes") === "1") viewPrefs.update({ capacityPanel: true });
@@ -68,13 +81,17 @@ export function installTauriBridge(): boolean {
   } catch {
     // Blocked storage only loses the preselection.
   }
-  // KAI-128 lane 3: `?schedule=1` mounts the Schedule page over the workbench (lane 4 owns the
-  // real mount in App.tsx).
-  if (query.get("schedule") === "1") void import("./demo-schedule.js").then((m) => m.mountScheduleDemo());
   (globalThis as { __kairosDemo?: unknown }).__kairosDemo = {
     marker: DEMO_MARKER, ids: demo.daemon.ids, daemon: demo.daemon, bridge: demo.bridge, warnings, opened,
   };
-  installHostBridge(query.get("nodes") === "1" ? Object.assign(demo.bridge, { shell: { openExternal: async (target: string) => { opened.push(target); } } }) : demo.bridge);
+  if (query.get("nodes") === "1") Object.assign(demo.bridge, { shell: { openExternal: async (target: string) => { opened.push(target); } } });
+  // `?paired=1`: the bridge answers as a phone paired with Operate access (mobile/device-access.ts
+  // reads bridge.control), so the phone shows what a paired phone shows: New task, no Pause.
+  if (query.get("paired") === "1") {
+    const whoami = { access: "operate", project_scope: "all" };
+    Object.assign(demo.bridge, { control: { state: { state: "online", whoami }, lastWhoami: whoami, onState: () => () => {} } });
+  }
+  installHostBridge(demo.bridge);
   addEventListener("pagehide", () => demo.dispose());
   return true;
 }

@@ -1,7 +1,10 @@
-// KAI-128 lane 3: the Schedule page scenarios (run with `--scenarios`, next to scenarios.mjs).
-// `?schedule=1` mounts the page over the workbench with the demo daemon's schedule data (two
-// projects, a repeating launch, two one-shots, a pending resume, a daily and a weekly report,
-// and past runs with every outcome); see demo-schedules.mjs.
+// KAI-128 lane 3: the Schedule page, opened as a person opens it (Process › Schedule), over
+// the demo daemon's schedule data (two projects, a repeating launch, two one-shots, a pending
+// resume, a daily and a weekly report, and past runs with every outcome; demo-schedules.mjs).
+// `?schedule=1` only seeds the page's preferences: every project, 72 hours.
+
+const skipTour = { clickAll: ".tour-skip" };
+const openSchedule = [skipTour, { click: ".toolbar-process" }, { waitFor: ".taskmap-page" }, { clickText: "Schedule" }];
 
 /** Presses the first movable clip and holds it 140 px to the right (no pointerup): a live drag. */
 const holdDrag = `(() => {
@@ -15,12 +18,12 @@ const holdDrag = `(() => {
 })()`;
 
 export const SCENARIOS = [
-  { name: "schedule-dark", query: { schedule: "1" }, steps: [{ waitFor: ".sch-clip" }] },
-  { name: "schedule-light", query: { schedule: "1" }, colorScheme: "light", steps: [{ waitFor: ".sch-clip" }] },
-  { name: "schedule-detail", query: { schedule: "1" }, steps: [{ waitFor: ".sch-clip.kind-timer.movable" }, { click: ".sch-clip.kind-timer.movable" }, { waitFor: ".sch-popover" }] },
-  { name: "schedule-drag", query: { schedule: "1" }, steps: [{ waitFor: ".sch-clip.movable" }, { eval: holdDrag }, { waitFor: ".sch-clip.lifted" }] },
-  { name: "schedule-builds", query: { schedule: "1", builds: "1" }, steps: [{ waitFor: ".sch-clip.kind-build" }] },
-  { name: "schedule-builds-light", query: { schedule: "1", builds: "1" }, colorScheme: "light", steps: [{ waitFor: ".sch-clip.kind-build" }] },
-  { name: "schedule-build-detail", query: { schedule: "1", builds: "1" }, steps: [{ waitFor: ".sch-clip.kind-build" }, { click: ".sch-clip.kind-build" }, { waitFor: ".sch-popover" }] },
-  { name: "schedule-narrow", query: { schedule: "1" }, width: 880, steps: [{ waitFor: ".sch-clip" }] },
+  { name: "schedule-dark", query: { schedule: "1" }, steps: [...openSchedule, { waitFor: ".sch-clip" }] },
+  { name: "schedule-light", query: { schedule: "1" }, colorScheme: "light", steps: [...openSchedule, { waitFor: ".sch-clip" }] },
+  { name: "schedule-detail", query: { schedule: "1" }, steps: [...openSchedule, { waitFor: ".sch-clip.kind-timer.movable" }, { click: ".sch-clip.kind-timer.movable" }, { waitFor: ".sch-popover" }] },
+  { name: "schedule-drag", query: { schedule: "1" }, steps: [...openSchedule, { waitFor: ".sch-clip.movable" }, { eval: holdDrag }, { waitFor: ".sch-clip.lifted" }] },
+  { name: "schedule-builds", query: { schedule: "1", builds: "1" }, steps: [...openSchedule, { waitFor: ".sch-clip.kind-build" }] },
+  { name: "schedule-builds-light", query: { schedule: "1", builds: "1" }, colorScheme: "light", steps: [...openSchedule, { waitFor: ".sch-clip.kind-build" }] },
+  { name: "schedule-build-detail", query: { schedule: "1", builds: "1" }, steps: [...openSchedule, { waitFor: ".sch-clip.kind-build" }, { click: ".sch-clip.kind-build" }, { waitFor: ".sch-popover" }] },
+  { name: "schedule-narrow", query: { schedule: "1" }, width: 880, steps: [...openSchedule, { waitFor: ".sch-clip" }] },
 ];

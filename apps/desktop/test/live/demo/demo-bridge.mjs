@@ -4,13 +4,16 @@
 // from dist), so this file stays plain JavaScript.
 //
 // Unlike the shipping bridge (bridge/create.ts) it refuses no request type, so
-// a lane can try a call before the allowlist has it; `allowlist` only warns.
+// a lane can try a call before the allowlist has it; `allowlist` only warns. With
+// `refuse` (a code) it refuses what the allowlist lacks instead, as a paired
+// phone's connection does (remote-web bridge.ts: E_ACCESS_LEVEL), so the demo
+// shows what the app does with the refusal.
 import { createDemoDaemon } from "./demo-daemon.mjs";
 
 /** The string the production-bundle check refuses (test/renderer.test.mjs). */
 export const DEMO_MARKER = "kairos-demo-bridge";
 
-export function createDemoBridge({ ControlConnection, TerminalViews, allowlist = null, warn = (message) => console.warn(message), ...options }) {
+export function createDemoBridge({ ControlConnection, TerminalViews, allowlist = null, refuse = null, warn = (message) => console.warn(message), ...options }) {
   const daemon = createDemoDaemon({ ...options, warn });
   const listeners = new Set();
   const control = new ControlConnection(daemon.open, (message) => { for (const listener of listeners) listener(message); });
@@ -26,6 +29,9 @@ export function createDemoBridge({ ControlConnection, TerminalViews, allowlist =
     daemon: { status: () => daemon.status(), ensureStarted: () => daemon.ensureStarted() },
     ksp: {
       call: (type, body) => {
+        if (allowlist !== null && !allowlist.has(type) && refuse !== null) {
+          return Promise.reject(Object.assign(new Error(`${type} needs more access than this device has`), { code: refuse, retryable: false }));
+        }
         if (allowlist !== null && !allowlist.has(type) && !warned.has(type)) {
           warned.add(type);
           warn(`demo: ${type} is not on the desktop allowlist (bridge/create.ts CALLABLE_TYPES); the app would refuse it with E_IPC_DENIED`);

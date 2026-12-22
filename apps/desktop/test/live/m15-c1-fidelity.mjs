@@ -67,7 +67,7 @@ async function modelGrid(sessionId) {
 }
 
 async function openView(agent) {
-  await probe({ op: "click", selector: "button[data-command=close-view]" });
+  await probe({ op: "click", selector: ".dv-tab.dv-active-tab .dv-default-tab-action" });
   await sleep(200);
   const clicked = await probe({ op: "click", selector: `.agent-row[data-agent-id="${agent}"]` });
   if (!clicked.clicked) throw new Error(`agent row ${agent} not found`);

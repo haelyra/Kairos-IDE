@@ -186,7 +186,7 @@ async function stopApp(signal) {
 }
 
 async function openAgent(agentId) {
-  await probe({ op: "click", selector: "button[data-command=close-view]" });
+  await probe({ op: "click", selector: ".dv-tab.dv-active-tab .dv-default-tab-action" });
   await sleep(200);
   // After a relaunch the list may still be loading: wait for the row (the click is the user action).
   await until(`agent row ${agentId}`, async () => (await probe({ op: "click", selector: `.agent-row[data-agent-id="${agentId}"]` })).clicked === true, 30_000);
@@ -242,7 +242,7 @@ try {
       const t0 = Date.now();
       const trial = { kind, i: i + 1 };
       if (kind === "view_close") {
-        await probe({ op: "click", selector: "button[data-command=close-view]" });
+        await probe({ op: "click", selector: ".dv-tab.dv-active-tab .dv-default-tab-action" });
       } else if (kind === "app_quit" || kind === "app_sigkill") {
         await stopApp(kind === "app_quit" ? "SIGTERM" : "SIGKILL");
       } else {
