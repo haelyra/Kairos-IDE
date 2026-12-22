@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
 import { readWholeBytes, type FileBytes } from "../api/files.js";
 import { rootKey, type FileRoot } from "../workbench/intents.js";
-import { isMissingService } from "./service-note.js";
+import { isMissingService } from "../service-version.js";
 
 export const BYTES_CACHE_ENTRIES = 6;
 export const BYTES_CACHE_MAX = 64 * 1024 * 1024;
@@ -115,10 +115,4 @@ const encoder64 = (bytes: Uint8Array): string => {
 /** A data: URL for an image (the app CSP allows img-src data:, not blob:). */
 export function dataUrl(mediaType: string, bytes: Uint8Array): string {
   return `data:${mediaType};base64,${encoder64(bytes)}`;
-}
-
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

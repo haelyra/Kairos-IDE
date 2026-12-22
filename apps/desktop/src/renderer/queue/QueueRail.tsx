@@ -4,21 +4,23 @@
 // labels (M16-C1). Attention styles a card or row but never selects, opens,
 // scrolls to, or reorders it, and no event moves focus (M16 section 6, M14
 // decision B); only user actions do.
+import { ArrowLeftIcon, ListFilterIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { isAppProject } from "@kairos/domain/project-rules";
-import { joinDisplayParts } from "@kairos/domain/format-status";
-import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import type { KairosBridge } from "../bridge.js";
+import type { QueueTask, TaskChanges } from "../api/tasks.js";
 import { useListState } from "../hooks.js";
 import type { ListModel } from "../load.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
-import { centerRailCard } from "./center-scroll.js";
-import { OPEN_MODALS, OPEN_PAGES, shouldFocusScrollTop } from "./focus-scroll.js";
+import { centerRailCard, revealRailCard } from "./center-scroll.js";
+import { OPEN_PAGES, shouldFocusScrollTop } from "./focus-scroll.js";
+import { refocusRail } from "./rail-focus.js";
 import { HostBanner } from "./HostBanner.js";
 import { SlotsBanner } from "./SessionSlots.js";
-import { MenuButton, type MenuItem } from "./Menu.js";
+import { Banner, Button, MenuButton, VisuallyHidden, focusIsLost, isTypingTarget, layerOpen, type MenuItem } from "../ui/index.js";
 import { orderKeyFor, type Placement } from "./order-key.js";
 import { ProjectHeader } from "./ProjectHeader.js";
-import { archivedTasks, availableSortModes, cardProjectName, closedSortFor, canReorder, isOpenStatus, neighbors, resolvedSort, SORT_CAPTIONS, SORT_LABELS, taskOfAgent, unarchived, revealForAgent, agentToHighlight, visibleTasks, type SortMode } from "./queue-view.js";
+import { archivedTasks, availableSortModes, cardProjectName, closedSortFor, canReorder, isOpenStatus, neighbors, resolvedSort, SORT_LABELS, taskOfAgent, unarchived, revealForAgent, taskHandle, agentToHighlight, visibleTasks, type SortMode } from "./queue-view.js";
 import { useScopedSort } from "./scoped-sort.js";
 // KAI-110 lane 4: Phase order and the development hooks on cards. The Process
 // view itself opens full-screen from the toolbar button beside the mode
@@ -34,32 +36,52 @@ import { publishSelection } from "./selection.js";
 import { markTaskNoticesViewed } from "./NoticeList.js";
 import { PlacementList } from "./PlacementList.js"; // KAI-239
 import { TaskCard, type CardMove } from "./TaskCard.js";
-import { IconPlus, IconSearch, IconSort } from "./icons.js";
-// KAI-128: Focus Queue's Schedule icon for exported ScheduleToggle.
-import { IconSchedule, SCHEDULE_HELP } from "../schedule/entry.js";
 // KAI-129: Focus Queue's capacity panel sits under the header, above the tabs, when Settings turns it on.
 import { CapacityPanel } from "../capacity/CapacityPanel.js";
 import { useViewPrefs, type QChatSide } from "../shell/view-prefs.js";
-import type { QChatMode } from "@kairos/domain/qchat";
 // KAI-130 QChat port: Focus Queue's QChat tab beside Focus and Completed.
 import { QChatGrip, QChatPanel, useQChatDockDrag, type QChatDock } from "../qchat/QChatPanel.js";
 import { clickTarget } from "../notifications/os-notifier.js";
-import { IconArrowLeft } from "./icons.js";
+import { detectPlatform, formatShortcut, RESERVED_SHORTCUTS } from "../commands/keyboard.js";
+
+/** How long the Undo line stays after a task is completed or archived from its menu. */
+const UNDO_MS = 8000;
+
+/** What the app asks of the rail (App.tsx): the keyboard, ⌘F, and whether a floating rail stays open. */
+export type RailHandle = {
+  /** Gives the keyboard to the selected card, else the first, else the list's views menu, unless the rail has it. */
+  focus(): void;
+  /** ⌘F: the search field takes the keyboard, if it shows (a new one takes it as it mounts). */
+  focusSearch(): void;
+  /** A launch started this agent (⌘N's sheet): when its task is selected, the card takes the keyboard if nothing has it. */
+  focusLaunched(agentId: string): void;
+  /**
+   * Escape or a press outside the floating rail meets unfinished work, and true keeps the rail open.
+   * An open summary editor holds it until its Save or Cancel, so its text is never dropped: Escape
+   * goes back to it (Escape there cancels the edit). A press outside while a task's title or an
+   * agent's name is being edited ends the edit (it saves on blur); the next press closes the rail.
+   * (Queue chat saves its draft as it is typed, so its field does not hold the rail.)
+   */
+  hold(cause: "escape" | "press"): boolean;
+};
 
 export type QueueRailProps = {
+  ref?: Ref<RailHandle>;
   bridge: KairosBridge;
   model: ListModel;
   intents: WorkbenchIntents;
   selectedAgentId: string | null;
   /** KAI-121: the workbench's tile-pick counter (ControllerSnapshot.pickSeq); a change re-shows the selected agent's task. */
   selectionSeq?: number;
-  restoreTerminalFocus?: () => void;
   dimensions?: () => { cols: number; rows: number };
+  /** ⌘F asked for the rail's search (App.tsx): the field shows until it closes, which calls onSearchHandled. */
+  searchRequested?: boolean;
+  onSearchHandled?: () => void;
   /** KAI-094: a strip pinned to the rail's bottom (the Remote access pill). Hidden while collapsed. */
   footer?: ReactNode;
   /** KAI-127: opens the full Settings page over the workbench. Without it the header shows no Settings button. */
   onOpenSettings?: () => void;
-  /** KAI-128: opens the Schedule view (the header link never closes it). */
+  /** KAI-128: opens the Process page's Schedule tab. */
   onOpenSchedule?: () => void;
   /** KAI-128: pending launches plus pending or claimed resumes, for the header link. */
   scheduledCount?: number;
@@ -67,20 +89,19 @@ export type QueueRailProps = {
   qchatOpen?: boolean;
   /** Opens or closes QChat. Without it the rail shows no QChat tab. */
   onQChatOpen?: (open: boolean) => void;
+  /** True once after the user opens QChat (QChatPanel). */
+  qchatWantsFocus?: RefObject<boolean>;
   /** KAI-231: dragging QChat's header to the right side. Without it the header does not drag. */
   qchatDock?: QChatDock;
-  /** KAI-298: the side QChat shows on now, when the app overrides the preference (Project Review puts it left). */
+  /** KAI-298: the side QChat shows on now, when the app overrides the preference (Project Review puts it right). */
   qchatSide?: QChatSide;
-  /** KAI-298: the QChat mode to show once per new seq (Project Review's App Assistant). */
-  qchatPreferMode?: QChatMode;
-  qchatPreferSeq?: number;
   /** KAI-193 L5: Review on a Mac's join request (SyncStore.requestApproval). Without it the banner shows no Review. */
   onReviewJoin?: (attentionId: string) => Promise<boolean>;
 };
 
 type Tab = "focus" | "completed" | "archived";
 
-export function QueueRail(props: QueueRailProps) {
+export function QueueRail({ ref, ...props }: QueueRailProps) {
   const { bridge, model, intents } = props;
   const state = useListState(model);
   const { capacityPanel, qchatSide: preferredSide } = useViewPrefs();
@@ -91,19 +112,96 @@ export function QueueRail(props: QueueRailProps) {
   const chatDrag = useQChatDockDrag("left", props.qchatDock);
   const [listTab, setTab] = useState<Tab>("focus");
   const [query, setQuery] = useState("");
+  // Search is out of sight until ⌘F or the View menu asks for it, and stays while it holds a query.
+  const [searching, setSearching] = useState(false);
+  // ⌘F is handled by the app (App.tsx), which opens the rail first when it is hidden; its request
+  // shows the field until the field is closed.
+  const searchShown = searching || query !== "" || props.searchRequested === true;
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  // An open field takes focus now; a new one takes it as it mounts (autoFocus), so no keystroke is lost.
+  // Queue chat over the rail hides the search row, so searching leaves the chat first (the field's autoFocus
+  // then takes focus as it appears).
+  const openSearch = () => { if (chatLeft) props.onQChatOpen?.(false); setSearching(true); searchRef.current?.focus(); };
+  const closeSearch = () => { setQuery(""); setSearching(false); props.onSearchHandled?.(); refocusRail(); };
+  // A rail that goes away (a pick in the floating rail, ⌘B) takes its search with it: the request ends too,
+  // so the next rail does not open on an empty field that takes the focus.
+  const searchHandled = useRef(props.onSearchHandled);
+  useLayoutEffect(() => { searchHandled.current = props.onSearchHandled; });
+  useEffect(() => () => searchHandled.current?.(), []);
   const [sort, setSort] = useScopedSort(state.selectedProjectId);
   const [sheet, setSheet] = useState<null | "task" | "project" | "repository">(null);
+  const closeSheet = () => { setSheet(null); refocusRail(); };
   const [initialDraft, setInitialDraft] = useState<TaskPromptDraft | null>(null);
   const openTask = (draft: TaskPromptDraft | null = null) => { setInitialDraft(draft); setSheet("task"); };
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<null | { id: string; position: "before" | "after" }>(null);
   const [railMessage, setRailMessage] = useState<string | null>(null);
+  // The last task completed or archived from its menu, which one click puts back. It clears itself after a while.
+  const [left, setLeft] = useState<null | { task: QueueTask; word: string; undo: TaskChanges }>(null);
+  // The countdown waits while the pointer or keyboard focus is on the line, so it never disappears
+  // from under someone about to press Undo (WCAG 2.2.1); it starts again in full on leave.
+  const [undoHeld, setUndoHeld] = useState(false);
+  const [heldFor, setHeldFor] = useState(left);
+  if (heldFor !== left) { setHeldFor(left); setUndoHeld(false); }
+  useEffect(() => {
+    if (left === null || undoHeld) return;
+    const timer = setTimeout(() => setLeft(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [left, undoHeld]);
+  const undoLeft = () => {
+    if (left === null) return;
+    const { task, undo } = left;
+    setLeft(null);
+    // Undo applies to the task as it is now: its revision may have moved since it left the list.
+    void (async () => {
+      const now = await (bridge.ksp.call("task.get", { task_id: task.task_id }) as Promise<{ task?: QueueTask }>).then((r) => r.task ?? task, () => task);
+      const outcome = await runTaskUpdate(bridge, model, now, undo, "Undoing…");
+      if (!outcome.ok) { setRailMessage(outcome.message); return; }
+      // The keyboard goes to the task it brought back, from the Undo button (gone with its line) or
+      // from the card that took focus when the task left.
+      requestAnimationFrame(() => {
+        if (focusIsLost() || document.activeElement?.closest(".fq-card") != null) railRef.current?.querySelector<HTMLElement>(`.fq-card[data-task-id="${CSS.escape(task.task_id)}"] .task-title`)?.focus();
+      });
+    })();
+  };
+  // U undoes while the line shows, unless a field, an editor or a terminal has focus. Not ⌘Z: the
+  // app's Edit menu takes that for text fields before the page sees it.
+  const undoKey = useEffectEvent((event: KeyboardEvent) => {
+    if (left === null || event.defaultPrevented || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.key.toLowerCase() !== "u") return;
+    if (isTypingTarget(event.target) || layerOpen()) return;
+    event.preventDefault();
+    undoLeft();
+  });
+  useEffect(() => {
+    if (left === null) return;
+    const onKeyDown = (event: KeyboardEvent) => undoKey(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [left]);
   // The inspected task: the card the user last clicked, else the open agent's task.
   const [clickedTaskId, setClickedTaskId] = useState<string | null>(null);
   const agentTaskId = props.selectedAgentId === null ? null
     : taskOfAgent(state.tasks, state.closedTasks ?? [], props.selectedAgentId)?.task_id ?? null;
   const inspectedTaskId = clickedTaskId ?? agentTaskId;
+  // A click on a card below the selected one leaves the selected one open until the pointer leaves
+  // the list: closing it would move the clicked card up under the pointer, and a double-click to
+  // rename would land on another card.
+  const [lingerId, setLingerId] = useState<string | null>(null);
   useEffect(() => { publishSelection({ model, taskId: inspectedTaskId }); }, [model, inspectedTaskId]);
+  // The agent a launch just started. Once its task is listed and selected, the card takes the keyboard
+  // if nothing has it (a sheet opened by ⌘N leaves focus nowhere), so j/k work from there. A card the
+  // user picks first cancels it.
+  const launched = useRef<string | null>(null);
+  useEffect(() => {
+    const agentId = launched.current;
+    if (agentId === null || inspectedTaskId === null || taskOfAgent(state.tasks, [], agentId)?.task_id !== inspectedTaskId) return;
+    // Done in the frame: a list update before it cancels the frame, and the next run schedules it again.
+    const frame = requestAnimationFrame(() => {
+      launched.current = null;
+      if (focusIsLost()) railRef.current?.querySelector<HTMLElement>(".fq-card.selected .task-title")?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inspectedTaskId, state.tasks]);
   const project = state.projects.find((p) => p.project_id === state.selectedProjectId) ?? null;
   const tab = chatLeft ? "qchat" : listTab;
   // KAI-154: a QChat Needs-you card's Open agent: the agent's project first, then the agent.
@@ -134,6 +232,23 @@ export function QueueRail(props: QueueRailProps) {
   // one centering at a time, and a newer pick, or unmounting, stops the last.
   const [scrollTo, setScrollTo] = useState<{ taskId: string; n: number } | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
+  useImperativeHandle(ref, () => ({
+    focus() {
+      const rail = railRef.current;
+      if (rail === null || rail.contains(document.activeElement)) return;
+      (rail.querySelector<HTMLElement>(".fq-card.selected .task-title") ?? rail.querySelector<HTMLElement>(".task-title") ?? rail.querySelector<HTMLElement>(".fq-views"))?.focus();
+    },
+    focusSearch() { searchRef.current?.focus(); },
+    focusLaunched(agentId) { launched.current = agentId; },
+    hold(cause) {
+      const rail = railRef.current;
+      const summary = rail?.querySelector<HTMLElement>(".fq-summary-edit textarea") ?? null;
+      if (cause === "escape") { summary?.focus(); return summary !== null; }
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && rail?.contains(active) === true && active.matches(".fq-title-input, .fq-agent-input")) { active.blur(); return true; }
+      return summary !== null;
+    },
+  }), []);
   const stopCentering = useRef<() => void>(() => {});
   const centerCard = useCallback((taskId: string) => {
     stopCentering.current();
@@ -191,7 +306,7 @@ export function QueueRail(props: QueueRailProps) {
       const located = (node: EventTarget | null) => (node instanceof Element && node !== document.body && node !== document.documentElement ? node : null);
       if (!shouldFocusScrollTop(event, {
         tab, scrollTop: rail.scrollTop, target: located(event.target), active: located(document.activeElement),
-        modalOpen: document.querySelector(OPEN_MODALS) !== null, pageOpen: document.querySelector(OPEN_PAGES) !== null,
+        modalOpen: layerOpen(), pageOpen: document.querySelector(OPEN_PAGES) !== null,
       })) return;
       event.preventDefault();
       if (event.repeat) return; // The first press is already scrolling.
@@ -201,13 +316,41 @@ export function QueueRail(props: QueueRailProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [tab]);
+  // With focus on a task's title: ArrowDown or J selects the next task, ArrowUp or K the one above,
+  // and Enter opens its agent (the one that needs the user, else the one shown for the task).
+  const onListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target === null || !target.classList.contains("task-title") || event.metaKey || event.ctrlKey || event.altKey) return;
+    const at = list.findIndex((t) => t.task_id === target.closest<HTMLElement>("[data-task-id]")?.dataset["taskId"]);
+    if (at < 0) return;
+    const step = event.key === "ArrowDown" || event.key === "j" ? 1 : event.key === "ArrowUp" || event.key === "k" ? -1 : 0;
+    if (step !== 0) {
+      const next = list[at + step];
+      event.preventDefault();
+      event.stopPropagation();
+      if (next === undefined) return;
+      setLingerId(null);
+      selectCard(next.task_id);
+      railRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(next.task_id)}"] .task-title`)?.focus();
+      return;
+    }
+    if (event.key === "Enter") {
+      const agentId = agentToHighlight(state.tasks, list[at]!.task_id, null);
+      if (agentId === null) return;
+      event.preventDefault();
+      intents.openAgent(agentId);
+    }
+  };
   // KAI-121: selecting a card highlights its agent in the multiplexer (the other direction).
-  const selectCard = (taskId: string) => {
+  const selectCard = (taskId: string, pick = false) => {
+    launched.current = null;
     setClickedTaskId(taskId);
+    // The selected card opens (summary, actions); near the bottom edge it would open out of sight.
+    revealRailCard(railRef.current, taskId);
     const knownTask = [...state.tasks, ...(state.closedTasks ?? [])].find((t) => t.task_id === taskId);
     if (knownTask !== undefined) markTaskNoticesViewed(bridge, knownTask);
     // KAI-179: a task with no agent to highlight is still the user's pick, so Review shows it.
-    intents.selectTask?.(taskId, agentToHighlight(state.tasks, taskId, props.selectedAgentId));
+    intents.selectTask?.(taskId, agentToHighlight(state.tasks, taskId, props.selectedAgentId), { pick });
   };
 
   const openCompleted = () => { setTab("completed"); void model.expandClosed(); };
@@ -215,7 +358,22 @@ export function QueueRail(props: QueueRailProps) {
   // On the left, the tab puts the chat over the queue (Back returns to Focus). On the right, it toggles
   // the side panel and the queue stays.
   const pickQChat = () => { if (qchatSide === "left") setTab("focus"); props.onQChatOpen?.(!chatRight); };
-  const moreViews = (): MenuItem[] => [{ label: "Archived", checked: tab === "archived", ...(state.closedTasks !== null ? { hint: String(archivedList.length) } : {}), onSelect: openArchived }];
+  // One List options menu holds which tasks to list, their order, Queue chat, and search (⌘F).
+  const viewMenu = (): MenuItem[] => {
+    return [
+      { kind: "section", label: "Show" },
+      { kind: "radio", group: "show", label: "Open tasks", checked: tab === "focus", onSelect: () => setTab("focus") },
+      { kind: "radio", group: "show", label: "Completed", checked: tab === "completed", onSelect: openCompleted },
+      { kind: "radio", group: "show", label: "Archived", checked: tab === "archived", onSelect: openArchived },
+      ...(tab === "focus" ? [
+        { kind: "section" as const, label: "Order" },
+        ...availableSortModes(phaseProcess !== null).map((mode): MenuItem => ({ kind: "radio", group: "order", label: SORT_LABELS[mode], checked: mode === shownSort, onSelect: () => setSort(mode) })),
+      ] : []),
+      { kind: "separator" },
+      ...(props.onQChatOpen !== undefined ? [{ label: "Queue chat", checked: tab === "qchat" || chatRight, onSelect: pickQChat }] : []),
+      { label: "Search tasks", hint: formatShortcut({ key: "f" }, detectPlatform()), onSelect: () => openSearch() },
+    ];
+  };
   // A load (refresh, reconnect, reload_required, project switch) resets the
   // Completed list to "not loaded"; reload it while that tab is showing. A
   // failure waits for Retry instead of looping.
@@ -237,78 +395,81 @@ export function QueueRail(props: QueueRailProps) {
   };
 
   const list = tab === "focus" ? focusList : tab === "completed" ? completedList : tab === "archived" ? archivedList : [];
+  // Notices sit under the header: the project name and New task stay where the hand expects them
+  // when a notice comes and goes.
+  const notices = <>
+    {state.phase === "failed" ? <Banner tone="danger" actions={<Button variant="link" onClick={() => void model.load()}>Retry</Button>}>Kairos could not load your tasks: {state.error}</Banner> : null}
+    {state.stale && state.phase !== "failed" ? (
+      <Banner tone="warning" actions={state.phase === "ready" && !state.subscriptionActive ? <Button variant="link" onClick={() => void model.load()}>Retry updates</Button> : null}>
+        {state.phase === "loading" ? "Reconnecting… The list may be out of date." : "Live updates paused. The list may be out of date."}
+      </Banner>
+    ) : null}
+    <HostBanner bridge={bridge} records={state.hostRecords} onReviewJoin={props.onReviewJoin} />
+    <SlotsBanner slots={state.hostSlots} />
+  </>;
   return (
     <div ref={railRef} className={`queue-rail${state.stale ? " stale" : ""}`}>
-      {state.phase === "failed" ? <div className="banner bad fq-banner">Coordinator unavailable: {state.error} <button type="button" onClick={() => void model.load()}>Retry</button></div> : null}
-      {state.stale && state.phase !== "failed" ? (
-        <div className="banner fq-banner warn">
-          {state.phase === "loading" ? "Reconnecting; values may be stale." : "Live updates unavailable; snapshot values may be stale."}
-          {state.phase === "ready" && !state.subscriptionActive ? <button type="button" onClick={() => void model.load()}>Retry updates</button> : null}
-        </div>
-      ) : null}
-      <HostBanner bridge={bridge} records={state.hostRecords} onReviewJoin={props.onReviewJoin} />
-      <SlotsBanner slots={state.hostSlots} />
       {tab === "qchat" ? (
         // KAI-165 (the maintainer, 2026-12-07): Queue chat takes the whole rail, from its very top. The project header, the
         // tab row and the task-map views give way to one bar: Back returns to the queue (Focus). KAI-231: dragging
         // the bar to the right docks the chat there.
         <div className={`fq-tabs fq-qchat-top${props.qchatDock !== undefined ? " qchat-draggable" : ""}`} {...chatDrag}>
-          <button type="button" className="fq-back" aria-label="Back to the task queue" title="Back to the task queue" onClick={() => { setTab("focus"); props.onQChatOpen?.(false); }}><IconArrowLeft /> Back</button>
+          <Button variant="ghost" size="sm" className="fq-back" icon={<ArrowLeftIcon />} aria-label="Back to the task queue" title="Back to the task queue" onClick={() => { setTab("focus"); props.onQChatOpen?.(false); refocusRail(); }}>Back</Button>
           {props.qchatDock !== undefined ? <QChatGrip from="left" /> : null}
           <span className="fq-qchat-title">Queue chat{project !== null ? <span className="fq-qchat-project"> · {project.name}</span> : null}</span>
         </div>
-      ) : <>
+      ) : (
       <ProjectHeader state={state} onSelectProject={(id) => {
         // KAI-241: picking a project, the shown one included, points Review at its main branch. All has none.
         if (!isAppProject(id)) intents.selectProject?.(id);
         setClickedTaskId(null);
         if (id === state.selectedProjectId) return;
         setTab("focus"); void model.selectProject(id);
-      }} onNewProject={() => setSheet("project")} onAddRepository={() => setSheet("repository")} {...(props.onOpenSettings !== undefined ? { onSettings: props.onOpenSettings } : {})}
-        scheduledCount={capacityPanel ? 0 : props.scheduledCount ?? 0} {...(props.onOpenSchedule !== undefined ? { onOpenSchedule: props.onOpenSchedule } : {})} />
+      }} onNewProject={() => setSheet("project")} onAddRepository={() => setSheet("repository")} {...(props.onOpenSettings !== undefined ? { onSettings: props.onOpenSettings } : {})}>
+        <PromptDraftEntry key={project?.project_id ?? "no-project"} projectId={project?.project_id ?? null} onChoose={openTask}>
+          {(drafts) => (
+            <Button {...drafts.aria} className="fq-tab-add" size="sm" icon={<PlusIcon />} tooltip={project === null ? "Create a project first" : `New task (${formatShortcut(RESERVED_SHORTCUTS["task.new"]!, detectPlatform())})`}
+              tooltipSuppressed={drafts.showing} disabled={project === null} onClick={() => openTask()}
+              {...(project === null ? { "aria-describedby": "fq-tab-add-why" } : {})}>New task</Button>
+          )}
+        </PromptDraftEntry>
+        {/* A disabled button takes no focus or hover, so its tooltip never shows; screen readers read this. */}
+        {project === null ? <VisuallyHidden id="fq-tab-add-why">Create a project first</VisuallyHidden> : null}
+        <MenuButton variant="ghost" size="sm" iconOnly className="fq-views" align="end" ariaLabel="List options" title="List options" label={<ListFilterIcon />} items={viewMenu} />
+      </ProjectHeader>
+      )}
+      {/* One place in the tree for every tab: switching to Queue chat keeps a notice's state (an
+          Acknowledge in flight stays disabled). */}
+      {notices}
+      {tab === "qchat" ? null : <>
       {/* With the panel on, the "· N scheduled" link moves back into it, where Focus Queue shows it. */}
       {capacityPanel ? <CapacityPanel bridge={bridge} scheduledCount={props.scheduledCount ?? 0} onOpenSchedule={props.onOpenSchedule} /> : null}
-      <div className="fq-tabs">
-        <PromptDraftEntry key={project?.project_id ?? "no-project"} projectId={project?.project_id ?? null} onChoose={openTask}>
-          <button type="button" className="fq-tab-add" aria-label="New task" title={project === null ? "Create a project first" : "New task"} disabled={project === null} onClick={() => openTask()}><IconPlus /></button>
-        </PromptDraftEntry>
-        <div className="fq-tab-group" role="tablist">
-          {/* Archived stays out of the tab row: right-click Focus or Completed for it. It shows as a tab only while open. */}
-          <MenuButton role="tab" selected={tab === "focus"} className={tab === "focus" ? "on" : ""} ariaLabel={`Focus ${openTasks.length}`} title="Right-click for more views"
-            label={`Focus ${openTasks.length}`} onPrimary={() => setTab("focus")} items={moreViews} />
-          <MenuButton role="tab" selected={tab === "completed"} className={tab === "completed" ? "on" : ""} ariaLabel="Completed" title="Right-click for more views"
-            label={`Completed${state.closedTasks !== null ? ` ${unarchived(state.closedTasks).length}` : ""}`} onPrimary={openCompleted} items={moreViews} />
-          {tab === "archived" ? (
-            <button type="button" role="tab" aria-selected className="on">
-              Archived{state.closedTasks !== null ? ` ${archivedList.length}` : ""}
-            </button>
-          ) : null}
-          {props.onQChatOpen !== undefined ? (
-            <button type="button" role="tab" aria-selected={chatRight} className={chatRight ? "on" : ""} title="Queue chat: ask about order or request task changes"
-              onClick={pickQChat}>QChat</button>
-          ) : null}
+      {/* Off the default list, one line says which list this is and the way back. */}
+      {tab === "completed" || tab === "archived" ? (
+        <div className="fq-list-heading">
+          <span>{tab === "completed" ? "Completed tasks" : "Archived tasks"}</span>
+          <Button variant="link" onClick={() => setTab("focus")}>Show open tasks</Button>
         </div>
-      </div>
+      ) : null}
       </>}
       {tab === "qchat" ? (
-        <QChatPanel bridge={bridge} target={{ kind: "central", projectId: isAppProject(state.selectedProjectId) ? null : state.selectedProjectId }}
-          projects={state.projects} onSelectProject={(id) => { setClickedTaskId(null); void model.selectProject(id); }} projectName={isAppProject(state.selectedProjectId) ? null : project?.name ?? null} onOpenAgent={openAgentAnywhere}
-          preferMode={props.qchatPreferMode} preferSeq={props.qchatPreferSeq} />
+        <QChatPanel bridge={bridge} wantsFocus={props.qchatWantsFocus} target={{ kind: "central", projectId: isAppProject(state.selectedProjectId) ? null : state.selectedProjectId }}
+          projects={state.projects} onSelectProject={(id) => { setClickedTaskId(null); void model.selectProject(id); }} projectName={isAppProject(state.selectedProjectId) ? null : project?.name ?? null} onOpenAgent={openAgentAnywhere} />
       ) : <>
-      <div className="fq-search-row">
-        <label className="fq-search">
-          <IconSearch />
-          <input type="search" value={query} placeholder={tab === "focus" ? "Today's focus" : tab === "completed" ? "Completed tasks" : "Archived tasks"} aria-label="Search tasks by title, key, or summary"
-            onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }} spellCheck={false} />
-        </label>
-        <MenuButton className="fq-sort" align="end" ariaLabel={`Sort: ${SORT_LABELS[shownSort]}`} title="Sort tasks" label={<><IconSort /></>}
-          items={() => availableSortModes(phaseProcess !== null).map((mode) => ({ label: SORT_LABELS[mode], checked: mode === shownSort, onSelect: () => setSort(mode) }))} />
-      </div>
-      <div className="fq-caption">
-        {joinDisplayParts([SORT_CAPTIONS[tab === "focus" ? shownSort : closedSort], ...(query.trim() !== "" ? [`${list.length} ${list.length === 1 ? "match" : "matches"}`] : [])])}
-      </div>
-      {railMessage !== null ? <div className="fq-card-message" role="status">{railMessage} <button type="button" className="fq-link" onClick={() => setRailMessage(null)}>Dismiss</button></div> : null}
-      <div className="fq-list">
+      {searchShown ? (
+        <div className="fq-search-row">
+          <label className="fq-search">
+            <SearchIcon />
+            <input ref={searchRef} autoFocus type="search" value={query} placeholder={tab === "focus" ? "Search tasks…" : tab === "completed" ? "Search completed…" : "Search archived…"} aria-label="Search tasks by title, key, or summary"
+              onChange={(e) => setQuery(e.target.value)} onBlur={() => { if (query === "") { setSearching(false); props.onSearchHandled?.(); } }}
+              onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); closeSearch(); } }} spellCheck={false} />
+            {/* Mounted with the field, so the first count is announced too, not only later ones. */}
+            <span className="fq-search-count" aria-live="polite">{query.trim() === "" ? "" : list.length === 1 ? "1 match" : `${list.length} matches`}</span>
+          </label>
+        </div>
+      ) : null}
+      {railMessage !== null ? <div className="fq-card-message" role="status">{railMessage} <Button variant="link" onClick={() => { setRailMessage(null); refocusRail(); }}>Dismiss</Button></div> : null}
+      <div className="fq-list" onKeyDown={onListKeyDown} onPointerLeave={() => setLingerId(null)}>
         {list.map((task, index) => {
           const move: CardMove | undefined = tab === "focus" && reorder ? { keyFor: keyFor(task.task_id), ...neighbors(list, index) } : undefined;
           // Phase order: a heading opens each phase group (Focus Queue QueueTicketList).
@@ -321,6 +482,7 @@ export function QueueRail(props: QueueRailProps) {
             {heading}
             <TaskCard
               key={task.task_id}
+              {...(tab === "archived" ? {} : { onLeft: setLeft })}
               bridge={bridge}
               model={model}
               task={task}
@@ -330,7 +492,13 @@ export function QueueRail(props: QueueRailProps) {
               closed={tab === "completed" || (tab === "archived" && !isOpenStatus(task.status))}
               projectName={cardProjectName(task, state.selectedProjectId, state.projects)}
               selected={task.task_id === inspectedTaskId}
-              onSelect={() => selectCard(task.task_id)}
+              lingers={task.task_id === lingerId && task.task_id !== inspectedTaskId}
+              onSelect={(pick) => {
+                // A second click on the selected card (a double-click's) keeps what lingers.
+                const from = list.findIndex((t) => t.task_id === inspectedTaskId);
+                if (from !== index) setLingerId(from >= 0 && from < index ? inspectedTaskId : null);
+                selectCard(task.task_id, pick);
+              }}
               {...(move !== undefined ? { move } : {})}
               drag={{
                 enabled: reorder,
@@ -340,7 +508,6 @@ export function QueueRail(props: QueueRailProps) {
                 onDrop: drop,
                 onEnd: () => { setDragging(null); setDropAt(null); },
               }}
-              restoreTerminalFocus={props.restoreTerminalFocus}
               dimensions={props.dimensions}
               development={tab === "focus" ? cardDevelopment : null}
             />
@@ -350,39 +517,40 @@ export function QueueRail(props: QueueRailProps) {
         {state.phase === "ready" && state.projects.length === 0 ? (
           <div className="fq-empty-state">
             <p>No projects yet.</p>
-            <button type="button" className="primary" onClick={() => setSheet("project")}>New Project</button>
+            <Button onClick={() => setSheet("project")}>New project</Button>
           </div>
         ) : null}
         {state.phase === "ready" && project !== null && list.length === 0 ? (
           <div className="fq-empty-state">
             {query.trim() !== "" ? <p>No tasks match “{query.trim()}”.</p>
-              : tab === "focus" ? <><p>No open tasks in {project.name}.</p><PromptDraftEntry key={project.project_id} projectId={project.project_id} onChoose={openTask}><button type="button" className="primary" onClick={() => openTask()}>New Task</button></PromptDraftEntry></>
-              : state.closedError !== null ? <><p>{state.closedError}</p><button type="button" className="primary" onClick={() => void model.expandClosed()}>Retry</button></>
+              : tab === "focus" ? <><p>No open tasks in {project.name}.</p><PromptDraftEntry key={project.project_id} projectId={project.project_id} onChoose={openTask}><Button variant="primary" onClick={() => openTask()}>New task</Button></PromptDraftEntry></>
+              : state.closedError !== null ? <><p>{state.closedError}</p><Button variant="primary" onClick={() => void model.expandClosed()}>Retry</Button></>
               : state.closedTasks === null ? <p>Loading {tab === "archived" ? "archived" : "completed"} tasks…</p>
-              : tab === "archived" ? <p>No archived tasks. Archive a task from its ⋯ menu to clear it from Focus and Completed.</p> : <p>No completed tasks yet.</p>}
+              : tab === "archived" ? <p>No archived tasks. Archive a task from its ⋯ menu to take it out of the open and completed lists.</p> : <p>No completed tasks yet.</p>}
           </div>
         ) : null}
         {state.phase === "loading" ? <div className="muted fq-loading">Loading…</div> : null}
       </div>
       </>}
       {/* KAI-239: the footer stays in view while the rail scrolls, so a launch's question or failure is never scrolled away, and its rows move none of the controls above. */}
-      {props.footer !== undefined ? <div className="rail-footer"><PlacementList bridge={bridge} />{props.footer}</div> : <PlacementList bridge={bridge} />}
-      {sheet === "task" && project !== null ? <NewTaskSheet key={project.project_id} bridge={bridge} model={model} projectId={project.project_id} projectName={project.name} initialDraft={initialDraft} onClose={() => setSheet(null)} onLaunched={(id) => intents.openAgent(id)} dimensions={props.dimensions} scheduledCount={props.scheduledCount ?? 0} /> : null}
-      {sheet === "project" ? <NewProjectSheet bridge={bridge} model={model} onClose={() => setSheet(null)} /> : null}
-      {sheet === "repository" && project !== null ? <NewProjectSheet bridge={bridge} model={model} existing={project} onClose={() => setSheet(null)} /> : null}
+      {/* The Undo line after Complete, Archive or Cancel sits there too: always in view, and its coming and going moves no card. */}
+      {/* Mounted before its text, so a screen reader announces each change. */}
+      <VisuallyHidden role="status">{left !== null ? `${left.word} ${taskHandle(left.task)}. Press U to undo.` : ""}</VisuallyHidden>
+      {props.footer !== undefined || left !== null ? (
+        <div className="rail-footer">
+          {left !== null ? (
+            <div className="fq-undo" onPointerEnter={() => setUndoHeld(true)} onPointerLeave={() => setUndoHeld(false)}
+              onFocus={() => setUndoHeld(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setUndoHeld(false); }}>
+              {left.word} {taskHandle(left.task)} <Button variant="link" onClick={undoLeft} tooltip="Undo (U)">Undo</Button>
+            </div>
+          ) : null}
+          <PlacementList bridge={bridge} />{props.footer}
+        </div>
+      ) : <PlacementList bridge={bridge} />}
+      {sheet === "task" && project !== null ? <NewTaskSheet key={project.project_id} bridge={bridge} model={model} projectId={project.project_id} projectName={project.name} initialDraft={initialDraft} onClose={closeSheet} onLaunched={(id) => { launched.current = id; intents.openAgent(id); }} dimensions={props.dimensions} scheduledCount={props.scheduledCount ?? 0} /> : null}
+      {sheet === "project" ? <NewProjectSheet bridge={bridge} model={model} onClose={closeSheet} /> : null}
+      {sheet === "repository" && project !== null ? <NewProjectSheet bridge={bridge} model={model} existing={project} onClose={closeSheet} /> : null}
     </div>
   );
 }
 
-/**
- * KAI-128: the rail's Schedule toggle beside Tree, Board, and Grid. It stays enabled with no project:
- * the page then shows all projects.
- */
-export function ScheduleToggle(props: { open: boolean; onToggle: () => void }) {
-  return (
-    <button type="button" role="tab" aria-selected={props.open} className={props.open ? "on" : ""} title={props.open ? "Back to the workbench" : SCHEDULE_HELP}
-      aria-label={props.open ? "Close schedule" : "Open schedule"} onClick={props.onToggle}>
-      <IconSchedule /> Schedule
-    </button>
-  );
-}

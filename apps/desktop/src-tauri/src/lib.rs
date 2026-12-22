@@ -24,7 +24,7 @@ pub mod ksp;
 #[cfg(desktop)]
 pub mod lifecycle;
 #[cfg(target_os = "macos")]
-mod menu; // KAI-330: the menu bar, with File › New Window.
+mod menu; // KAI-330: the menu bar, with File › New Window; no Close Window in a workbench, so ⌘W stays its Close pane.
 #[cfg(mobile)]
 mod mobile;
 #[cfg(desktop)]
@@ -114,7 +114,14 @@ async fn open_compact_queue(webview: Webview, shell: tauri::State<'_, Shell>) ->
         .inner_size(340.0, 560.0)
         .min_inner_size(260.0, 220.0)
         .always_on_top(true);
-    guarded(builder, shell.app_origins.clone()).build().map_err(|e| IpcError::sender(format!("could not open the compact queue: {e}")))?;
+    let window = guarded(builder, shell.app_origins.clone()).build().map_err(|e| IpcError::sender(format!("could not open the compact queue: {e}")))?;
+    // A new window takes focus before its window events reach on_window_event, so its menu is set here.
+    #[cfg(target_os = "macos")]
+    if window.is_focused().unwrap_or(false) {
+        menu::follow_focus(app, QUEUE);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
     Ok(())
 }
 
@@ -159,7 +166,10 @@ fn open_new_workbench(app: &tauri::AppHandle) -> tauri::Result<()> {
     });
     // The Window menu lists windows by title, so a second one carries its number.
     let title = label.strip_prefix("workbench-").map_or_else(|| "Kairos".to_string(), |n| format!("Kairos {n}"));
-    open_workbench(app, &label, &title, at).map(|_| ())
+    open_workbench(app, &label, &title, at)?;
+    // As with the compact queue, the new window takes focus before its window events arrive.
+    menu::follow_focus(app, &label);
+    Ok(())
 }
 
 #[cfg(desktop)]
@@ -334,7 +344,11 @@ pub fn run() {
                 #[cfg(feature = "preview")]
                 window.state::<preview_canvas::CanvasState>().closed(label);
             }
-            WindowEvent::Focused(true) => window.state::<front::Workbenches>().used(window.label()),
+            WindowEvent::Focused(true) => {
+                window.state::<front::Workbenches>().used(window.label());
+                #[cfg(target_os = "macos")]
+                menu::follow_focus(window.app_handle(), window.label());
+            }
             // KAI-174: Tauri's native drop handler reports dropped files' paths; the renderer routes them.
             // Builds without tauri/unstable report them here, builds with it in the hook below.
             WindowEvent::DragDrop(drop) => drops::forward(window, drop),

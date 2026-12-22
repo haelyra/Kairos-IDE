@@ -224,7 +224,7 @@ test("C4/C5: the phone's frame URL is the paired gateway's frame path and nothin
 
 test("C4: canvas errors on the phone say what to do instead of failing silently", () => {
   const err = (code, message) => Object.assign(new Error(message), { code });
-  assert.match(unavailable(err("E_ROLE_FORBIDDEN", "x")), new RegExp(String.raw`Update Kairos on the ${THIS_HOST}`));
+  assert.equal(unavailable(err("E_ROLE_FORBIDDEN", "x")), `Prototype needs the updated Kairos service on the ${THIS_HOST}.`);
   assert.match(unavailable(err("E_ACCESS_LEVEL", "canvas.draft.put needs more access than this device has (observe)")), /needs more access.*Raise this phone's access/);
   assert.match(unavailable(err("E_NOT_FOUND", "no session")), /outside this phone's scope/);
   assert.equal(unavailable(new Error(`Not connected to your ${THIS_HOST}`)), `Not connected to your ${THIS_HOST}`);

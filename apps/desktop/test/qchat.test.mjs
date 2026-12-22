@@ -2,6 +2,7 @@
 // panel shows, nothing once the last panel goes, notes for an older kairosd), its commands'
 // bodies, the panel's FQ wording and layout, the rail's QChat tab, its left or right side, the
 // Settings section, and the palette command. Build first: pnpm exec tsc -b apps/desktop.
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
@@ -13,19 +14,23 @@ import {
 import { lookedAt } from "../dist/renderer/supervise/model.js";
 import { agentView } from "./fake-bridge.mjs";
 import {
-  analyzingText, clearMessage, closeNeedsConfirmation, needsYouCaption, orchestratorCaption, QCHAT_EMPTY_ALL, QCHAT_EMPTY_CENTRAL, QCHAT_EMPTY_ORCHESTRATOR, QCHAT_EMPTY_TASK, createQChatDockDrag, QChatPanelView, qchatDockDrag, QChatSidePanel,
+  analyzingText, clearMessage, CLOSE_TAB_MESSAGE, closeNeedsConfirmation, confirmCopy, messageAuthor, needsYouCaption, orchestratorCaption, QCHAT_EMPTY_ALL, QCHAT_EMPTY_CENTRAL, QCHAT_EMPTY_ORCHESTRATOR, QCHAT_EMPTY_TASK, createQChatDockDrag, QChatPanelView, qchatDockDrag, QChatSidePanel,
   qchatEffortChoices, qchatEffortFor, qchatModelChoices, qchatModelLabel, scopeCaption, watchStatus,
 } from "../dist/renderer/qchat/QChatPanel.js";
-import { orchestratorCss } from "../dist/renderer/qchat/orchestrator-theme.js";
+import { ORCHESTRATOR_SWATCHES, orchestratorCss, orchestratorTokens } from "../dist/renderer/qchat/orchestrator-theme.js";
+import { BACKGROUND_PRESETS, DEFAULT_BACKGROUND } from "../dist/renderer/theme/background-theme.js";
+import { apca } from "../dist/renderer/theme/color.js";
+import { TEXT_LC, groundsOf } from "../dist/renderer/theme/highlight-color.js";
 import { OrchestratorNotifier, orchestratorBannersOn } from "../dist/renderer/notifications/orchestrator-notifier.js";
-import { autoClearCaption, orchestratorPermission, QChatAgentSection, QChatOrchestratorSection } from "../dist/renderer/settings/harness-qchat.js";
-import { appCommands, commandTitle, IDLE_CONTEXT } from "../dist/renderer/commands/app-commands.js";
+import { autoClearCaption, orchestratorPermission, QChatAgentSection, QChatOrchestratorSection, QChatPositionSection } from "../dist/renderer/settings/harness-qchat.js";
+import { appCommands, commandShown, commandTitle, IDLE_CONTEXT } from "../dist/renderer/commands/app-commands.js";
 import { ListModel } from "../dist/renderer/load.js";
 import { QueueRail } from "../dist/renderer/queue/QueueRail.js";
 import { FakeBridge, PROJECT, taskView } from "./fake-bridge.mjs";
 import { MemoryStore, settle } from "./workbench-fakes.mjs";
 import { AppShell } from "../dist/renderer/shell/AppShell.js";
 import { parseViewPrefs, viewPrefs, ViewPrefsStore } from "../dist/renderer/shell/view-prefs.js";
+import { checkControl } from "./ui-markup.mjs";
 import { THIS_HOST } from "@kairos/domain/host";
 
 const message = (id, role, text, extra = {}) => ({ message_id: id, role, text, at: "2026-12-05T10:00:00.000Z", ...extra });
@@ -69,6 +74,8 @@ function scripted(answers) {
 
 // ------------------------------------------------------------------ model
 
+const tokensCss = readFileSync(new URL("../src/renderer/theme/tokens.css", import.meta.url), "utf8");
+
 test("a qchat.get body parses; unreadable messages and tabs drop, and a missing field rejects it", () => {
   const body = stateBody({ tabs: [tab("main", "Chat 1"), { tab_id: 3 }], auto_clear_minutes: 0 }, { messages: [message("m1", "user", "hi"), { role: "agent" }, message("m2", "agent", "ok", { failed: true })], total: 2 });
   const state = parseQChatState(body);
@@ -100,11 +107,11 @@ test("Show earlier pages merge with newer windows of the same conversation; anot
 });
 
 test("an older kairosd or app stops with a note; a lost connection retries; E_BUSY names Stop", () => {
-  assert.deepEqual(qchatNote(coded("E_UNKNOWN_TYPE")), { text: "This kairosd has no QChat. Update Kairos to use QChat.", stop: true });
+  assert.deepEqual(qchatNote(coded("E_UNKNOWN_TYPE")), { text: "Queue chat needs the updated Kairos service.", stop: true });
   assert.equal(qchatNote(coded("E_IPC_DENIED")).stop, true);
   assert.match(qchatNote(coded("E_ROLE_FORBIDDEN")).text, new RegExp(String.raw`only in the Kairos app on the ${THIS_HOST}`));
   assert.equal(qchatNote(new Error("socket closed")).stop, false);
-  assert.equal(qchatCommandError(coded("E_BUSY")), "QChat is still answering in this conversation. Wait, or press Stop.");
+  assert.equal(qchatCommandError(coded("E_BUSY")), "Queue chat is still answering in this conversation. Wait, or press Stop.");
   assert.equal(qchatCommandError(coded("E_NOT_FOUND", "No task KAI-9")), "No task KAI-9");
 });
 
@@ -160,7 +167,7 @@ test("a kairosd without QChat shows the note and never asks again; a lost connec
   const feed = new QChatFeed(old.call, { kind: "central" }, { timers });
   feed.subscribe(() => {});
   await settle();
-  assert.equal(feed.getSnapshot().note, "This kairosd has no QChat. Update Kairos to use QChat.");
+  assert.equal(feed.getSnapshot().note, "Queue chat needs the updated Kairos service.");
   assert.equal(feed.getSnapshot().unavailable, true);
   assert.equal(old.calls.length, 1);
   assert.equal(timers.pending.size, 0);
@@ -192,7 +199,7 @@ test("commands name the shown conversation; the central chat sends the shown pro
   assert.deepEqual(calls.find((c) => c.type === "qchat.send").body, { command_id: "cmd-1", conversation: "tab:main", text: "Reorder KAI-3 first", project_id: "p1" });
   assert.equal(feed.getSnapshot().state.conversation.responding, true);
   assert.equal(await feed.send("again"), false);
-  assert.equal(feed.getSnapshot().error, "QChat is still answering in this conversation. Wait, or press Stop.");
+  assert.equal(feed.getSnapshot().error, "Queue chat is still answering in this conversation. Wait, or press Stop.");
   feed.dismissError();
   assert.equal(feed.getSnapshot().error, null);
   assert.equal(await feed.send("   "), false);
@@ -220,16 +227,25 @@ const render = (props) => renderToStaticMarkup(createElement(QChatPanelView, { a
 
 test("the central chat shows FQ's tabs, settings bar, scope, empty text, and composer", () => {
   const html = render({ view: viewOf(stateBody({ tabs: [tab("main", "Chat 1"), tab("t2", "Fix order", { responding: true })] })), target: { kind: "central" } });
-  assert.match(html, /aria-selected="true"[^>]*>(?:<span[^>]*><\/span>)?<span class="qchat-tab-title">Chat 1</);
+  assert.match(html, /aria-selected="true"[^>]*><span class="qchat-tab-title">Chat 1</);
+  assert.match(html, /title="Working: runs until finished" aria-label="Fix order, working"[^>]*><span data-slot="spinner"[^>]*aria-hidden="true"><\/span><span class="qchat-tab-title">Fix order</, "a running tab spins with the ui Spinner, and says so in its name");
+  assert.doesNotMatch(html, /role="status" aria-label="Working"/, "no live region inside a tab");
   assert.match(html, /title="Working: runs until finished"/);
   assert.match(html, /aria-label="Close Chat 1"/, "× shows with more than one tab");
   assert.match(html, /aria-label="New chat tab"/);
+  // Radix Tabs: one tab stop and arrow keys. Every tab shows in the one transcript, which each controls;
+  // the close and add buttons sit beside the tabs, never inside one.
+  const transcriptId = /class="qchat-transcript" id="([^"]+)"/.exec(html)?.[1];
+  assert.ok(transcriptId !== undefined);
+  assert.equal((html.match(new RegExp(`role="tab"[^>]*aria-controls="${transcriptId}"`, "g")) ?? []).length, 2);
+  assert.doesNotMatch(html, /role="tab"[^>]*>(?:(?!<\/button>).)*<button/s, "no button inside a tab");
+  assert.match(html, /<\/div><button[^>]*aria-label="New chat tab"/, "the add button follows the tab list");
   assert.match(html, /aria-label="App assistant agent: Claude"/);
   // KAI-184: an unset model shows the concrete one it runs; there is no "Default" anywhere.
   assert.match(html, /aria-label="App assistant model: Sonnet 5"[^>]*title="The model the next message runs on"[^>]*><span class="qchat-menu-text">Sonnet 5</);
   assert.match(html, /aria-label="App assistant effort: low"[^>]*><span class="qchat-menu-text">low</);
   assert.doesNotMatch(html, /Default ·|Provider default/);
-  assert.match(html, />Clear Chat</);
+  assert.match(html, /title="Erase this conversation and start a fresh session"[^>]*><span class="ui-button-label">Clear</);
   assert.match(html, /All projects · Active: Kairos/);
   assert.match(html, new RegExp(QCHAT_EMPTY_CENTRAL));
   assert.match(html, /placeholder="Ask about Kairos, settings, tasks, or documents"/);
@@ -245,12 +261,13 @@ test("messages show ASSISTANT or ORCHESTRATOR and YOU with a copy button, markdo
     messages: [message("m1", "user", "Plan **this**"), message("m2", "agent", "Could not run codex.", { failed: true })],
   });
   const html = render({ view: viewOf(body), target: { kind: "task", key: "KAI-7" } });
-  assert.match(html, />YOU</);
-  assert.match(html, />ORCHESTRATOR</);
-  assert.doesNotMatch(html, /QCHAT</);
+  assert.match(html, /class="qchat-msg-label">You</);
+  assert.match(html, /class="qchat-msg-label">Orchestrator</);
+  assert.doesNotMatch(html, /QCHAT<|>YOU<|>ORCHESTRATOR</, "author labels are sentence case, not all caps");
   assert.match(html, /<strong>this<\/strong>/);
   assert.equal(html.match(/aria-label="Copy message"/g).length, 2);
   assert.match(html, /class="qchat-msg agent failed"/);
+  assert.match(html, /data-tone="danger"[^>]*><span class="ui-dot" aria-hidden="true"><\/span>Failed</, "a failed reply carries a danger badge");
   assert.match(html, /Codex is working\. It runs until finished; Stop ends it\./);
   assert.match(html, /aria-label="Stop"/);
   assert.match(html, /Show earlier \(10\)/);
@@ -263,15 +280,18 @@ test("messages show ASSISTANT or ORCHESTRATOR and YOU with a copy button, markdo
 });
 
 test("a note, an error, and the confirmations use FQ's words", () => {
-  const html = render({ view: { ...INITIAL_QCHAT, note: "This kairosd has no QChat. Update Kairos to use QChat.", unavailable: true }, target: { kind: "central" } });
-  assert.match(html, /class="qchat-note bad"[^>]*>This kairosd has no QChat/);
-  assert.doesNotMatch(html, /Loading QChat/);
-  const failed = render({ view: viewOf(stateBody(), { error: "QChat is still answering in this conversation. Wait, or press Stop." }), target: { kind: "central" } });
-  assert.match(failed, /role="alert">QChat is still answering.*Dismiss/);
+  const html = render({ view: { ...INITIAL_QCHAT, note: "Queue chat needs the updated Kairos service.", unavailable: true }, target: { kind: "central" } });
+  assert.match(html, /class="qchat-note bad"[^>]*>Queue chat needs the updated Kairos service/);
+  assert.doesNotMatch(html, /Loading Queue chat/);
+  const failed = render({ view: viewOf(stateBody(), { error: "Queue chat is still answering in this conversation. Wait, or press Stop." }), target: { kind: "central" } });
+  assert.match(failed, /role="alert">Queue chat is still answering.*Dismiss/);
   assert.equal(closeNeedsConfirmation({ has_user_message: false, responding: false }), false);
   assert.equal(closeNeedsConfirmation({ has_user_message: true, responding: false }), true);
   assert.equal(closeNeedsConfirmation({ has_user_message: false, responding: true }), true);
   assert.match(clearMessage("codex"), /next message starts a fresh Codex session/);
+  // The confirmations are dialogs (portals); their words come from confirmCopy.
+  assert.deepEqual(confirmCopy({ kind: "close", tab: { tab_id: "t2", title: "Fix order" } }, "claude"), { title: "Close Fix order?", message: CLOSE_TAB_MESSAGE, action: "Close chat" });
+  assert.deepEqual(confirmCopy({ kind: "clear" }, "codex"), { title: "Clear this conversation?", message: clearMessage("codex"), action: "Clear conversation" });
   assert.equal(scopeCaption(null), "All projects");
 });
 
@@ -297,8 +317,8 @@ test("the side panel has FQ's header and asks nothing until it mounts", () => {
   assert.match(html, /aria-label="Close Queue chat side panel"/);
   assert.doesNotMatch(html, /qchat-grip/, "nothing to drag to");
   const docked = renderToStaticMarkup(createElement(QChatSidePanel, { bridge, projectId: "p1", projectName: "Kairos", onClose() {}, dock: { onDrag() {}, onDock() {} } }));
-  assert.match(docked, /class="qchat-side-head qchat-draggable"><span class="qchat-grip" title="Drag to dock QChat on the left"/);
-  assert.match(html, /Loading QChat…/);
+  assert.match(docked, /class="qchat-side-head qchat-draggable"><span class="qchat-grip" title="Drag to dock Queue chat on the left"/);
+  assert.match(html, /Loading Queue chat…/);
   assert.equal(bridge.calls.length, 0);
 });
 
@@ -318,25 +338,22 @@ async function loadedRail(extra) {
 const onSide = (t, side) => { viewPrefs.update({ qchatSide: side }); t.after(() => viewPrefs.update({ qchatSide: "left" })); };
 const dock = { onDrag() {}, onDock() {} };
 
-test("the rail's tabs read Focus N | Completed | QChat, with no side-panel or collapse button", async () => {
+test("Queue chat has no button in the rail: its entry is in the List options menu", async () => {
   const html = await loadedRail({ qchatOpen: false, onQChatOpen() {} });
-  assert.match(html, />Focus 1<.*>Completed<.*role="tab" aria-selected="false" class="" title="Queue chat: ask about order or request task changes">QChat</s);
-  assert.doesNotMatch(html, /fq-qchat-side|fq-tab-collapse|Collapse queue|beside the task queue/);
-  assert.doesNotMatch(await loadedRail({}), />QChat</, "no tab when nothing can open the chat");
+  assert.doesNotMatch(html, />QChat<|fq-qchat-side|fq-tab-collapse|Collapse queue|beside the task queue/);
 });
 
-test("KAI-231: on the left an open QChat covers the queue; on the right the queue stays and its tab is lit", async (t) => {
+test("KAI-231: on the left an open Queue chat covers the queue; on the right the queue stays and the chat is not in the rail", async (t) => {
   const open = { qchatOpen: true, onQChatOpen() {}, qchatDock: dock };
   const left = await loadedRail(open);
   assert.match(left, /aria-label="Back to the task queue"/);
-  assert.match(left, /class="qchat-grip" title="Drag to dock QChat on the right"/);
-  assert.match(left, /Loading QChat…/);
+  assert.match(left, /class="qchat-grip" title="Drag to dock Queue chat on the right"/);
+  assert.match(left, /Loading Queue chat…/);
   assert.doesNotMatch(left, /data-task-id|fq-qchat-side|Collapse queue/);
   onSide(t, "right");
   const right = await loadedRail(open);
   assert.match(right, /data-task-id=/);
-  assert.match(right, /role="tab" aria-selected="true" class="on" title="Queue chat:[^"]*">QChat</);
-  assert.doesNotMatch(right, /Loading QChat…|Back to the task queue/, "the chat itself is in the side panel");
+  assert.doesNotMatch(right, /Loading Queue chat…|Back to the task queue/, "the chat itself is in the side panel");
 });
 
 test("KAI-231: qchatSide defaults to left, persists, and drops anything else", () => {
@@ -381,32 +398,33 @@ test("KAI-231: dragging a QChat header past the middle docks it on the other sid
 test("KAI-231: the shell shows where a dragged QChat can land", () => {
   const shell = (qchatDrag) => renderToStaticMarkup(createElement(AppShell, { sidebar: "s", content: "c", qchatDrag }));
   assert.doesNotMatch(shell(null), /qchat-dock-zone/);
-  assert.match(shell({ to: "right", over: false }), /class="qchat-dock-zone right"[^>]*><span>Drag here to dock QChat on the right</);
-  assert.match(shell({ to: "left", over: true }), /class="qchat-dock-zone left over"[^>]*><span>Release to dock QChat on the left</);
+  assert.match(shell({ to: "right", over: false }), /class="qchat-dock-zone right"[^>]*><span>Drag here to dock Queue chat on the right</);
+  assert.match(shell({ to: "left", over: true }), /class="qchat-dock-zone left over"[^>]*><span>Release to dock Queue chat on the left</);
 });
 
-test("KAI-231: the QChat position setting follows the preference", (t) => {
-  const html = () => renderToStaticMarkup(createElement(QChatOrchestratorSection, { ctx: { settings: {}, disabled: false, change() {} } }));
-  assert.match(html(), /aria-label="QChat position"><button[^>]*aria-checked="true"[^>]*>Left \(over queue\)<\/button><button[^>]*aria-checked="false"[^>]*>Right \(side panel\)</);
+test("KAI-231: the Queue chat position setting follows the preference", (t) => {
+  const html = () => renderToStaticMarkup(createElement(QChatPositionSection));
+  assert.match(html(), /<h3>Queue chat<\/h3><span data-slot="badge"[^>]*>Experimental<\/span>/);
+  assert.match(html(), /aria-label="Queue chat position"[^>]*><button[^>]*aria-checked="true"[^>]*><span class="ui-segmented-label">Left \(over queue\)<\/span><\/button><button[^>]*aria-checked="false"[^>]*><span class="ui-segmented-label">Right \(side panel\)</);
   onSide(t, "right");
-  assert.match(html(), /aria-label="QChat position"><button[^>]*aria-checked="false"[^>]*>Left \(over queue\)<\/button><button[^>]*aria-checked="true"[^>]*>Right \(side panel\)</);
+  assert.match(html(), /aria-label="Queue chat position"[^>]*><button[^>]*aria-checked="false"[^>]*><span class="ui-segmented-label">Left \(over queue\)<\/span><\/button><button[^>]*aria-checked="true"[^>]*><span class="ui-segmented-label">Right \(side panel\)</);
 });
 
-test("Settings › Harness › QChat App assistant: provider, model, effort, and auto-clear in FQ's words", () => {
+test("Settings › Automation › App assistant: provider, model, effort, and auto-clear", () => {
   const ctx = (settings) => ({ settings, disabled: false, change() {} });
   const html = renderToStaticMarkup(createElement(QChatAgentSection, { ctx: ctx({ "qchat.provider": "claude", "qchat.model": null, "qchat.effort": null, "qchat.auto_clear_minutes": 120 }) }));
-  assert.match(html, /<h3>QChat App assistant<\/h3>/);
-  assert.match(html, /Answers in the App assistant&#x27;s tabs about Kairos/);
-  assert.match(html, /aria-label="QChat agent model"[^>]*>(?:(?!<\/select>).)*<option value="claude-sonnet-5" selected="">Sonnet 5<\/option>/s);
+  assert.match(html, /<h3>App assistant<\/h3>/);
+  assert.match(html, /Answers questions about Kairos, your tasks, and your documents in Queue chat/);
+  assert.match(html, /aria-label="App assistant model"[^>]*>(?:(?!<\/select>).)*<option value="claude-sonnet-5" selected="">Sonnet 5<\/option>/s);
   assert.doesNotMatch(html, /<option value="">|Default ·|Provider default/, "no blank Default choice (KAI-184)");
   assert.match(html, /aria-label="Auto-clear after"[^>]*value="2"/);
   assert.match(html, /aria-label="Auto-clear unit"[^>]*>(?:(?!<\/select>).)*<option value="hours" selected="">Hours/s);
-  assert.match(html, /A QChat tab with no new message for 2 hours is cleared/);
+  assert.match(html, /An App assistant tab with no new message for 2 hours is cleared/);
   const never = renderToStaticMarkup(createElement(QChatAgentSection, { ctx: ctx({ "qchat.provider": "codex" }) }));
-  assert.match(never, /QChat tabs keep their history until you clear them\./);
+  assert.match(never, /App assistant tabs keep their history until you clear them\./);
   assert.doesNotMatch(never, /Auto-clear after/);
-  assert.match(never, /aria-label="QChat agent model"[^>]*>(?:(?!<\/select>).)*<option value="gpt-6-luna" selected="">GPT-6 Luna<\/option>/s, "Codex runs a concrete model, not its CLI default");
-  assert.match(never, /aria-label="QChat agent effort"[^>]*>(?:(?!<\/select>).)*<option value="low" selected="">low<\/option>/s);
+  assert.match(never, /aria-label="App assistant model"[^>]*>(?:(?!<\/select>).)*<option value="gpt-6-luna" selected="">GPT-6 Luna<\/option>/s, "Codex runs a concrete model, not its CLI default");
+  assert.match(never, /aria-label="App assistant effort"[^>]*>(?:(?!<\/select>).)*<option value="low" selected="">low<\/option>/s);
   assert.equal(autoClearCaption({ unit: "days", amount: 1 }).includes("1 day is cleared"), true);
 });
 
@@ -416,6 +434,11 @@ test("the palette's Queue chat command names the way it goes", () => {
   const spec = appCommands({ ...base, toggleQChat: () => { toggled += 1; } }).find((s) => s.id === "qchat.toggle");
   assert.equal(commandTitle(spec, IDLE_CONTEXT), "Open Queue chat");
   assert.equal(commandTitle(spec, { ...IDLE_CONTEXT, qchatSideOpen: true }), "Close Queue chat");
+  // KAI-231: Queue chat is experimental: its command is off and unlisted until Experimental is on.
+  assert.equal(spec.enabled(IDLE_CONTEXT), false);
+  assert.equal(commandShown(spec, IDLE_CONTEXT), false);
+  assert.equal(spec.enabled({ ...IDLE_CONTEXT, experimental: true }), true);
+  assert.equal(commandShown(spec, { ...IDLE_CONTEXT, experimental: true }), true);
   spec.run(IDLE_CONTEXT);
   assert.equal(toggled, 1);
   assert.equal(appCommands(base).some((s) => s.id === "qchat.toggle"), false);
@@ -445,17 +468,18 @@ test("the Orchestrator wears its own color and shows its switch, watch status, t
   const opened = [];
   const html = render({ view: viewOf(body), target: { kind: "central" }, onOpenAgent: (id) => opened.push(id) });
   assert.match(html, /class="qchat central orchestrator"/);
-  assert.match(html, /<style>[^<]*\.qchat\.orchestrator \{ --fq-accent: #30d158;/, "its color scopes the accent tokens to the panel");
-  assert.match(html, /role="tablist" aria-label="QChat mode"/);
-  assert.match(html, /aria-selected="true" class="qchat-mode orchestrator on"/);
-  assert.match(html, /aria-label="1 need you">1</);
-  assert.doesNotMatch(html, /class="qchat-tabs"/, "the Orchestrator is one conversation: no tab strip");
-  assert.match(html, /aria-label="Watch agents" checked=""/);
-  assert.match(html, /<span>Watch agents<\/span><\/label><span class="qchat-experimental">Experimental<\/span>/);
+  assert.match(html, /<style>[^<]*\.qchat\.orchestrator \{ --color-accent: #30d158;/, "its color scopes the accent tokens to the panel");
+  assert.match(html, /data-slot="segmented-control"[^>]*aria-label="Queue chat mode"/);
+  assert.match(html, /aria-checked="true"[^>]*><span class="qchat-mode orchestrator"><span class="qchat-mode-label">Orchestrator<\/span><span data-slot="badge" data-tone="warning"[^>]*><span aria-hidden="true">1<\/span><span data-slot="visually-hidden" class="ui-visually-hidden">1 need you<\/span><\/span>/, "the count reads as 1 need you; the shown mode's live turn is in the transcript, so its item has no spinner");
+  assert.match(html, /aria-checked="false"[^>]*><span class="qchat-mode assistant"><span class="qchat-mode-label">App assistant<\/span><\/span>/);
+  assert.doesNotMatch(html, /qchat-tabs|role="tablist"/, "the Orchestrator is one conversation: no tab strip");
+  assert.equal(checkControl(html, "Watch agents")?.checked, true);
+  assert.doesNotMatch(html, /Experimental/, "Queue chat sits behind Settings › Experimental already; the panel carries no badge");
+  assert.doesNotMatch(html, /class="qchat-orch-bar" title=/, "the bar carries no tooltip; Settings explains Watch agents");
   assert.match(html, /Watching 3 tasks · 1 stopped agent queued/);
   // KAI-165: no card region above the transcript; the reply's own line carries Open agent and, while the escalation is open, Dismiss.
   assert.doesNotMatch(html, /qchat-needs-card|role="region"/);
-  assert.match(html, /<ul class="qchat-needs-lines" aria-label="Needs you"><li class="qchat-needs-line decision open"><div class="qchat-needs-head"><span class="qchat-needs-tag">Needs you<\/span><span class="qchat-needs-caption">KAI-7 · Decision<\/span>.*>Open agent<\/button><button type="button" class="qchat-needs-dismiss" aria-label="Dismiss".*<div class="qchat-needs-text">Pick the storage engine\.<\/div>/s);
+  assert.match(html, /<ul class="qchat-needs-lines" aria-label="Needs you"><li class="qchat-needs-line decision open"><div class="qchat-needs-head"><span class="qchat-needs-tag">Needs you<\/span><span class="qchat-needs-caption">KAI-7 · Decision<\/span>.*>Open agent<\/span><\/button><button data-slot="icon-button"[^>]*aria-label="Dismiss".*<div class="qchat-needs-text">Pick the storage engine\.<\/div>/s);
   const settled = render({ view: viewOf(orchestratorBody({ escalations: [] }, { messages: [message("a1", "agent", "done", { needs_you: [{ task_key: "KAI-7", agent_id: AGENT, reason: "decision", text: "Pick the storage engine." }] })] })), target: { kind: "central" }, onOpenAgent() {} });
   assert.match(settled, /class="qchat-needs-line decision"/, "a line whose escalation closed keeps its text");
   assert.doesNotMatch(settled, /aria-label="Dismiss"/, "and loses Dismiss");
@@ -463,7 +487,7 @@ test("the Orchestrator wears its own color and shows its switch, watch status, t
   assert.match(html, /aria-label="Orchestrator agent: Claude"/);
   assert.match(html, /aria-label="Orchestrator model: Opus 5\.5"[^>]*><span class="qchat-menu-text">Opus 5\.5</);
   assert.match(html, /aria-label="Orchestrator effort: medium"[^>]*><span class="qchat-menu-text">medium</);
-  assert.match(html, />KAIROS WATCH</);
+  assert.match(html, /class="qchat-msg-label">Kairos watch</);
   assert.match(html, /class="qchat-needs-lines"/);
   assert.match(html, /class="qchat-live-headline">Running kairos session list --task KAI-7</);
   assert.match(html, /class="qchat-analyzing-chip"[^>]*>KAI-7 · Claude agent &quot;Builder&quot; · asked a question</);
@@ -486,17 +510,19 @@ test("KAI-227: the panel names the project its Orchestrator covers; All shows ev
   const kairos = render({ ...props, view: viewOf(orchestratorBody({ projects: rows }, { conversation: "project:p1", messages: [
     message("u1", "user", "What is blocked?", { from: { project_id: null, name: "All" } }), message("a1", "agent", "Nothing."), message("u2", "user", "Thanks")] })) });
   assert.match(kairos, /Kairos only: its tasks, agents, and documents/);
-  assert.match(kairos, />All projects<\/button>/);
-  assert.match(kairos, />ALL ORCHESTRATOR</, "a request from All never reads as the user's");
-  assert.match(kairos, />KAIROS ORCHESTRATOR</);
-  assert.match(kairos, />YOU</);
+  assert.match(kairos, /data-variant="link"[^>]*class="ui-button ui-button-link [^"]*fq-link"[^>]*><span class="ui-button-label">All projects<\/span><\/button>/);
+  assert.match(kairos, />All Orchestrator</, "a request from All never reads as the user's");
+  assert.match(kairos, />Kairos Orchestrator</);
+  assert.match(kairos, />You</);
   assert.doesNotMatch(kairos, /qchat-projects|ECC/, "nothing of another project");
   assert.match(render({ ...props, view: viewOf(orchestratorBody({}, { conversation: "project:p1" })) }), new RegExp(QCHAT_EMPTY_ORCHESTRATOR.slice(0, 45)));
 
   const all = render({ ...props, target: { kind: "central" }, projectId: null, projectName: null, view: viewOf(orchestratorBody({ projects: rows }, { messages: [message("w1", "watch", "The bot waits.", { from: { project_id: "p2", name: "ECC" } })] })) });
   assert.ok(all.includes(orchestratorCaption(null).replace("'", "&#x27;")));
-  assert.match(all, /aria-label="Project Orchestrators"><button type="button" class="qchat-project" title="Open the Kairos Orchestrator"><span class="qchat-project-name">Kairos<\/span><\/button><button[^>]*title="Open the ECC Orchestrator"><span class="qchat-project-name">ECC<\/span><span class="qchat-spinner" aria-label="Working"><\/span><span class="qchat-mode-badge" aria-label="2 need you">2</);
-  assert.match(all, />ECC ORCHESTRATOR</);
+  assert.match(all, /aria-label="Project Orchestrators"><button data-slot="button"[^>]*class="[^"]*qchat-project" title="Open the Kairos Orchestrator"><span class="ui-button-label">Kairos<\/span><\/button><button[^>]*title="Open the ECC Orchestrator"><span class="ui-button-label">ECC<\/span><span data-slot="spinner"[^>]*aria-hidden="true"><\/span><span data-slot="visually-hidden" class="ui-visually-hidden">, working<\/span><span data-slot="badge" data-tone="warning"[^>]*><span aria-hidden="true">2<\/span><span data-slot="visually-hidden" class="ui-visually-hidden">2 need you<\/span>/);
+  assert.match(all, />ECC Orchestrator</);
+  assert.equal(messageAuthor({ role: "watch" }, "Orchestrator"), "Kairos watch");
+  assert.equal(messageAuthor({ role: "agent", from: { project_id: "p2", name: "ECC" } }, "Orchestrator"), "ECC Orchestrator");
 
   // A kairosd from before KAI-227 still answers with its one chat: the panel says All, not Kairos.
   const older = render({ ...props, view: viewOf(orchestratorBody()) });
@@ -523,8 +549,11 @@ test("the App assistant shows only its own tabs under the mode switch; a task ch
   const assistant = { ...body, mode: "assistant", active_tab_id: "main", conversation: { ...body.conversation, conversation: "tab:main", mode: "assistant" } };
   const html = render({ view: viewOf(assistant), target: { kind: "central" } });
   assert.match(html, /class="qchat central assistant"/);
-  assert.match(html, /aria-selected="true" class="qchat-mode assistant on"/);
-  assert.match(html, /class="qchat-tabs"/);
+  assert.match(html, /aria-checked="true"[^>]*><span class="qchat-mode assistant"><span class="qchat-mode-label">App assistant</);
+  const working = orchestratorBody({}, { responding: true });
+  const workingHtml = render({ view: viewOf({ ...working, mode: "assistant", active_tab_id: "main", conversation: { ...working.conversation, conversation: "tab:main", mode: "assistant" } }), target: { kind: "central" } });
+  assert.match(workingHtml, /aria-checked="false"[^>]*><span class="qchat-mode orchestrator"><span class="qchat-mode-label">Orchestrator<\/span><span data-slot="spinner"/, "a working Orchestrator shows its spinner while the App assistant is shown");
+  assert.match(html, /class="ui-tabs qchat-tabs"/);
   assert.doesNotMatch(html, /class="qchat-tab-title">Orchestrator</, "the orchestrator tab is the mode, not a tab");
   assert.doesNotMatch(html, /qchat-needs-line|Watch agents|<style>/);
   const task = orchestratorBody({ escalations: [escalation("esc-1"), escalation("esc-2", { task_key: "KAI-9", text: "Other task." })] }, { conversation: "task:KAI-9" });
@@ -552,7 +581,25 @@ test("an older kairosd's state still parses: no orchestrator block, modes from t
   assert.equal(needsYouCaption({ task_key: null, reason: "failure" }), "Failure");
   assert.equal(analyzingText({ task_key: "KAI-1", label: "Codex agent", reason: "provider_error" }), "KAI-1 · Codex agent · stopped on a provider error");
   assert.equal(watchStatus({ watch: true, paused: "8 watch turns ran in the last hour", watching: 2, pending: 0 }), "8 watch turns ran in the last hour");
-  assert.match(orchestratorCss("#30d158"), /@media \(prefers-color-scheme: light\) \{ :root:not\(\[data-theme="dark"\]\) \.qchat\.orchestrator \{ --fq-accent: #30d158;/);
+  assert.match(orchestratorCss("#30d158", DEFAULT_BACKGROUND), /@media \(prefers-color-scheme: light\) \{ :root:root:not\(\[data-theme="dark"\]\) \.qchat\.orchestrator \{ --color-accent: #[0-9a-f]{6};/);
+  // tokens.css declares the rings again on the panel (data-accent-scope), so they take its color.
+  assert.match(tokensCss, /:root, \[data-accent-scope\] \{[^}]*--focus-ring: 0 0 0 2px var\(--color-bg\), 0 0 0 4px var\(--color-focus\);/);
+});
+
+test("KAI-154: every orchestrator color reads on every background's window, panel, cards, and menus, and so does its button label", () => {
+  const backgrounds = [DEFAULT_BACKGROUND, ...BACKGROUND_PRESETS.map((p) => ({ preset: p.id, custom: { dark: null, light: null } }))];
+  for (const background of backgrounds) {
+    for (const { label, color } of [...ORCHESTRATOR_SWATCHES, { label: "custom pale", color: "#fff6c2" }, { label: "custom dark", color: "#1a1440" }]) {
+      for (const mode of ["dark", "light"]) {
+        const t = orchestratorTokens(color, mode, background);
+        const where = `${label} ${mode} on ${background.preset}`;
+        for (const ground of groundsOf(background, mode)) assert.ok(apca(t["accent-text"], ground) >= TEXT_LC, `${where}: ${t["accent-text"]} on ${ground}`);
+        assert.ok(apca(t["on-accent"], t.accent) >= TEXT_LC, `${where}: button text`);
+      }
+    }
+  }
+  // A color that already reads keeps itself as the text color.
+  assert.equal(orchestratorTokens("#40c8e0", "dark", DEFAULT_BACKGROUND)["accent-text"], "#40c8e0");
 });
 
 test("the feed dismisses a card with qchat.clear and its settings save wakes the banner notifier", async () => {
@@ -569,25 +616,42 @@ test("the feed dismisses a card with qchat.clear and its settings save wakes the
   assert.equal(woke, 1);
 });
 
-test("Settings › Harness › QChat Orchestrator: its model, permissions (bypass by default), Watch agents, Quiet, and color", () => {
+test("Settings › Automation › Orchestrator: its model, permissions (bypass by default), Watch agents, Quiet, and color", () => {
   const changes = [];
   const ctx = { settings: { "qchat.orchestrator.provider": "claude", "qchat.orchestrator.model": null, "qchat.orchestrator.watch": true, "qchat.orchestrator.color": "#30d158" }, disabled: false, change: (patch) => changes.push(patch) };
   const html = renderToStaticMarkup(createElement(QChatOrchestratorSection, { ctx }));
-  assert.match(html, /<h3>QChat Orchestrator<\/h3>/);
+  assert.match(html, /<h3>Orchestrator<\/h3>/);
   // KAI-165: the permission row, in the provider's own modes, bypass unless set.
   assert.match(html, /aria-label="Orchestrator permissions"[^>]*>(?:(?!<\/select>).)*<option value="bypass" selected="">Dangerously skip permissions \(default\)<\/option>/s);
-  assert.match(html, /Full access by default/);
+  assert.equal((html.match(/Dangerously skip permissions|--dangerously-skip-permissions/g) ?? []).length, 2, "the option and its one help line; no second caption");
   assert.equal(orchestratorPermission({ "qchat.orchestrator.permission": "auto" }, "claude"), "auto");
   assert.equal(orchestratorPermission({ "qchat.orchestrator.permission": "acceptEdits" }, "codex"), "bypass", "a mode the provider lacks reads as the default");
   assert.equal(orchestratorPermission({}, "codex"), "bypass");
   const codex = renderToStaticMarkup(createElement(QChatOrchestratorSection, { ctx: { ...ctx, settings: { "qchat.orchestrator.provider": "codex", "qchat.orchestrator.permission": "ask" } } }));
   assert.match(codex, /<option value="ask" selected="">Ask when needed \(sandboxed\)<\/option>/);
-  assert.match(html, /aria-label="Orchestrator agent model"[^>]*>(?:(?!<\/select>).)*<option value="claude-opus-5-5" selected="">Opus 5\.5<\/option>/s);
-  assert.match(html, /aria-label="Orchestrator agent effort"[^>]*>(?:(?!<\/select>).)*<option value="medium" selected="">medium<\/option>/s);
-  assert.match(html, /aria-label="Watch agents" checked=""/);
-  assert.match(html, /aria-label="Quiet while it watches" checked=""/, "Quiet defaults on");
-  assert.match(html, /<span>Watch agents<\/span><span class="settings-badge">Experimental<\/span>/);
-  assert.match(html, /aria-checked="true" aria-label="Green"/);
+  assert.match(html, /aria-label="Orchestrator model"[^>]*>(?:(?!<\/select>).)*<option value="claude-opus-5-5" selected="">Opus 5\.5<\/option>/s);
+  assert.match(html, /aria-label="Orchestrator effort"[^>]*>(?:(?!<\/select>).)*<option value="medium" selected="">medium<\/option>/s);
+  const watch = checkControl(html, "Watch agents");
+  assert.equal(watch?.checked, true);
+  assert.equal(watch.ariaLabel, undefined, "named by its visible label and badge, not an aria-label");
+  assert.ok(watch.description !== undefined, "its help line is its description");
+  assert.equal(checkControl(html, "Quiet while it watches")?.checked, true, "Quiet defaults on");
+  assert.doesNotMatch(html, /Experimental/, "the Queue chat section above carries the one Experimental badge");
+  // The swatches are one Radix radio group: arrow keys move and pick, and the group is one tab stop
+  // (Radix's roving tabindex, set once mounted). Custom stays its own color input beside the group.
+  assert.match(html, /role="radiogroup"[^>]*aria-orientation="horizontal"[^>]*data-slot="radio-group"[^>]*aria-label="Orchestrator color"/);
+  const swatch = /<button type="button" role="radio"[^>]*data-variant="swatch"/g;
+  assert.equal((html.match(swatch) ?? []).length, ORCHESTRATOR_SWATCHES.length, "each swatch is a ui RadioItem");
+  assert.match(html, /role="radio" aria-checked="true" data-state="checked" value="#30d158"[^>]*aria-label="Green"/);
+  assert.equal((html.match(/role="radio" aria-checked="true"[^>]*data-variant="swatch"/g) ?? []).length, 1, "one chosen swatch");
+  // The name comes first, so the swatches keep their place; Custom without its own color shows a picker icon,
+  // since a borderless swatch with no fill would not show at all.
+  assert.match(html, /<span class="hl-name">Green<\/span><div role="radiogroup"/);
+  assert.match(html, /<\/div><label class="hl-swatch hl-custom unset"[^>]*><svg[^>]*lucide-pipette[^>]*>.*?<\/svg><input type="color" aria-label="Custom orchestrator color"/);
+  const custom = renderToStaticMarkup(createElement(QChatOrchestratorSection, { ctx: { ...ctx, settings: { "qchat.orchestrator.color": "#123456" } } }));
+  assert.doesNotMatch(custom, /role="radio" aria-checked="true"[^>]*data-variant="swatch"/, "a custom color checks no swatch");
+  assert.match(custom, /class="hl-swatch hl-custom on" title="Custom: any color" style="background:#123456"/);
+  assert.match(custom, /<span class="hl-name">#123456<\/span>/);
   assert.match(html, /Orchestrator needs you/);
   assert.match(html, /Provider order/);
   // KAI-301: Antigravity and Kimi are selectable in QChat Orchestrator settings.

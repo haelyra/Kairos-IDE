@@ -2,8 +2,10 @@
 // holding the tasks whose agents work there, in sections by status; tasks with no agent come last.
 // Cards do not drag: an agent cannot move to another device.
 import type { QueueAgent, QueueTask } from "../api/tasks.js";
+import { plural } from "../format.js";
+import { TaskStatusGlyph } from "../queue/glyphs.js";
 import type { DeviceColumn } from "./model.js";
-import { DEVICE_ICONS, MapCard, StatusDot } from "./parts.js";
+import { DEVICE_ICONS, MapCard } from "./parts.js";
 
 export function DeviceBoard(props: {
   columns: DeviceColumn[];
@@ -21,9 +23,9 @@ export function DeviceBoard(props: {
         const Icon = DEVICE_ICONS[column.kind];
         return (
           <section key={column.id} className={`tm-column tm-device kind-${column.kind}${column.offline ? " offline" : ""}`}
-            aria-label={`${column.title}: ${column.count} task${column.count === 1 ? "" : "s"}`}>
+            aria-label={`${column.title}: ${plural(column.count, "task")}`}>
             <header className="tm-column-head">
-              <Icon />
+              <Icon size={14} aria-hidden />
               <div className="tm-device-name">
                 <span className="tm-column-title" title={column.title}>{column.title}</span>
                 {column.note !== "" ? <span className="tm-device-note" title={column.note}>{column.note}</span> : null}
@@ -34,7 +36,7 @@ export function DeviceBoard(props: {
               {column.count === 0 ? <div className="tm-empty">{props.filtered ? "No matching tasks" : "No tasks"}</div> : null}
               {column.groups.map((group) => (
                 <div key={group.status} className="tm-device-group" role="group" aria-label={`${group.title}: ${group.tasks.length}`}>
-                  <h3><StatusDot status={group.status} />{group.title} <span className="tm-count">{group.tasks.length}</span></h3>
+                  <h3><TaskStatusGlyph status={group.status} size={14} />{group.title} <span className="tm-count">{group.tasks.length}</span></h3>
                   {group.tasks.map((task) => {
                     const agents = column.agents.get(task.task_id) ?? [];
                     return (

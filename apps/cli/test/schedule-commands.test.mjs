@@ -350,7 +350,7 @@ test("agent message: a resume schedule that fires now for the agent's task, wait
   assert.equal(r.code, EXIT.ok, r.err);
   const [request] = sent(fake, "schedule.add");
   assert.deepEqual({ ...request.body.schedule }, {
-    action: "resume", task_id: TASK.task_id, agent_id: AGENT, title: "Message from QChat", prompt: "The plan says Postgres; continue with step 3.",
+    action: "resume", task_id: TASK.task_id, agent_id: AGENT, title: "Message from Queue chat", prompt: "The plan says Postgres; continue with step 3.",
     fire_at: iso(NOW), expires_at: iso(NOW + 45 * MIN),
   });
   assert.match(r.out, /schedule\.add done/);

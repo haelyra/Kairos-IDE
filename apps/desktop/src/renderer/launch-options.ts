@@ -1,4 +1,5 @@
 import type { KairosBridge } from "./bridge.js";
+import { readStored, readStoredJson, writeStored } from "./storage.js";
 import { COPILOT_MODEL_CHOICES } from "./copilot-models.js";
 import { ANTIGRAVITY_MODEL_CHOICES } from "./antigravity-models.js";
 import { OPENROUTER_MODEL_CHOICES } from "./openrouter-models.js";
@@ -92,11 +93,10 @@ const fieldKey = (provider: string) => `kairos.launch.${provider}`;
 /** The last value this device launched or relaunched the provider with (Launch and Relaunch share it). */
 export function rememberedField(provider: string): string {
   const fallback = provider === "generic" ? LAUNCH_DEFAULTS.generic : "";
-  try { return globalThis.localStorage?.getItem(fieldKey(provider)) ?? fallback; }
-  catch { return fallback; }
+  return readStored(fieldKey(provider)) ?? fallback;
 }
 export function rememberField(provider: string, value: string): void {
-  try { globalThis.localStorage?.setItem(fieldKey(provider), value); } catch { /* per-device convenience only */ }
+  writeStored(fieldKey(provider), value);
 }
 
 /** The field a provider needs: a command for generic, an absolute binary for every other adapter. */
@@ -203,22 +203,19 @@ const PROFILE_KEY = "kairos.launch.profile";
 
 export function rememberedProfileField(profile: LaunchProfile): string {
   const spec = LAUNCH_PROFILES[profile];
-  try { return globalThis.localStorage?.getItem(fieldKey(spec.storageKey)) ?? spec.defaultField; }
-  catch { return spec.defaultField; }
+  return readStored(fieldKey(spec.storageKey)) ?? spec.defaultField;
 }
 export function rememberProfileField(profile: LaunchProfile, value: string): void {
   rememberField(LAUNCH_PROFILES[profile].storageKey, value);
 }
 /** The provider the split button's main half launches: the last one used on this device, Codex first [MP]. */
 export function rememberedProfile(): LaunchProfile {
-  try {
-    const value = globalThis.localStorage?.getItem(PROFILE_KEY);
-    // A device that last launched Gemini starts at the provider that took its place.
-    return value === "gemini" ? "antigravity" : isLaunchProfile(value) ? value : "codex";
-  } catch { return "codex"; }
+  const value = readStored(PROFILE_KEY);
+  // A device that last launched Gemini starts at the provider that took its place.
+  return value === "gemini" ? "antigravity" : isLaunchProfile(value) ? value : "codex";
 }
 export function rememberProfile(profile: LaunchProfile): void {
-  try { globalThis.localStorage?.setItem(PROFILE_KEY, profile); } catch { /* per-device convenience only */ }
+  writeStored(PROFILE_KEY, profile);
 }
 /** provider and provider_options for one New Agent launch, or the message shown instead of sending. */
 export function profileLaunch(profile: LaunchProfile, field: string): { ok: true; provider: LaunchProvider; options: Record<string, unknown> } | { ok: false; message: string } {
@@ -402,16 +399,14 @@ export function rememberedChoices(profile: LaunchProfile): LaunchChoices {
   return validChoices(profile, savedChoices(profile));
 }
 function savedChoices(profile: LaunchProfile): Partial<LaunchChoices> {
-  try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(choicesKey(profile)) ?? "null") as Partial<LaunchChoices> | null;
-    // Permissions are never remembered: each launch starts at the Settings default, so one launch's
-    // "Dangerously skip permissions" never carries into the next.
-    return saved !== null && typeof saved === "object" ? { ...saved, permissions: "" } : {};
-  } catch { return {}; }
+  const saved = readStoredJson(choicesKey(profile)) as Partial<LaunchChoices> | null;
+  // Permissions are never remembered: each launch starts at the Settings default, so one launch's
+  // "Dangerously skip permissions" never carries into the next.
+  return saved !== null && typeof saved === "object" ? { ...saved, permissions: "" } : {};
 }
 export function rememberChoices(profile: LaunchProfile, choices: LaunchChoices): void {
   const { permissions: _notRemembered, ...kept } = choices;
-  try { globalThis.localStorage?.setItem(choicesKey(profile), JSON.stringify(kept)); } catch { /* per-device convenience only */ }
+  writeStored(choicesKey(profile), JSON.stringify(kept));
 }
 
 /** The CLI flags a profile's model and effort become (Kimi's effort is an environment variable, not a flag). */

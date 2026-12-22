@@ -107,7 +107,7 @@ const COLOR_VARS: Record<string, string> = {
   "#256": "var(--files-syn-property)",
   "#00c": "var(--files-syn-variable)",
   "#940": "var(--files-syn-comment)",
-  "#f00": "var(--fq-danger)",
+  "#f00": "var(--color-danger)",
 };
 
 export const fqHighlightStyle = HighlightStyle.define(

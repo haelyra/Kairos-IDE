@@ -16,8 +16,8 @@ const render = (records, onReviewJoin) => renderToStaticMarkup(createElement(Hos
 
 test("Review shows on a peer_join item when the rail has the hook, and nowhere else", () => {
   const review = async () => true;
-  assert.match(render([join], review), /class="fq-review-join"[^>]*>Review</);
-  assert.match(render([join], review), />Dismiss</, "Dismiss stays beside Review (KAI-333: a requested record clears on acknowledge)");
+  assert.match(render([join], review), /class="[^"]*fq-review-join"[^>]*><span class="ui-button-label">Review</);
+  assert.match(render([join], review), /<span class="ui-button-label">Dismiss</, "Dismiss stays beside Review (KAI-333: a requested record clears on acknowledge)");
   assert.doesNotMatch(render([join]), />Review</, "no hook, no Review");
   assert.doesNotMatch(render([unresponsive], review), />Review</, "other host records have no Review");
   assert.doesNotMatch(render([join, unresponsive], review), />Review</, "the banner acts on its newest record");
@@ -31,4 +31,15 @@ test("Review calls SyncStore.requestApproval with the item's attention_id; a joi
   assert.equal(await reviewJoin((id) => store.requestApproval(id), "01a26737-0000-7000-8000-00000000c009"), JOIN_GONE);
   assert.equal(await reviewJoin(async () => { throw new Error("Kairos is not responding"); }, JOIN_ID), "Kairos is not responding");
   assert.deepEqual(asked, [JOIN_ID, "01a26737-0000-7000-8000-00000000c009"]);
+});
+
+test("the banner says the newest host record as a sentence; the raw kind and reason stay in its tooltip", () => {
+  const unmanaged = { attention_id: "01a26737-0000-7000-8000-00000000c003", scope: "host", kind: "runtime_fault", reason: "unmanaged", host_session_id: "pty-9", summary: "A session on the PTY host has no kairosd record.", resolved_at: null, acknowledged_at: null };
+  const html = render([join, unmanaged]);
+  assert.match(html, /A terminal session that Kairos did not start is running \(session pty-9\)\. Kairos does not manage it\./, "named, with no command that does not exist");
+  assert.match(html, /title="runtime_fault · unmanaged · session pty-9: A session on the PTY host has no kairosd record\."/);
+  assert.match(html, /<span class="muted"> \(1 more\)<\/span><\/div><div class="ui-banner-actions">/, "the count follows the sentence; the actions sit apart");
+  assert.doesNotMatch(html, /host record|runtime_fault:/);
+  assert.match(render([join]), /Mac Mini asks to join/);
+  assert.doesNotMatch(render([join]), /more</);
 });

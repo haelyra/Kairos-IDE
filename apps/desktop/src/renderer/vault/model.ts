@@ -23,8 +23,6 @@ export const VAULT_MASK = "••••••••••••";
 export type VaultFilter = "all" | "secret" | "env";
 export const VAULT_FILTERS: readonly VaultFilter[] = ["all", "secret", "env"];
 export const VAULT_FILTER_LABELS: Record<VaultFilter, string> = { all: "All", secret: "Secrets", env: "Env Vars" };
-export const VAULT_KIND_PILLS: Record<VaultEntryKind, string> = { secret: "SECRET", env: "ENV" };
-
 export function vaultCounts(entries: readonly Pick<VaultEntryMeta, "kind">[]): Record<VaultFilter, number> {
   let secret = 0;
   for (const e of entries) if (e.kind === "secret") secret += 1;
@@ -52,12 +50,6 @@ export function revealSecondsLeft(until: number, now: number): number {
 /** The unlock screen's prompt for a protection mode. */
 export function unlockPrompt(protection: VaultProtectionMode): string {
   return protection === "system_password" ? "Enter your Mac login password" : "Enter vault password";
-}
-
-/** The status pill: Locked or Unlocked, and the protection mode's short name when it is not Standard. */
-export function vaultStatusPill(status: Pick<VaultStatus, "locked" | "protection">): { text: string; tone: "locked" | "unlocked"; badge: string | null } {
-  const badge = status.protection === "passphrase" ? "Password" : status.protection === "system_password" ? "Mac login" : null;
-  return { text: status.locked ? "Locked" : "Unlocked", tone: status.locked ? "locked" : "unlocked", badge };
 }
 
 export const VAULT_PROTECTION_CHOICES: readonly { mode: VaultProtectionMode; label: string; detail: string }[] = [
@@ -180,7 +172,7 @@ export const VAULT_AUDIT_LABELS: Record<VaultAuditAction, string> = {
 export function auditActor(entry: Pick<VaultAuditEntry, "actor_role" | "agent_id" | "task_key">): string {
   if (entry.task_key !== null) return entry.agent_id !== null ? joinDisplayParts([entry.task_key, `agent ${entry.agent_id.slice(0, 8)}`]) : entry.task_key;
   if (entry.agent_id !== null) return `agent ${entry.agent_id.slice(0, 8)}`;
-  return entry.actor_role === "desktop" ? "You (desktop)" : entry.actor_role;
+  return entry.actor_role === "desktop" ? "You" : entry.actor_role;
 }
 
 export function auditOutcome(entry: Pick<VaultAuditEntry, "action" | "exit_code" | "denied_reason" | "redactions">): string {
@@ -209,8 +201,8 @@ export type VaultManagerTab = "entries" | "import" | "security" | "audit";
 export const VAULT_MANAGER_TABS: readonly { tab: VaultManagerTab; label: string }[] = [
   { tab: "entries", label: "Secrets & Env Vars" },
   { tab: "import", label: "Import .env" },
-  { tab: "security", label: "Encryption & Security" },
-  { tab: "audit", label: "Agent Audit Log" },
+  { tab: "security", label: "Security" },
+  { tab: "audit", label: "Audit Log" },
 ];
 
 export type VaultPhase = "loading" | "ready" | "error" | "unsupported";
@@ -404,6 +396,8 @@ export class VaultStore {
   }
 
   dismissNotice(): void { if (this.#snap.notice !== null) this.#patch({ notice: null }); }
+  /** A result the view reports itself, such as a copy from a menu that has already closed. */
+  showNotice(notice: VaultNotice): void { this.#patch({ notice }); }
 
   // ---------------------------------------------------------------- reveal
 

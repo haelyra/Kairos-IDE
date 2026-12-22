@@ -3,13 +3,14 @@
 // uncommitted files, and the latest commits. It reads at once, then checks origin when the last
 // check is over a minute old; it loads on mount, on Refresh and when its tab shows again, never on
 // a timer. It never pulls: the project folder is the user's.
+import { RotateCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatAge } from "@kairos/domain/format-status";
 import type { KairosBridge } from "../bridge.js";
+import { timeAgo } from "../format.js";
+import { DiffCounts, IconButton, StatusDot } from "../ui/index.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import { splitPath, STATUS_LABEL, STATUS_LETTER, type ErrorLike } from "./changes-model.js";
 import type { DiffEntry } from "./diff-api.js";
-import { RefreshIcon } from "./icons.js";
 import { branchSummary, checkedLabel, checkoutNote, describeRepoError, fetchIsStale, readRepoStatus, type RepoCommit, type RepoStatus } from "./repo-api.js";
 
 export type BranchState =
@@ -27,7 +28,7 @@ function Commits({ label, commits, total, now }: { label: string; commits: reado
         {commits.map((c) => (
           <li key={c.oid} className="review-commit" title={`${c.subject}\n${c.author}, ${new Date(c.committed_at_ms).toLocaleString()}\n${c.oid}`}>
             <span className="review-commit-subject">{c.subject}</span>
-            <span className="review-commit-meta"><span className="mono">{c.oid.slice(0, 7)}</span> {c.author}, {formatAge(now - c.committed_at_ms)} ago</span>
+            <span className="review-commit-meta"><span className="mono">{c.oid.slice(0, 7)}</span> {c.author}, {timeAgo(c.committed_at_ms, now)}</span>
           </li>
         ))}
       </ul>
@@ -45,6 +46,9 @@ export function BranchView(props: { state: BranchState; onRefresh: () => void; o
   const summary = status === null ? null : branchSummary(status);
   const checked = status === null ? null : checkedLabel(status, busy, now);
   const note = status === null ? null : checkoutNote(status);
+  // Commits to pull or push are listed below under their own headings, so the summary line would
+  // only repeat them; it shows the states the lists cannot (up to date, nothing to compare with).
+  const listed = status !== null && ((status.behind ?? 0) > 0 || (status.ahead ?? 0) > 0);
   return (
     <div className="review-changes review-branch" role="region" aria-label="Main branch" aria-busy={busy}>
       <div className="review-toolbar">
@@ -52,18 +56,20 @@ export function BranchView(props: { state: BranchState; onRefresh: () => void; o
           <span className="review-title mono">{status?.main_branch ?? "Main branch"}</span>
           {status?.main_oid != null ? <span className="review-range mono" title={`${status.main_oid}\n${status.path}`}>{status.main_oid.slice(0, 7)}</span> : null}
         </div>
-        <button type="button" className="review-icon-button" title="Check origin for new commits" aria-label="Check origin for new commits" disabled={busy} onClick={props.onRefresh}>
-          <RefreshIcon />
-        </button>
+        {/* A check in progress says so; when origin was last checked is on the button's tooltip, so the
+            branch and its commit keep the row. */}
+        {busy && checked !== null ? <span className="review-branch-checked" role="status">{checked}</span> : null}
+        <IconButton size="sm" label={checked === null || busy ? "Check origin for new commits" : `Check origin for new commits (${checked.toLowerCase()})`} icon={<RotateCwIcon />} disabled={busy} onClick={props.onRefresh} />
       </div>
       {state.phase === "loading" ? <div className="review-empty">Reading the main branch…</div> : null}
       {state.phase === "error" ? <div className="review-notice review-notice-danger" role="alert">{state.message}</div> : null}
       {status !== null && summary !== null ? (
         <>
-          <div className="review-branch-summary" role="status">
-            <span className={`review-branch-state tone-${summary.tone}`}><span className="review-branch-dot" aria-hidden="true" />{summary.text}</span>
-            {checked !== null ? <span className="review-branch-checked">{checked}</span> : null}
-          </div>
+          {!listed ? (
+            <div className="review-branch-summary" role="status">
+              <span className={`review-branch-state tone-${summary.tone}`}>{summary.tone !== "muted" ? <StatusDot tone={summary.tone} /> : null}{summary.text}</span>
+            </div>
+          ) : null}
           {state.phase === "ready" && state.refreshError !== null ? <div className="review-notice review-notice-danger" role="alert">Refresh failed: {state.refreshError}</div> : null}
           {status.fetch_error !== null && status.upstream !== null ? <div className="review-notice review-notice-warning" role="status" title={status.fetch_error}>Origin could not be reached, so this compares with the last check.</div> : null}
           {note !== null ? <div className="review-notice review-notice-warning" role="status">{note}</div> : null}
@@ -81,8 +87,7 @@ export function BranchView(props: { state: BranchState; onRefresh: () => void; o
                         <button type="button" className={`review-row status-${entry.status}`} title={entry.path} disabled={entry.status === "deleted"} onClick={() => props.onOpen(entry)}>
                           <span className={`review-letter status-${entry.status}`} aria-label={STATUS_LABEL[entry.status]}>{STATUS_LETTER[entry.status]}</span>
                           <span className="review-path"><span className="review-name">{name}</span>{dir !== "" ? <span className="review-dir">{dir}</span> : null}</span>
-                          {entry.binary ? <span className="review-counts"><span className="review-tag">bin</span></span>
-                            : <span className="review-counts"><span className="review-add">+{entry.additions}</span><span className="review-del">−{entry.deletions}</span></span>}
+                          <DiffCounts additions={entry.additions} deletions={entry.deletions} binary={entry.binary} />
                         </button>
                       </li>
                     );

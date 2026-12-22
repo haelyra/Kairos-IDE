@@ -6,7 +6,7 @@
 // files (default 4) at once, and nothing that compiles Rust, no Tauri, packaging, or flood.
 //
 // Jobs run in parallel:
-//   static  pins + toolchain, rustfmt when Rust changed, lint, typecheck   (about 10 s together)
+//   static  pins + toolchain + design system, rustfmt when Rust changed, lint, typecheck   (about 10 s together)
 //   build   tsc -b (incremental), then the test pool starts
 //   tests   the core files in ci-fast-tests.json, plus test files changed
 //           since the merge base, one `node --test` run per file
@@ -190,6 +190,7 @@ async function main() {
   const statics = (async () => {
     await pnpm("pins", "check:pins");
     await pnpm("toolchain", "check:toolchain");
+    await pnpm("design system", "check:design");
     if (diff.files.some((path) => path.endsWith(".rs") || path === "rustfmt.toml")) {
       // Formatting compiles nothing and takes under a second. A minimal Rust install has no rustfmt;
       // .github/workflows/rust.yml still checks those changes.

@@ -4,7 +4,8 @@
 // The Mac opens the file in the workbench (file root task: the copy kairosd stored under
 // tasks/<KEY>/notices/); the phone, which has no workbench, reads it with attention.notice_file
 // and shows it inline.
-import { useState } from "react";
+import { FileTextIcon } from "lucide-react";
+import { useRef, useState } from "react";
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import type { AttentionRecord, TaskView } from "@kairos/ksp/ksp";
 import type { KairosBridge } from "../bridge.js";
@@ -12,7 +13,7 @@ import { runCommand } from "../commands.js";
 import { uuidv7 } from "../uuid.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
 import { MarkdownView } from "../viewers/MarkdownView.js";
-import { IconDocument } from "./icons.js";
+import { Button, refocusIfLost } from "../ui/index.js";
 import { remoteHost } from "@kairos/domain/host";
 
 export type NoticeFile = { name: string; path: string; bytes: number; sha256: string; source_path: string };
@@ -77,6 +78,8 @@ export function NoticeList(props: {
   intents: WorkbenchIntents;
   /** The phone has no workbench: show the file inline instead of opening it. */
   inlineFiles?: boolean;
+  /** The card's title, which takes the keyboard when the last notice is dismissed. */
+  cardTitle?: () => HTMLElement | null;
 }) {
   const items = openNotices(props.task);
   if (items.length === 0) return null;
@@ -87,12 +90,21 @@ export function NoticeList(props: {
   );
 }
 
-function NoticeRow(props: { bridge: KairosBridge; task: Pick<TaskView, "task_id" | "attention" | "agents">; intents: WorkbenchIntents; inlineFiles?: boolean; item: NoticeItem }) {
+function NoticeRow(props: { bridge: KairosBridge; task: Pick<TaskView, "task_id" | "attention" | "agents">; intents: WorkbenchIntents; inlineFiles?: boolean; cardTitle?: () => HTMLElement | null; item: NoticeItem }) {
   const { record, notice, from } = props.item;
   const [phase, setPhase] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<{ text: string | null; loading: boolean } | null>(null);
+  const row = useRef<HTMLLIElement>(null);
   const file = notice.file;
+  // A dismissed notice leaves the list. The keyboard goes to the next notice (else the one before),
+  // else to the card's title, instead of starting over at the window's top.
+  const focusNeighbor = () => {
+    const li = row.current;
+    const sibling = li?.nextElementSibling ?? li?.previousElementSibling ?? null;
+    const target = sibling?.querySelector<HTMLElement>("button:not(:disabled)") ?? props.cardTitle?.() ?? null;
+    refocusIfLost(() => target);
+  };
   const dismiss = () => {
     if (phase !== "idle") return;
     setPhase("busy"); setError(null);
@@ -102,7 +114,7 @@ function NoticeRow(props: { bridge: KairosBridge; task: Pick<TaskView, "task_id"
       call: (type, body) => props.bridge.ksp.call(type, body),
       body: (commandId) => ({ command_id: commandId, op: "acknowledge", attention_id: record["attention_id"] }),
       onPhase: (p) => {
-        if (p.phase === "done") setPhase("done");
+        if (p.phase === "done") { focusNeighbor(); setPhase("done"); }
         else if (p.phase === "failed") { setPhase("idle"); setError(p.message); }
       },
     }).catch((reason: unknown) => { setPhase("idle"); setError((reason as Error).message); });
@@ -123,7 +135,7 @@ function NoticeRow(props: { bridge: KairosBridge; task: Pick<TaskView, "task_id"
   if (phase === "done") return null;
   const when = typeof record["raised_at"] === "string" ? new Date(record["raised_at"]).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   return (
-    <li className="fq-notice">
+    <li ref={row} className="fq-notice">
       <div className="fq-notice-head">
         <span className="fq-notice-title">{notice.title}</span>
         <span className="fq-notice-meta">{joinDisplayParts([from, when].filter((x): x is string => x !== null && x !== ""))}</span>
@@ -131,13 +143,12 @@ function NoticeRow(props: { bridge: KairosBridge; task: Pick<TaskView, "task_id"
       {notice.body.trim() !== "" ? <p className="fq-notice-body">{notice.body}</p> : null}
       <div className="fq-notice-actions">
         {file !== null ? (
-          <button type="button" className="fq-notice-file-pill" onClick={openFile} title={`Open the attached file (${file.path})`}>
-            <IconDocument />
-            <span>{props.inlineFiles === true && shown !== null ? `Hide ${file.name}` : `Open ${file.name}`}</span>
-          </button>
+          <Button variant="link" className="fq-notice-open" icon={<FileTextIcon size={12} />} onClick={openFile} title={`Open the attached file (${file.path})`}>
+            {props.inlineFiles === true && shown !== null ? `Hide ${file.name}` : `Open ${file.name}`}
+          </Button>
         ) : null}
-        <button type="button" className="fq-link" onClick={dismiss} disabled={phase === "busy"}>{phase === "busy" ? "Dismissing…" : "Dismiss"}</button>
-        {error !== null ? <span className="mark-error">{error}</span> : null}
+        <Button variant="link" onClick={dismiss} disabled={phase === "busy"}>{phase === "busy" ? "Dismissing…" : "Dismiss"}</Button>
+        {error !== null ? <span className="mark-error" role="alert">{error}</span> : null}
       </div>
       {shown !== null ? (
         <div className="fq-notice-file">

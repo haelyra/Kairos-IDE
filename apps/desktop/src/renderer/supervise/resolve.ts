@@ -20,8 +20,11 @@
 import { formatStateAge } from "@kairos/domain/format-status";
 import type { AgentResolution, QueueAgent, QueueTask, TaskChanges } from "../api/tasks.js";
 import type { RunControl } from "../agent-run.js";
-import type { MenuItem } from "../queue/Menu.js";
+import { isPairedClient, type KairosBridge } from "../bridge.js";
+import { hostTagOf } from "../peer-host.js";
+import { menuGroups, type MenuItem } from "../ui/index.js";
 import { isLive } from "./model.js";
+import { plural } from "../format.js";
 
 export type ResolveAction = "done" | "archive" | "cancel-agent" | "complete-task" | "archive-task" | "cancel-task";
 
@@ -38,8 +41,6 @@ export type ResolvePlan = {
   scope: ResolveScope;
   /** The menu's words for it. */
   label: string;
-  /** A longer line for its tooltip. */
-  detail: string;
   /** What the pane says while it runs. */
   progress: string;
   /** End the agent's session first (it is live). */
@@ -70,7 +71,6 @@ export function resolvePlan(action: ResolveAction, task: QueueTask, agent: Queue
   const last = lastActiveAgent(task, agent);
   const terminate = isLive(agent);
   const busy = working(agent) ? `${agentName} is still working (${agent.status === null || agent.status === undefined ? "running" : formatStateAge(agent.status, now)}). ` : "";
-  const ends = terminate ? "Ends its session. " : "";
   const stays = last ? "The task stays open." : "The task stays open and its other agents keep running.";
   const ask = (verb: string, tail: string): string | null => busy === "" ? null : `${busy}End it and ${verb}? ${tail}`;
   switch (action) {
@@ -78,7 +78,6 @@ export function resolvePlan(action: ResolveAction, task: QueueTask, agent: Queue
       return {
         action, scope: "agent", terminate, resolution: "completed", danger: false,
         label: "Agent done",
-        detail: `${ends}Marks this agent done. ${stays}`,
         progress: "Finishing…",
         task: null,
         confirm: ask("mark it done", stays),
@@ -87,7 +86,6 @@ export function resolvePlan(action: ResolveAction, task: QueueTask, agent: Queue
       return {
         action, scope: "agent", terminate, resolution: "archived", danger: false,
         label: "Archive agent",
-        detail: `${ends}Archives this agent without marking it done. ${stays}`,
         progress: "Archiving…",
         task: null,
         confirm: ask("archive it", stays),
@@ -96,7 +94,6 @@ export function resolvePlan(action: ResolveAction, task: QueueTask, agent: Queue
       return {
         action, scope: "agent", terminate, resolution: "closed", danger: false,
         label: "Cancel agent",
-        detail: `${ends}Cancels this agent without marking it done; relaunching it brings it back. ${stays}`,
         progress: "Cancelling…",
         task: null,
         confirm: ask("cancel it", stays),
@@ -106,7 +103,6 @@ export function resolvePlan(action: ResolveAction, task: QueueTask, agent: Queue
       return {
         action, scope: "task", terminate, resolution: "completed", danger: false,
         label: "Complete task",
-        detail: `${ends}Marks this agent done and completes ${quote(task.title)}.`,
         progress: "Completing…",
         task: { status: "resolved" },
         confirm: busy === "" ? null : `${busy}End it and complete ${quote(task.title)}?`,
@@ -116,7 +112,6 @@ export function resolvePlan(action: ResolveAction, task: QueueTask, agent: Queue
       return {
         action, scope: "task", terminate, resolution: "archived", danger: false,
         label: "Archive task",
-        detail: `${ends}Archives this agent and ${quote(task.title)} without completing either.`,
         progress: "Archiving…",
         task: { archived: true },
         confirm: busy === "" ? null : `${busy}End it and archive ${quote(task.title)}?`,
@@ -126,7 +121,6 @@ export function resolvePlan(action: ResolveAction, task: QueueTask, agent: Queue
       return {
         action, scope: "task", terminate, resolution: "closed", danger: true,
         label: "Cancel task",
-        detail: `${ends}Cancels this agent and ${quote(task.title)}. Its worktrees are retired.`,
         progress: "Cancelling…",
         task: { status: "cancelled" },
         confirm: `${busy}Cancel ${quote(task.title)}? ${terminate ? "Its agent's session ends and its" : "Its"} worktrees are retired.`,
@@ -188,12 +182,26 @@ export async function runResolve(plan: ResolvePlan, task: QueueTask, agent: Queu
   return { ok: true };
 }
 
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+/**
+ * Runs the plan and says what went wrong, in the user's words, or null when every step went through.
+ * A step that throws is a failure too, so the caller's "Archiving…" always ends.
+ */
+export async function describeResolve(plan: ResolvePlan, task: QueueTask, agent: QueueAgent, steps: ResolveSteps, agentName: string): Promise<string | null> {
+  try {
+    const result = await runResolve(plan, task, agent, steps);
+    return result.ok ? null : resolveFailure(result, agentName);
+  } catch (failure) {
+    return failure instanceof Error ? failure.message : String(failure);
+  }
+}
 
 /**
- * KAI-296: `agentItems` lead the agent section (the queue row's Rename agent… and Edit scope…).
- * The Supervise pane's menu and the queue's agent rows (right-click or ⋯) both build from this.
+ * The queue row and the agent pane end only this Mac's agents (KAI-296, KAI-335), and a paired phone may
+ * not send agent.update; both then offer Pause or Play. Supervise, which no phone shows, also ends
+ * another Mac's agents: kairosd forwards agent.update to the agent's own Mac (M21 section 8).
  */
+export const resolvesHere = (bridge: KairosBridge, agent: unknown): boolean => hostTagOf(agent) === null && !isPairedClient(bridge);
+
 export type ResolveMenuProps = { plans: ResolvePlan[]; roleItems: MenuItem[]; othersLive: number; control: RunControl | null; onRun: () => void; onRequest: (plan: ResolvePlan) => void; agentItems?: MenuItem[] };
 
 /** Pause or Play as menu rows, with the reason when it is off; none without a control. */
@@ -205,23 +213,20 @@ export function runItems(control: RunControl | null, onRun: () => void): MenuIte
   ];
 }
 
-/** The pane's actions: Pause or Play, then what ends the agent or the task. */
+/**
+ * The pane's actions: Pause or Play, then what ends the agent or the task.
+ * KAI-296: `agentItems` lead the agent section (the queue row's Rename agent… and Edit scope…).
+ * The Supervise pane's menu and the queue's agent rows (right-click or ⋯) both build from this.
+ */
 export function resolveItems(props: ResolveMenuProps): MenuItem[] {
   const entry = (plan: ResolvePlan): MenuItem => ({ label: plan.label, ...(plan.danger ? { danger: true } : {}), onSelect: () => props.onRequest(plan) });
   const agentPlans = props.plans.filter((plan) => plan.scope === "agent");
   const taskPlans = props.plans.filter((plan) => plan.scope === "task");
   // KAI-138: agent actions never touch the task; the task section says what it changes.
-  const run = runItems(props.control, props.onRun);
-  return [
-    ...run,
-    ...(run.length === 0 ? [] : [{ kind: "separator" as const }]),
-    { kind: "section", label: "This agent · task keeps going" },
-    ...(props.agentItems ?? []),
-    ...agentPlans.map(entry),
-    ...props.roleItems,
-    { kind: "separator" },
-    { kind: "section", label: "Whole task" },
-    ...(taskPlans.length > 0 ? taskPlans.map(entry)
-      : [{ kind: "note" as const, label: `${plural(props.othersLive, "other agent is", "other agents are")} still running. Task actions appear on the task's last running agent.` }]),
-  ];
+  return menuGroups(
+    runItems(props.control, props.onRun),
+    [{ kind: "section", label: "This agent · task keeps going" }, ...(props.agentItems ?? []), ...agentPlans.map(entry), ...props.roleItems],
+    [{ kind: "section", label: "Whole task" }, ...(taskPlans.length > 0 ? taskPlans.map(entry)
+      : [{ kind: "note" as const, label: `${plural(props.othersLive, "other agent is", "other agents are")} still running. Task actions appear on the task's last running agent.` }])],
+  );
 }

@@ -109,7 +109,7 @@ test("a one-shot fired after its window is skipped: a skipped run with the late 
   const { schedules, runs } = await d.list();
   const row = schedules.find((x) => x.id === s.id);
   assert.equal(row.state, "failed");
-  const late = `Late: kairosd fired at ${stamp(T0 + HOUR + 42 * MIN)}, after the window ended at ${stamp(T0 + HOUR + 30 * MIN)}. Skipped.`;
+  const late = `Late: the Kairos service fired at ${stamp(T0 + HOUR + 42 * MIN)}, after the window ended at ${stamp(T0 + HOUR + 30 * MIN)}. Skipped.`;
   assert.equal(row.outcome_detail, late);
   assert.equal(runs.length, 1);
   assert.equal(runs[0].outcome, "skipped");
@@ -146,7 +146,7 @@ test("next_day: a late one-shot moves to the same local time the next day, stays
   assert.equal(row.state, "pending");
   assert.equal(nextFire, iso(localNextDay(T0 + HOUR, 1)));
   assert.equal(row.window_end, iso(Date.parse(nextFire) + 30 * MIN), "the window moves too");
-  assert.match(row.outcome_detail, /^Late: kairosd fired at .*\. Moved to /);
+  assert.match(row.outcome_detail, /^Late: the Kairos service fired at .*\. Moved to /);
   assert.equal(runs.length, 1);
   assert.equal(runs[0].outcome, "skipped");
   assert.equal(runs[0].detail, row.outcome_detail);

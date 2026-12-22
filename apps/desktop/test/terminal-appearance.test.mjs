@@ -10,18 +10,21 @@ import {
   parseColor, readAppearance, resetAppearance, resolveTheme, terminalOptions, unavailableFontChoices, writeAppearance, fontRenders, primaryFontFamily,
 } from "../dist/renderer/terminal-appearance.js";
 
-/** The dark and light --fq-bg/--fq-text/--fq-accent values, read from tokens.css so the test follows it. */
+/** The dark and light --color-bg/--color-text/--color-accent values, read from tokens.css so the test follows it. */
 function tokensFromCss() {
   const css = readFileSync(new URL("../src/renderer/theme/tokens.css", import.meta.url), "utf8");
-  const block = (start) => css.slice(css.indexOf(start));
-  const pick = (text, name) => new RegExp(`${name}:\\s*([^;]+);`).exec(text)[1].trim();
-  const dark = block(":root {");
-  const light = block(":root[data-theme=\"light\"]");
-  return {
-    dark: { bg: pick(dark, "--fq-bg"), text: pick(dark, "--fq-text"), accent: pick(dark, "--fq-accent") },
-    light: { bg: pick(light, "--fq-bg"), text: pick(light, "--fq-text"), accent: pick(light, "--fq-accent") },
+  // Each color token is light-dark(<light>, <dark>).
+  const pick = (name, mode) => {
+    const [, light, dark] = new RegExp(`${name}:\\s*light-dark\\(([^,]+),\\s*([^)]+)\\);`).exec(css);
+    return (mode === "light" ? light : dark).trim();
   };
+  const mode = (m) => ({ bg: pick("--color-bg", m), text: pick("--color-text", m), accent: pick("--color-accent", m) });
+  return { dark: mode("dark"), light: mode("light") };
 }
+
+test("the fallback tokens are the dark theme's", () => {
+  assert.deepEqual(FALLBACK_TOKENS, tokensFromCss().dark);
+});
 
 test("the default theme is the app's background, a little darker, in dark and light mode", () => {
   const { dark, light } = tokensFromCss();
@@ -131,21 +134,6 @@ test("terminalOptions sets font, cursor, and selection behavior; the follow view
   assert.equal("fontSize" in terminalOptions(appearance, FALLBACK_TOKENS, { fontSize: false }), false);
   assert.equal(options.allowTransparency, false);
   assert.match(options.theme.background, /^#[0-9a-f]{6}$/);
-});
-
-test("KAI-223: under Liquid Glass terminals paint no background, a theme of the other mode keeps its own see-through, and text stays opaque", () => {
-  for (const theme of ["kairos", "dracula", "paper"]) {
-    const appearance = normalizeAppearance({ theme });
-    const solid = terminalOptions(appearance, FALLBACK_TOKENS).theme;
-    const options = terminalOptions(appearance, { ...FALLBACK_TOKENS, glass: 0.343 });
-    assert.equal(options.allowTransparency, true);
-    assert.match(options.theme.background, theme !== "paper" ? /, 0\)$/ : /^rgba\(\d+, \d+, \d+, 0\.343\)$/, theme);
-    assert.equal(options.theme.foreground, solid.foreground);
-    assert.equal(options.theme.cursorAccent, solid.cursorAccent);
-  }
-  const custom = normalizeAppearance({ theme: "kairos", colors: { background: "#232323" } });
-  assert.match(terminalOptions(custom, { ...FALLBACK_TOKENS, glass: 0.65 }).theme.background, /, 0\)$/, "a custom dark background takes the window's tint");
-  assert.equal(terminalOptions(normalizeAppearance({}), { ...FALLBACK_TOKENS, glass: 1 }).allowTransparency, false, "100% is solid");
 });
 
 test("writes persist per device and reach every listener; reset restores the defaults", () => {

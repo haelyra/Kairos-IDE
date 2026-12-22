@@ -20,7 +20,7 @@
   },
   "bundle": {
     "iOS": {
-      "minimumSystemVersion": "17.0"
+      "minimumSystemVersion": "17.5"
     }
   },
   "plugins": {

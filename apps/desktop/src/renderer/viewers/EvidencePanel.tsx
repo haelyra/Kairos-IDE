@@ -7,16 +7,19 @@
 // else edits; KAI-122 lane H adds lazy, bounded thumbnails to image rows, evidence-thumbs.tsx). Web
 // links go to the system browser through the desktop shell's openExternal; the webview itself
 // never navigates. Where the shell refuses (its allowlist) or is absent, the URL is copied.
+import { BookOpenIcon, CircleDotIcon, CodeIcon, FileTextIcon, FolderIcon, GitCommitHorizontalIcon, GitPullRequestIcon, GlobeIcon, ImageIcon, RotateCwIcon, SquareCheckIcon, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBridge, type KairosBridge } from "../bridge.js";
 import { listFiles, readFile, readWholeFile, type FileEntry } from "../api/files.js";
-import { copyText } from "../remote/RemotePanel.js";
+import { copyText } from "../clipboard.js";
+import { formatBytes } from "../format.js";
 import { useWorkbenchIntents, type FileRoot, type WorkbenchIntents } from "../workbench/intents.js";
 import { EvidenceThumb, thumbSource, type ThumbSource } from "./evidence-thumbs.js"; // KAI-122 lane H
 import { DataFullNotice } from "./DataFullNotice.js";
 import { OutputsSection } from "./OutputsSection.js"; // KAI-156 lane D
+import { Banner, Button, IconButton } from "../ui/index.js";
 import {
-  EVIDENCE_DEPTH, EVIDENCE_DIR, LINK_SOURCES, LINK_TYPE_LABELS, SECTION_PAGE, contextUnwritten, evidenceSections, formatBytes,
+  EVIDENCE_DEPTH, EVIDENCE_DIR, LINK_SOURCES, LINK_TYPE_LABELS, SECTION_PAGE, contextUnwritten, evidenceSections,
   type EvidenceItem, type EvidenceSection, type LinkType, type SectionId,
 } from "./evidence.js";
 
@@ -35,25 +38,10 @@ const isMissing = (error: unknown): boolean => {
 
 // ---------------------------------------------------------------- icons
 
-function Icon(props: { children: ReactNode }) {
-  return (
-    <svg className="viewer-ev-icon" width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {props.children}
-    </svg>
-  );
-}
-const DOC = <Icon><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z" /><path d="M9.5 1.5v3h3M6 8h4.5M6 10.5h4.5" /></Icon>;
+const icon = (Icon: LucideIcon) => <Icon className="viewer-ev-icon" />;
 const ICONS = {
-  doc: DOC,
-  web: <Icon><circle cx="8" cy="8" r="6" /><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" /></Icon>,
-  docs: <Icon><path d="M2 3.5c2-1 4-1 6 0v10c-2-1-4-1-6 0zM8 3.5c2-1 4-1 6 0v10c-2-1-4-1-6 0z" /></Icon>,
-  pr: <Icon><circle cx="4.5" cy="3.5" r="1.5" /><circle cx="4.5" cy="12.5" r="1.5" /><circle cx="11.5" cy="12.5" r="1.5" /><path d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H7m1.5-1.5L7 4.5 8.5 6" /></Icon>,
-  commit: <Icon><circle cx="8" cy="8" r="2.5" /><path d="M1.5 8h4M10.5 8h4" /></Icon>,
-  issue: <Icon><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="1" fill="currentColor" /></Icon>,
-  path: <Icon><path d="M1.5 4.5v8.5h13V5.5H8L6.5 3.5h-5z" /></Icon>,
-  test: <Icon><rect x="2" y="2" width="12" height="12" rx="2.5" /><path d="M5 8.2l2 2 4-4.4" /></Icon>,
-  media: <Icon><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><circle cx="5.5" cy="6" r="1.2" /><path d="M14.5 11l-4-4-6.5 6.5" /></Icon>,
-  script: <Icon><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" /></Icon>,
+  doc: icon(FileTextIcon), web: icon(GlobeIcon), docs: icon(BookOpenIcon), pr: icon(GitPullRequestIcon), commit: icon(GitCommitHorizontalIcon),
+  issue: icon(CircleDotIcon), path: icon(FolderIcon), test: icon(SquareCheckIcon), media: icon(ImageIcon), script: icon(CodeIcon),
 } as const;
 const LINK_ICON: Record<LinkType, ReactNode> = {
   pr: ICONS.pr, commit: ICONS.commit, issue: ICONS.issue, github: ICONS.pr, docs: ICONS.docs, web: ICONS.web, file: ICONS.doc, path: ICONS.path,
@@ -114,9 +102,9 @@ function Section(props: { section: EvidenceSection; onOpen: (item: EvidenceItem)
       <h3 className="viewer-ev-heading">{section.label} <span className="viewer-ev-count">{section.items.length}</span></h3>
       <ul className="viewer-ev-rows">{rows}</ul>
       {more > 0 ? (
-        <button type="button" className="viewer-ev-more" onClick={() => setLimit((n) => n + SECTION_PAGE)}>
+        <Button variant="link" size="sm" className="viewer-ev-more" onClick={() => setLimit((n) => n + SECTION_PAGE)}>
           Show {Math.min(more, SECTION_PAGE)} more ({more} not shown)
-        </button>
+        </Button>
       ) : null}
     </li>
   );
@@ -139,7 +127,7 @@ export function EvidenceList(props: { sections: EvidenceSection[]; onOpen: (item
   if (props.unwritten === true) {
     return (
       <>
-        <div className="viewer-doc-notice viewer-ev-unwritten" role="status">{unwrittenContextMessage(props.taskLabel)}</div>
+        <Banner className="viewer-doc-notice viewer-ev-unwritten" role="status">{unwrittenContextMessage(props.taskLabel)}</Banner>
         <ul className="viewer-ev-list">{props.sections.map((s) => <Section key={s.id} section={s} onOpen={props.onOpen} thumbs={props.thumbs} />)}</ul>
       </>
     );
@@ -246,22 +234,22 @@ export function EvidencePanel(props: { taskId: string; visible: boolean; taskLab
       <div className="viewer-doc-toolbar">
         <span className="viewer-doc-path">Evidence</span>
         <span className="spacer" />
-        {intents.openLibrary ? <button type="button" onClick={() => intents.openLibrary?.(props.taskId)}>Library</button> : null}{/* KAI-115 */}
-        <button type="button" onClick={() => { load(); setRefreshes((n) => n + 1); }}>Refresh</button>
+        {intents.openLibrary ? <Button variant="ghost" size="sm" onClick={() => intents.openLibrary?.(props.taskId)}>Library</Button> : null}{/* KAI-115 */}
+        <IconButton size="sm" label="Refresh evidence" icon={<RotateCwIcon />} onClick={() => { load(); setRefreshes((n) => n + 1); }} />
       </div>
-      {notice !== null ? <div className="viewer-doc-notice viewer-ev-notice" role="status">{notice}</div> : null}
+      {notice !== null ? <Banner className="viewer-doc-notice viewer-ev-notice" role="status">{notice}</Banner> : null}
       <DataFullNotice bridge={bridge} root={{ kind: "task", task_id: props.taskId }} visible={props.visible} refresh={refreshes} />{/* KAI-240 */}
       <div className="viewer-doc-scroll">
         {/* KAI-156 lane D: the task's deliverables lead, and keep themselves current while visible. */}
         <OutputsSection taskId={props.taskId} visible={props.visible} refresh={refreshes} />
         {state.phase === "loading" ? <div className="pane-empty">Loading evidence…</div> : null}
         {state.phase === "error" ? (
-          <div className="pane-empty"><div><p>Could not list the task folder</p><p className="muted">{state.message}</p><button type="button" onClick={load}>Retry</button></div></div>
+          <div className="pane-empty"><div><p>Could not list the task folder</p><p className="muted">{state.message}</p><Button size="sm" onClick={load}>Retry</Button></div></div>
         ) : null}
         {state.phase === "ready" ? (
           <>
             <EvidenceList sections={state.sections} onOpen={open} thumbs={thumbs} {...(props.taskLabel !== undefined ? { taskLabel: props.taskLabel } : {})} unwritten={state.unwritten} />
-            {state.truncated ? <div className="viewer-doc-notice">The folder has more entries than the list shows.</div> : null}
+            {state.truncated ? <Banner className="viewer-doc-notice">The folder has more entries than the list shows.</Banner> : null}
           </>
         ) : null}
       </div>

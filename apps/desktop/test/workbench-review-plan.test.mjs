@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WorkbenchController } from "../dist/renderer/workbench/controller.js";
-import { CHANGES_LIST_WIDTH, FILE_COLUMN_SHARE, PROJECT_PLAN_CANDIDATES, REVIEW_PLAN_PATH, resolveProjectPlan } from "../dist/renderer/workbench/modes.js";
+import { CHANGES_LIST_WIDTH, FILE_COLUMN_SHARE, PROJECT_PLAN_CANDIDATES, REVIEW_PLAN_PATH, resolveProjectPlan, PROJECT_LIST_WIDTH } from "../dist/renderer/workbench/modes.js";
 import { layoutStorageKey, serializeLayout } from "../dist/renderer/workbench/layout.js";
 import { documentParams, panelSpec } from "../dist/renderer/workbench/panels.js";
 import { FakeSurface, FakeTimers, MemoryStore, dockviewPayload, settle } from "./workbench-fakes.mjs";
@@ -312,7 +312,7 @@ test("Project Review opens the project's plan in the file column beside its tab 
   const plan = projectPlanId(root, "plan.md");
   assert.deepEqual(surface.groupsOf(), [projectTabs, [plan]]);
   assert.deepEqual(adds(surface, plan)[0][2], { referenceId: `branch:${P}`, direction: "right" });
-  assert.deepEqual(fits.at(-1), [`branch:${P}`, plan, CHANGES_LIST_WIDTH, FILE_COLUMN_SHARE]);
+  assert.deepEqual(fits.at(-1), [`branch:${P}`, plan, PROJECT_LIST_WIDTH, FILE_COLUMN_SHARE], "the project's four tabs get a wider column than a task's three");
   assert.equal(surface.activePanelId(), plan);
   assert.equal(controller.current.shownProjectId, P, "still the project view");
   // The Review button while in Project Review brings the plan forward again, never a second copy.

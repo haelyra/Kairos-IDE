@@ -8,7 +8,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FakeBridge } from "./fake-bridge.mjs";
 import { NOT_READY_RETRY_MS, ReportsModel, reportsModelFor } from "../dist/renderer/settings/reports-model.js";
-import { ReportsSettings } from "../dist/renderer/settings/sections/ReportsSettings.js";
+import { OpenedReport, ReportsSettings } from "../dist/renderer/settings/sections/ReportsSettings.js";
+import { Dialog } from "../dist/renderer/ui/index.js";
+import { elementTree, findElement } from "./sheet-frame.mjs";
+
+/** The opened report's dialog (it renders in a portal) and its rendered contents. */
+const openedDialog = (bridge, model) => {
+  const dialog = findElement(elementTree(ReportsSettings, { ctx: { bridge } }), Dialog);
+  return { dialog, html: renderToStaticMarkup(createElement(OpenedReport, { state: model.current })) };
+};
 
 const UUIDV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
@@ -114,9 +122,9 @@ test("failures show inline and never throw", async () => {
   bridge.handlers.delete("report.schedules");
   model.attach();
   await settle();
-  assert.match(model.current.schedulesError, /no reports/);
+  assert.match(model.current.schedulesError, /Reports need the updated Kairos service/);
   await model.run({ kind: "user", period: "today", params: {} });
-  assert.equal(model.current.runError, "kairosd refused the request: period may cover at most 366 days");
+  assert.equal(model.current.runError, "The Kairos service refused the request: period may cover at most 366 days");
   assert.equal(model.current.starting, false);
   await model.setEnabled("user", null, true);
   assert.match(model.current.scheduleErrors.user, /at_minute/);
@@ -216,7 +224,7 @@ test("the cards render one schedule switch per kind and the Run report button", 
     assert.ok(html.includes(title), title);
   }
   assert.equal((html.match(/role="switch"/g) ?? []).length, 4);
-  assert.ok(html.includes("↻ Run report"));
+  assert.match(html, /data-variant="primary"[^>]*><span class="ui-button-label">Run report</, "Run report is the section's one primary action");
   assert.equal(bridge.calls.length, 0, "rendering alone sends nothing; reads start in an effect");
 });
 
@@ -375,7 +383,8 @@ test("review 8: a missing report file shows the error and the path, without 'sav
   const detach = model.attach();
   await settle();
   await model.open(report);
-  const html = renderToStaticMarkup(createElement(ReportsSettings, { ctx: { bridge } }));
+  const { dialog, html } = openedDialog(bridge, model);
+  assert.equal(dialog.props.open, true, "an opened report shows in a dialog");
   assert.ok(html.includes("artifact is missing"));
   assert.ok(html.includes("/s/reports/2026-12-04/a1.md"));
   assert.ok(!html.includes("saved at the path above"));
@@ -406,7 +415,7 @@ test("review 5b: a report over 40,000 bytes of Markdown is not fetched, but is m
   assert.equal(bridge.callsOf("report.mark_read")[0].body.report_id, big.id, "opening still marks it read");
   assert.equal(model.current.opened.tooLarge, true);
   assert.equal(model.current.opened.loading, false);
-  const html = renderToStaticMarkup(createElement(ReportsSettings, { ctx: { bridge } }));
+  const { html } = openedDialog(bridge, model);
   assert.ok(html.includes("This report is too large to show here."));
   assert.ok(html.includes("/s/reports/2026-12-04/a1.md"));
   assert.ok(!html.includes("saved at the path above"));

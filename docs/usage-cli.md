@@ -43,7 +43,7 @@ Left as written, that section follows the installed version. Edit it and sign th
 agents of that role get your lines instead; delete it to return to Kairos's. `kairos contract
 show <project_id> <role>` prints what agents get.
 
-`kairos settings set output.structured true` (Settings › Harness Configs › Structured output)
+`kairos settings set output.structured true` (Settings › Automation › Structured output)
 makes agents report in one fixed format. It is off by default and applies to new launches;
 a resumed Codex agent keeps the instructions it launched with.
 
@@ -217,7 +217,7 @@ desktop, or a planning or orchestrator agent), fill `plan.md` right away, before
 - **Success criteria**: checkable outcomes that define done.
 - **Context**: links to the sources, decisions, and documents the work depends on.
 
-Until then the task has no context. Review shows "No agent on KEY yet" in the Changes slot. Its
+Until then the task has no context. Review shows "No changes yet" in the Changes slot. Its
 Evidence tab shows "No files in KEY task context yet" when the folder is empty, or says the plan is
 still the blank template (KAI-179).
 
@@ -423,7 +423,7 @@ In an agent's own shell `approve` refuses, so no agent approves itself or anothe
 
 ### `kairos orchestrator list [--json]`
 
-Lists every project's QChat Orchestrator, with All's (the one over every project): its project_id, whether it is working, when it last wrote, and how many items need you (KAI-227).
+Lists every project's Queue chat Orchestrator, with All's (the one over every project): its project_id, whether it is working, when it last wrote, and how many items need you (KAI-227).
 
 ### `kairos orchestrator show <project> [--messages N] [--json]`
 

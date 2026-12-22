@@ -3,7 +3,9 @@
 // Backlog, then Resolved and Cancelled when completed tasks are shown).
 import type { QueueTask } from "../api/tasks.js";
 import type { GridGroup } from "./model.js";
-import { MapCard, StatusDot } from "./parts.js";
+import { TaskStatusGlyph } from "../queue/glyphs.js";
+import { MapCard } from "./parts.js";
+import { plural } from "../format.js";
 
 export function GridList(props: {
   groups: GridGroup[];
@@ -17,8 +19,8 @@ export function GridList(props: {
   return (
     <div className="tm-grid-scroll" onClick={() => props.onSelect(null)}>
       {props.groups.map((group) => (
-        <section key={group.status} className="tm-grid-group" aria-label={`${group.title}: ${group.tasks.length} tasks`}>
-          <h3><StatusDot status={group.status} />{group.title} <span className="tm-count">{group.tasks.length}</span></h3>
+        <section key={group.status} className="tm-grid-group" aria-label={`${group.title}: ${plural(group.tasks.length, "task")}`}>
+          <h3><TaskStatusGlyph status={group.status} size={14} />{group.title} <span className="tm-count">{group.tasks.length}</span></h3>
           <div className="tm-grid">
             {group.tasks.map((task) => (
               <MapCard key={task.task_id} task={task} variant="grid" now={props.now} selected={task.task_id === props.selectedId}

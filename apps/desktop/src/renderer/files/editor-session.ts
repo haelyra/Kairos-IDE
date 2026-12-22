@@ -5,7 +5,7 @@
 // E_REVISION_CONFLICT, the disk poll that reloads clean buffers, and drafts.
 // The editor view is a BufferHost the session reads and writes through.
 import type { KairosBridge } from "../bridge.js";
-import { errorCode, errorDetails, errorMessage, readFile, readWholeFile, saveFile, fitsOneSave, statFiles, type FileRead, type FileStat } from "../api/files.js";
+import { errorCode, errorDetails, errorMessage, goneRoot, readFile, readWholeFile, saveFile, fitsOneSave, statFiles, type FileRead, type FileStat } from "../api/files.js";
 import { uuidv7 } from "../uuid.js";
 import type { FileRoot } from "../workbench/intents.js";
 import { DraftStore, type Draft } from "./drafts.js";
@@ -43,6 +43,8 @@ export type EditorSnapshot = {
   generation: number;
   /** KAI-181: the file does not exist yet; poll() keeps trying, so an agent's new plan opens once written. */
   missing?: boolean;
+  /** The file's agent or task no longer exists (a restored layout can still name it). */
+  gone?: "agent" | "task" | null;
 };
 
 export type SaveOutcome = "saved" | "merged" | "conflict" | "blocked" | "readonly" | "busy" | "deleted" | "error" | "unchanged";
@@ -188,7 +190,7 @@ export class EditorSession {
     } catch (error) {
       const missing = errorCode(error) === "E_NOT_FOUND";
       const message = missing ? `${this.path} does not exist.` : errorMessage(error);
-      if (!quiet || this.snap.error !== message) this.update({ phase: "error", error: message, missing });
+      if (!quiet || this.snap.error !== message) this.update({ phase: "error", error: message, missing, gone: missing ? goneRoot(error) : null });
       return;
     }
     if (this.snap.missing === true) this.update({ missing: false });

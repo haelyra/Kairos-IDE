@@ -1,44 +1,51 @@
 // KAI-333: the host banner's records that acknowledging resolves (a sync-conflict notice, kind
-// requested) get Dismiss, and Dismiss all N when several are open; a standing fault
-// (host_unresponsive, unmanaged) keeps Acknowledge, since it clears only when its condition ends.
+// requested; a host fault, kind runtime_fault) get Dismiss, and Dismiss all N when several are
+// open; any other kind keeps Acknowledge, since it clears only when its condition ends.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HostBanner, acknowledgeInOrder, dismissible } from "../dist/renderer/queue/HostBanner.js";
+import { HostBanner, acknowledgeInOrder } from "../dist/renderer/queue/HostBanner.js";
 import { FakeBridge } from "./fake-bridge.mjs";
 
 const notice = (n) => ({
   attention_id: `01a29a1a-0000-7000-8000-00000000d00${n}`, scope: "host", kind: "requested", reason: "notify",
   summary: `Sync conflict: data.md: kept NODE2's version, saved Mac ${n}'s as a copy`, resolved_at: null, acknowledged_at: null,
 });
-const stalled = { attention_id: "01a29a1a-0000-7000-8000-00000000d0f1", scope: "host", kind: "host_unresponsive", reason: null, summary: "Host stalled", resolved_at: null, acknowledged_at: null };
+// kairosd raises a host fault as kind runtime_fault with the fault as its reason (domain attentionRaiseFault).
+const stalled = { attention_id: "01a29a1a-0000-7000-8000-00000000d0f1", scope: "host", kind: "runtime_fault", reason: "host_unresponsive", summary: "Host stalled", resolved_at: null, acknowledged_at: null };
+const standing = { attention_id: "01a29a1a-0000-7000-8000-00000000d0f2", scope: "host", kind: "blocked", reason: null, summary: "Waiting on the disk", resolved_at: null, acknowledged_at: null };
 const render = (records) => renderToStaticMarkup(createElement(HostBanner, { bridge: new FakeBridge(), records }));
+const button = (label) => new RegExp(`<span class="ui-button-label">${label}<`);
 
-test("a sync-conflict notice shows Dismiss, not Acknowledge, and no kind prefix", () => {
+test("a sync-conflict notice shows Dismiss, not Acknowledge, as a sentence with no kind prefix", () => {
   const html = render([notice(1)]);
-  assert.match(html, /class="fq-dismiss"[^>]*>Dismiss</);
-  assert.doesNotMatch(html, /Acknowledge/);
-  assert.doesNotMatch(html, /requested:/);
-  assert.match(html, /1 host record · Sync conflict: data\.md/);
-  assert.doesNotMatch(html, /Dismiss all/, "one record: no Dismiss all");
+  assert.match(html, button("Dismiss"));
+  assert.doesNotMatch(html, /Acknowledge|requested:/);
+  assert.match(html, />Sync conflict: data\.md/);
+  assert.doesNotMatch(html, /Dismiss all|more\)/, "one record: no Dismiss all and no count");
 });
 
 test("several dismissible records add Dismiss all with their count; resolved ones are not counted", () => {
   const html = render([notice(1), notice(2), { ...notice(3), resolved_at: "2026-12-21T00:00:00Z" }, notice(4)]);
-  assert.match(html, /3 host records/);
-  assert.match(html, /class="fq-dismiss-all"[^>]*>Dismiss all 3</);
+  assert.match(html, /\(2 more\)/);
+  assert.match(html, button("Dismiss all 3"));
 });
 
-test("a standing fault keeps Acknowledge; Dismiss all counts only the dismissible records", () => {
-  assert.match(render([stalled]), />Acknowledge</);
-  assert.doesNotMatch(render([stalled]), />Dismiss/);
-  assert.match(render([notice(1), notice(2), stalled]), />Acknowledge</, "the newest is the fault");
-  assert.match(render([notice(1), notice(2), stalled]), /class="fq-dismiss-all"[^>]*>Dismiss 2 others</, "notices behind a fault stay dismissible");
-  assert.match(render([notice(1), stalled]), />Dismiss 1 other</);
-  assert.equal(dismissible(stalled), false);
-  for (const kind of ["requested", "completed", "failed", "runtime_fault"]) assert.equal(dismissible({ kind }), true, kind);
-  for (const kind of ["host_unresponsive", "unmanaged", "question"]) assert.equal(dismissible({ kind }), false, kind);
+test("a host fault is dismissed too, since acknowledging resolves it; another kind keeps Acknowledge", () => {
+  assert.match(render([stalled]), button("Dismiss"));
+  assert.match(render([stalled]), />The terminal host is not responding\./);
+  assert.match(render([standing]), />Acknowledge</);
+  assert.doesNotMatch(render([standing]), />Dismiss/);
+  assert.match(render([notice(1), notice(2), standing]), button("Dismiss 2 others"), "the records behind it stay dismissible");
+  assert.match(render([notice(1), standing]), button("Dismiss 1 other"));
+});
+
+test("Dismiss all leaves out a Mac asking to join, whose Review stays", () => {
+  const join = { attention_id: "01a29a1a-0000-7000-8000-00000000d0f3", scope: "host", kind: "requested", reason: "peer_join", summary: "Mac Mini asks to join", resolved_at: null, acknowledged_at: null };
+  assert.match(render([notice(1), notice(2), join]), button("Dismiss 2 others"), "the join is the newest: its own Dismiss, and the notices behind it");
+  assert.match(render([join, notice(1), notice(2)]), button("Dismiss all 2"));
+  assert.doesNotMatch(render([join, notice(1)]), /Dismiss all|others?</, "one notice and a join: no Dismiss all");
 });
 
 test("Dismiss all acknowledges each record in order and stops at the first failure", async () => {

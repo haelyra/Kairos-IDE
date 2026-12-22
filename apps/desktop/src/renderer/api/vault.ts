@@ -6,12 +6,12 @@
 import type { VaultAuditEntry, VaultEntryKind, VaultEntryMeta, VaultProtectionMode, VaultSecretRequest, VaultStatus } from "@kairos/domain/vault";
 import type { KairosBridge } from "../bridge.js";
 import { asCommandError } from "../commands.js";
+import { isMissingService } from "../service-version.js";
 import { uuidv7 } from "../uuid.js";
 
 export type { VaultAuditEntry, VaultEntryKind, VaultEntryMeta, VaultProtectionMode, VaultSecretRequest, VaultStatus };
 
 export const VAULT_UNSUPPORTED_MESSAGE = "Update Kairos background service to use Project Vault.";
-const UNSUPPORTED_CODES: ReadonlySet<string> = new Set(["E_UNKNOWN_TYPE", "E_IPC_DENIED"]);
 
 /** A failed vault call: its KSP code, and whether the running service lacks the vault altogether. */
 export class VaultError extends Error {
@@ -20,7 +20,7 @@ export class VaultError extends Error {
   constructor(code: string, message: string) {
     super(message);
     this.code = code;
-    this.unsupported = UNSUPPORTED_CODES.has(code) || /E_UNKNOWN_TYPE|E_IPC_DENIED|not on the desktop allowlist/.test(message);
+    this.unsupported = isMissingService({ code, message });
   }
 }
 

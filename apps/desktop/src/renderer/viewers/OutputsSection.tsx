@@ -5,25 +5,18 @@
 // rendered in the document panel; document and media types open in their default app; anything
 // else, and each row's folder button, reveals the file in Finder (file.outputs.open, run by kairosd
 // on this Mac and confined to outputs/).
+import { ExternalLinkIcon, FileTextIcon, FolderOpenIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBridge, type KairosBridge } from "../bridge.js";
 import { errorCode, errorDetails, errorMessage, listOutputs, openOutput, type OutputEntry, type OutputsAction, type OutputsListing } from "../api/files.js";
 import { uuidv7 } from "../uuid.js";
 import { useWorkbenchIntents, type FileRoot, type WorkbenchIntents } from "../workbench/intents.js";
-import { formatBytes } from "./evidence.js";
+import { formatBytes } from "../format.js";
 import { OUTPUTS_DIR, OutputsPoller, formatModified, fullModified, outputClick, outputFolder, outputRows } from "./outputs.js";
-import { isMissingService } from "./service-note.js";
+import { isMissingService } from "../service-version.js";
+import { Banner, Button, IconButton } from "../ui/index.js";
 
-function Icon(props: { d: string }) {
-  return (
-    <svg className="viewer-ev-icon" width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={props.d} />
-    </svg>
-  );
-}
-const DOC_PATH = "M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3M6 8h4.5M6 10.5h4.5";
-const FOLDER_PATH = "M1.5 4.5v8.5h13V5.5H8L6.5 3.5h-5z";
-const OPEN_PATH = "M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v4H2.5V4h4";
+const CLICK_ICON = { document: FileTextIcon, open: ExternalLinkIcon, reveal: FolderOpenIcon } as const;
 
 const CLICK_HINT = { document: "Open rendered in Kairos", open: "Open in its default app", reveal: "Reveal in Finder" } as const;
 
@@ -43,7 +36,7 @@ export function OutputsList(props: {
         <span className="viewer-out-dir muted">{OUTPUTS_DIR}/</span>
         <span className="spacer" />
         {listing?.exists ? (
-          <button type="button" className="viewer-out-folder" onClick={() => props.onReveal("")} title="Show the outputs folder in Finder">Show in Finder</button>
+          <Button variant="ghost" size="sm" onClick={() => props.onReveal("")} title="Show the outputs folder in Finder">Show in Finder</Button>
         ) : null}
       </h3>
       {listing === null ? <div className="viewer-out-empty muted">Loading outputs…</div> : rows.length === 0 ? (
@@ -54,23 +47,22 @@ export function OutputsList(props: {
         <ul className="viewer-ev-rows viewer-out-rows">
           {rows.map((entry) => {
             const click = outputClick(entry.path);
+            const ClickIcon = CLICK_ICON[click];
             return (
               <li key={entry.path} className="viewer-out-item" data-click={click}>
                 <button type="button" className="viewer-ev-row viewer-out-row" onClick={() => props.onOpen(entry)} title={`${OUTPUTS_DIR}/${entry.path}\n${CLICK_HINT[click]} · modified ${fullModified(entry.mtime_ms)}`}>
-                  <Icon d={click === "reveal" ? FOLDER_PATH : click === "open" ? OPEN_PATH : DOC_PATH} />
+                  <ClickIcon className="viewer-ev-icon" />
                   <span className="viewer-ev-name"><span className="viewer-out-sub muted">{outputFolder(entry.path)}</span>{entry.name}</span>
                   <span className="viewer-ev-meta muted viewer-out-size">{formatBytes(entry.size)}</span>
                   <span className="viewer-ev-meta muted viewer-out-time">{formatModified(entry.mtime_ms, props.now)}</span>
                 </button>
-                <button type="button" className="viewer-out-reveal" onClick={() => props.onReveal(entry.path)} title="Reveal in Finder" aria-label={`Reveal ${entry.name} in Finder`}>
-                  <Icon d={FOLDER_PATH} />
-                </button>
+                <IconButton size="sm" className="viewer-out-reveal" label={`Reveal ${entry.name} in Finder`} tooltip="Reveal in Finder" icon={<FolderOpenIcon />} onClick={() => props.onReveal(entry.path)} />
               </li>
             );
           })}
         </ul>
       )}
-      {listing?.truncated ? <div className="viewer-doc-notice">The folder has more files than the list shows; Show in Finder lists them all.</div> : null}
+      {listing?.truncated ? <Banner className="viewer-doc-notice">The folder has more files than the list shows; Show in Finder lists them all.</Banner> : null}
     </section>
   );
 }
@@ -143,7 +135,7 @@ export function OutputsSection(props: { taskId: string; visible: boolean; refres
         <h3 className="viewer-ev-heading">Outputs</h3>
         <div className="viewer-out-empty muted">
           {isMissingService(state.error) ? "The outputs list needs the updated Kairos service." : `Could not list the outputs folder: ${errorMessage(state.error)}`}
-          {" "}<button type="button" className="viewer-ev-more" onClick={() => poller.current?.refresh()}>Retry</button>
+          {" "}<Button variant="link" onClick={() => poller.current?.refresh()}>Retry</Button>
         </div>
       </section>
     );
@@ -151,8 +143,8 @@ export function OutputsSection(props: { taskId: string; visible: boolean; refres
   return (
     <>
       <OutputsList listing={state.listing} onOpen={(entry) => void openOutputEntry(entry, deps)} onReveal={(path) => void runOutputAction(deps, path, "reveal")} />
-      {state.listing !== null && state.error !== null ? <div className="viewer-doc-notice muted">Could not refresh the outputs list: {errorMessage(state.error)}</div> : null}
-      {notice !== null ? <div className="viewer-doc-notice viewer-ev-notice" role="status">{notice}</div> : null}
+      {state.listing !== null && state.error !== null ? <Banner className="viewer-doc-notice">Could not refresh the outputs list: {errorMessage(state.error)}</Banner> : null}
+      {notice !== null ? <Banner className="viewer-doc-notice viewer-ev-notice" role="status">{notice}</Banner> : null}
     </>
   );
 }

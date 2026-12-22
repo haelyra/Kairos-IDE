@@ -7,6 +7,7 @@
 // because the webview drops its oldest context past an engine cap that is
 // unverified for WebKit and WebView2 (master plan M15). No React and no DOM
 // here, so node tests drive it with fakes.
+import { readStored, writeStored } from "./storage.js";
 
 export type RendererMode = "webgl" | "dom";
 /** Why the terminal is on its current renderer. */
@@ -53,20 +54,13 @@ export const sharedBudget = new ContextBudget(WEBGL_CONTEXT_CAP);
 export const FORCE_DOM_KEY = "kairos.terminal.forceDom";
 const forceDomListeners = new Set<(forceDom: boolean) => void>();
 
-function storage(): Storage | null {
-  try { return globalThis.localStorage ?? null; } catch { return null; }
-}
-
 export function readForceDom(): boolean {
-  try { return storage()?.getItem(FORCE_DOM_KEY) === "1"; } catch { return false; }
+  return readStored(FORCE_DOM_KEY) === "1";
 }
 
 /** Saves the setting and switches every live terminal at once. */
 export function writeForceDom(forceDom: boolean): void {
-  try {
-    if (forceDom) storage()?.setItem(FORCE_DOM_KEY, "1");
-    else storage()?.removeItem(FORCE_DOM_KEY);
-  } catch { /* a per-device convenience; live terminals still switch */ }
+  writeStored(FORCE_DOM_KEY, forceDom ? "1" : null);
   for (const listener of [...forceDomListeners]) listener(forceDom);
 }
 

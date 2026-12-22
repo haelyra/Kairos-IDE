@@ -13,7 +13,7 @@ import type { TaskView } from "@kairos/ksp/ksp";
 // The host banner moved to the queue rail; the mobile tasks screen imports it from here (KAI-097).
 export { HostBanner } from "./queue/HostBanner.js";
 
-export function Sidebar(props: { bridge: KairosBridge; model: ListModel; selectedAgentId: string | null; onOpenAgent: (agentId: string) => void; restoreTerminalFocus?: () => void; dimensions?: () => { cols: number; rows: number } }) {
+export function Sidebar(props: { bridge: KairosBridge; model: ListModel; selectedAgentId: string | null; onOpenAgent: (agentId: string) => void; dimensions?: () => { cols: number; rows: number } }) {
   const intents = { openAgent: props.onOpenAgent, openDocument() {}, openFiles() {}, setMode() {} };
   return (
     <QueueRail
@@ -21,7 +21,6 @@ export function Sidebar(props: { bridge: KairosBridge; model: ListModel; selecte
       model={props.model}
       intents={intents}
       selectedAgentId={props.selectedAgentId}
-      {...(props.restoreTerminalFocus !== undefined ? { restoreTerminalFocus: props.restoreTerminalFocus } : {})}
       {...(props.dimensions !== undefined ? { dimensions: props.dimensions } : {})}
     />
   );

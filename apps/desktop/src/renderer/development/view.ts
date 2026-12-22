@@ -5,6 +5,7 @@
 // Focus Queue's user-facing text (ProjectTabView.swift, SideDocumentPane.swift,
 // QueueView.swift). No React and no I/O, so node tests cover it directly.
 import { joinDisplayParts } from "@kairos/domain/format-status";
+import { timeAgo } from "../format.js";
 import {
   ARTIFACT_DESCRIPTIONS, DEVELOPMENT_PHASES, PHASE_TITLES, STEP_STATUS_LABELS,
   artifactsOf, catalogArtifactForFile, completeAdvance, currentStep, dependencyOrdered, fileNameForArtifact, gatingSteps,
@@ -13,15 +14,17 @@ import {
   type DevelopmentStepStatus, type DevelopmentStewardRun, type DevelopmentTicket,
 } from "@kairos/domain/development";
 import type { ContractStatus, ContractsResponse, DevelopmentArtifactInfo, DevelopmentGet, DevelopmentOp } from "../api/development.js";
+import type { Tone } from "../ui/index.js";
 
 /** Focus Queue's off-state text (ProjectTabView.processSection). */
-export const OFF_TEXT = "Track concept → planning → scaffolding → modules → QA → release for this project. The placement model links new tasks and files to steps in the background, task status moves linked steps, and you accept each step. Agents get one line naming their step.";
+export const OFF_TEXT = "Track this project from concept through planning, scaffolding, modules and QA to release, and accept each step when its work is done.";
 export const CONTRACT_STEP_TEXT = "Generate, edit, and sign off both in Agent contracts below.";
-export const CONTRACTS_FOOTNOTE = "Signed contracts reach agents by role: engineering launches get the engineering contract; task chat, project QChat, and orchestrator launches get the orchestrator contract. Saving one in the viewer signs it off.";
-export const EXPERIMENTAL_BADGE = "EXPERIMENTAL · OPTIONAL";
+export const CONTRACTS_FOOTNOTE = "Open a contract to edit it; saving it in the viewer signs it off for that role's agents.";
+export const EXPERIMENTAL_BADGE = "Optional";
 export const EXPERIMENTAL_HELP = "Tracked but never required: the phase can be accepted while this step stays open.";
-export const FEATURE_EXPERIMENTAL_HELP = "The development process is experimental: it may change, and it can be turned off per project.";
-export const NO_MODULES_TEXT = "No modules yet. Optional and experimental: add a module when its design file starts, even as a stub. Success criteria never block a phase.";
+export const NO_MODULES_TEXT = "No modules yet: add one by starting its design file, even as a stub.";
+/** The timeline caption of an earlier phase whose steps are not all accepted. */
+export const OVERDUE_TEXT = "Not finished";
 export const MODULE_FILE_DESCRIPTION = "The module's responsibilities, interfaces, design, and success criteria. Criteria review is separate from implementation and QA.";
 export const MODULE_STATUS_HINT = "Choose an earlier state to undo. Criteria acceptance does not verify implementation or QA.";
 
@@ -47,18 +50,13 @@ export function markerLabel(step: DevelopmentStep, status: DevelopmentStepStatus
   return `${step.title}: ${STEP_STATUS_LABELS[status]}. Activate to mark ${STEP_STATUS_LABELS[completeAdvance(status)].toLowerCase()}.`;
 }
 
-/** A phase's gating steps and how many are accepted (the track's fill). */
+/** A phase's gating steps and how many are accepted (the timeline bar's fill). */
 export function phaseProgress(process: DevelopmentProcess, phase: DevelopmentPhase): { accepted: number; total: number } {
   const gating = stepsIn(phase).filter((s) => !s.isExperimental);
   return { accepted: gating.filter((s) => stepStatus(process, s) === "accepted").length, total: gating.length };
 }
 
 export function phaseTitle(phase: DevelopmentPhase): string { return PHASE_TITLES[phase]; }
-
-/** "Move the project to Phase 0" or "Current phase" (Focus Queue's phase stepper help). */
-export function phaseHelp(process: DevelopmentProcess, phase: DevelopmentPhase): string {
-  return phase === process.currentPhase ? "Current phase" : `Move the project to ${PHASE_TITLES[phase]}`;
-}
 
 /** The step's documents with their state; development.get's list wins, the process fills in what it lacks. */
 export function stepArtifacts(data: DevelopmentGet, step: DevelopmentStep): DevelopmentArtifactInfo[] {
@@ -104,23 +102,9 @@ export function noteHelp(source: string | undefined): string {
 export function stewardCaption(run: DevelopmentStewardRun | undefined, running: boolean, now: number = Date.now()): string {
   if (running) return "Reviewing new tasks and files…";
   if (run === undefined) return "Updates itself from task status and project files.";
-  const when = relativeTime(run.ranAt, now);
+  const when = timeAgo(run.ranAt, now) ?? run.ranAt;
   if (run.error !== undefined) return `Last sync failed ${when}: ${run.error}`;
   return `Synced ${when}${run.model !== undefined ? ` · ${run.model}` : ""}. ${run.summary ?? ""}`.trimEnd();
-}
-
-/** "2 minutes ago", "yesterday": Foundation's named relative presentation. */
-export function relativeTime(iso: string, now: number = Date.now()): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return iso;
-  const seconds = Math.round((at - now) / 1000);
-  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-  const abs = Math.abs(seconds);
-  if (abs < 60) return rtf.format(seconds, "second");
-  if (abs < 3600) return rtf.format(Math.round(seconds / 60), "minute");
-  if (abs < 86_400) return rtf.format(Math.round(seconds / 3600), "hour");
-  if (abs < 7 * 86_400) return rtf.format(Math.round(seconds / 86_400), "day");
-  return rtf.format(Math.round(seconds / (7 * 86_400)), "week");
 }
 
 // ----------------------------------------------------------------------- contracts
@@ -134,6 +118,9 @@ export const CONTRACT_DESCRIPTIONS: Readonly<Record<AgentContractRole, string>> 
 
 export type ContractChip = { label: string; tone: "success" | "warning" | "accent" | "muted"; help: string; openable: boolean };
 
+/** A contract chip's dot or badge tone: the one map the Process view and Settings › Harness share. */
+export const CONTRACT_CHIP_TONES: Readonly<Record<ContractChip["tone"], Tone>> = { success: "success", warning: "warning", accent: "info", muted: "neutral" };
+
 /** Focus Queue's contract chip label, color and help (ProjectTabView.contractChip, contractHelp). */
 export function contractChip(status: ContractStatus, now: number = Date.now()): ContractChip {
   const lines: string[] = [];
@@ -141,7 +128,7 @@ export function contractChip(status: ContractStatus, now: number = Date.now()): 
   switch (status.state) {
     case "live":
       label = "live"; tone = "success";
-      lines.push(`Signed off${status.signoff !== undefined ? ` ${relativeTime(status.signoff.signedAt, now)}` : ""}. ${CONTRACT_TITLES[status.role]} agents get its Essentials.`);
+      lines.push(`Signed off${status.signoff !== undefined ? ` ${timeAgo(status.signoff.signedAt, now) ?? status.signoff.signedAt}` : ""}. ${CONTRACT_TITLES[status.role]} agents get its Essentials.`);
       break;
     case "pending":
       label = "changes pending sign-off"; tone = "warning";
@@ -164,8 +151,8 @@ export function contractChip(status: ContractStatus, now: number = Date.now()): 
 export function generateLabel(contracts: ContractsResponse | null): { label: string; help: string } {
   const anyFile = (contracts?.contracts ?? []).some((c) => c.state !== "missing" || c.has_draft);
   return anyFile
-    ? { label: "Regenerate", help: "Draft new versions beside the current files with your QChat model. The live contracts change only when you sign off." }
-    : { label: "Generate", help: "Draft both contracts from the planning documents with your QChat model, then review and sign off." };
+    ? { label: "Regenerate", help: "Draft new versions beside the current files with your Queue chat model. The live contracts change only when you sign off." }
+    : { label: "Generate", help: "Draft both contracts from the planning documents with your Queue chat model, then review and sign off." };
 }
 
 // ----------------------------------------------------------------------- next for you
@@ -199,7 +186,7 @@ export function nextForYou(data: DevelopmentGet, contracts: ContractsResponse | 
   }
   for (const c of contracts?.contracts ?? []) {
     if (c.state === "unsigned" || c.state === "pending" || (c.state === "missing" && c.has_draft)) {
-      return { kind: "sign", title: `Sign off ${c.file}`, detail: `${CONTRACT_TITLES[c.role]} agents get only signed text. Open it, then Sign off in the viewer.`, contract: c };
+      return { kind: "sign", title: `Sign off ${contractOpenPath(c)}`, detail: `${CONTRACT_TITLES[c.role]} agents get only signed text. Open it, then Sign off in the viewer.`, contract: c };
     }
   }
   if (phaseIsAccepted(process)) {
@@ -346,7 +333,7 @@ export function signOffHelp(isDraft: boolean, status: ContractStatus): string {
 }
 
 export function reviewHelp(stepTitle: string): string {
-  return `${stepTitle}: checking off every document of a step marks it complete. Right-click the step marker in the Process view to reopen it.`;
+  return `${stepTitle}: checking off every document of a step marks it complete. Right-click the step marker in Dev plan to reopen it.`;
 }
 
 // ----------------------------------------------------------------------- modules phase (canvas fb-3)
@@ -378,7 +365,7 @@ export function moduleLinkOp(process: DevelopmentProcess, taskKey: string, modul
 }
 
 /** BUILD or QA for a module task row. */
-export function moduleTaskTag(process: DevelopmentProcess, taskKey: string): "BUILD" | "QA" | null {
+export function moduleTaskTag(process: DevelopmentProcess, taskKey: string): "Build" | "QA" | null {
   const step = process.links[taskKey.toUpperCase()]?.step;
-  return step === MODULE_QA_STEP ? "QA" : step === MODULE_BUILD_STEP ? "BUILD" : null;
+  return step === MODULE_QA_STEP ? "QA" : step === MODULE_BUILD_STEP ? "Build" : null;
 }

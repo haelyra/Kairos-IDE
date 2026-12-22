@@ -25,7 +25,7 @@ Automatic capture is still being tuned, so check what it saves.
 - **Agent multiplexer.** Watch up to six live agent terminals at once, with more on further pages. Drag panes to rearrange them, zoom into one, and see who is working, waiting for you, or finished. Agents keep running when you close the window.
 - **UI prototyping.** An agent opens a mockup in the canvas. You edit it directly on the page and leave comments, and the agent gets your changes back as structured data it can act on.
 - **Orchestration.** Make one agent a task's orchestrator and it starts and directs the others, each in its own Git worktree. A project-wide Orchestrator can also watch your open agents (*experimental*), answer routine questions, nudge ones that stop early, and bring you only what needs a decision.
-- **Process view (*experimental*).** Track a project's development plan by phase, step and module, with a project map and agent contracts.
+- **Process.** See a project's tasks as a dependency tree, a board, a grid or by device, and its scheduled agents on a timeline. The Dev plan tab (*experimental*) tracks the project by phase, step and module, with a project map and agent contracts.
 - **Task matching.** Kairos files new work under the task it belongs to, or starts a new one, so related agents share context.
 - **Review and scheduling.** Read an agent's changes and evidence in one place, and schedule agents to start later.
 - **Phone access.** Check on agents, answer them and start new ones from your [iPhone or Android phone](#use-it-on-your-phone).

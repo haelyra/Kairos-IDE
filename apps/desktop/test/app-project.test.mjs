@@ -8,7 +8,7 @@ import { ListModel } from "../dist/renderer/load.js";
 import { cardProjectName, rememberedSort, rememberSort } from "../dist/renderer/queue/queue-view.js";
 import { orderedProjects } from "../dist/renderer/queue/ProjectHeader.js";
 import { processProjectOf } from "../dist/renderer/development/model.js";
-import { appCommands, IDLE_CONTEXT } from "../dist/renderer/commands/app-commands.js";
+import { appCommands, commandTitle, IDLE_CONTEXT } from "../dist/renderer/commands/app-commands.js";
 import { FakeBridge, taskView } from "./fake-bridge.mjs";
 
 const ALL = { project_id: APP_PROJECT_ID, name: "All", task_prefix: "ALL" };
@@ -95,12 +95,15 @@ test("the project menu puts All first, whatever order the list arrives in", () =
   assert.deepEqual(orderedProjects([KAIROS, ECC]).map((p) => p.name), ["Kairos", "ECC"]);
 });
 
-test("All has no development process: Process reads nothing and its command is off", () => {
+test("All has no development process: Dev plan reads nothing; the Process command opens in every scope (KAI-325)", () => {
   assert.equal(processProjectOf(APP_PROJECT_ID), null);
   assert.equal(processProjectOf("p1"), "p1");
-  const process = appCommands({ newTask() {}, openProcess() {} }).find((c) => c.id === "process.open");
-  assert.ok(process !== undefined, "the Process command exists");
-  const ctx = { ...IDLE_CONTEXT, hasProject: true };
-  assert.equal(process.enabled(ctx), true);
-  assert.equal(process.enabled({ ...ctx, appScope: true }), false);
+  let toggled = 0;
+  const process = appCommands({ newTask() {}, toggleProcess() { toggled += 1; } }).find((c) => c.id === "process.open");
+  assert.equal(process.enabled(IDLE_CONTEXT), true, "the schedule needs no project, and nothing in it is experimental");
+  assert.equal(process.enabled({ ...IDLE_CONTEXT, modalOpen: true }), false);
+  process.run(IDLE_CONTEXT);
+  assert.equal(toggled, 1);
+  assert.equal(commandTitle(process, IDLE_CONTEXT), "Open Process");
+  assert.equal(commandTitle(process, { ...IDLE_CONTEXT, processOpen: true }), "Close Process");
 });

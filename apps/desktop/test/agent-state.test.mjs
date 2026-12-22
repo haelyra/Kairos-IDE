@@ -74,20 +74,20 @@ test("ended headers offer Relaunch without conversation continuity and Resume on
     await loads.load(); await turn();
     const html = renderToStaticMarkup(createElement(AgentPane, { bridge, loads, agentId: "a1", stateModel: header }));
     if (action === "Relaunch") {
-      assert.match(html, /Relaunch \(fresh conversation\)/);
+      assert.match(html, /data-state="closed"[^>]*><span class="ui-button-label">Relaunch</, "its hint is a tooltip");
       assert.doesNotMatch(html, />Resume</);
     } else {
       assert.match(html, />Resume</);
-      assert.doesNotMatch(html, /Relaunch \(fresh conversation\)/);
+      assert.doesNotMatch(html, />Relaunch</);
     }
   }
 });
 
-test("KAI-220: the pane offers Pause while live, and Play for a paused or sleeping agent whose runtime kairosd cleared", async (t) => {
+test("KAI-220: the pane keeps Pause and Terminate in its menu while live, and shows Play for a paused or sleeping agent whose runtime kairosd cleared", async (t) => {
   const key = { session_id: "s1", runtime_epoch: 1 };
   const base = { provider: "claude", provider_session_id: "c1", status_runtime: { ...key, runtime_id: "r1" } };
   for (const [agent, shown, hidden] of [
-    [{ ...base, runtime: key }, />Pause</, />(Play|Resume)</],
+    [{ ...base, runtime: key }, /aria-label="Agent options"/, />(Pause|Terminate|Play|Resume)</],
     [{ ...base, runtime: null, status: statusView({ state: "sleeping", ended: "exited" }), end_cause: { reason: "paused", by: "user", paused_at: "2026-12-14T12:00:00.000Z" } }, />Play</, />(Pause|Resume)<|Relaunch/],
     [{ ...base, runtime: null, status: statusView({ state: "sleeping", ended: "exited" }) }, />Play</, />(Pause|Resume)<|Relaunch/],
   ]) {
@@ -107,6 +107,16 @@ test("disposing the header ignores late reads and sends no follow-up task reques
   assert.equal(bridge.callsOf("task.get").length, before);
 });
 
+test("a deleted agent (a restored layout naming it) reads as gone, not as a failed request", async (t) => {
+  const { bridge, loads, header } = fixture(t);
+  bridge.on("agent.get", async () => { throw Object.assign(new Error("no agent with that agent_id"), { code: "E_NOT_FOUND" }); });
+  await loads.load(); await turn(); await turn();
+  assert.equal(header.current.gone, true);
+  const html = renderToStaticMarkup(createElement(AgentPane, { bridge, agentId: "a1", loads, stateModel: header }));
+  assert.match(html, /This agent no longer exists\. Pick an agent in the queue\./);
+  assert.doesNotMatch(html, /agent\.get|failed/);
+});
+
 test("sidebar snapshot and header reads share one eight-request budget", async (t) => {
   const { bridge, loads, header } = fixture(t); const gate = deferred(); let active = 0; let maximum = 0;
   bridge.on("task.list", async () => ({ tasks: Array.from({ length: 10 }, (_, i) => taskView({ task_id: `t${i}` })), next_cursor: null }));
@@ -119,6 +129,18 @@ test("sidebar snapshot and header reads share one eight-request budget", async (
   assert.ok(maximum <= 8); assert.equal(header.current.vm.agent.agent_id, "a1");
 });
 
+test("a request in the pane offers Answer (the terminal) and a quiet Dismiss, never Acknowledge", async (t) => {
+  const { bridge, loads, header } = fixture(t);
+  const record = { attention_id: "n1", agent_id: "a1", kind: "waiting_approval", summary: "Approve running pnpm run ci:quick", resolved_at: null, acknowledged_at: null };
+  bridge.on("agent.get", async () => ({ agent: agentView({ runtime: { session_id: "s1", runtime_epoch: 1 }, status: statusView({ state: "waiting_approval" }), attention: [record] }) }));
+  await loads.load(); await turn();
+  const html = renderToStaticMarkup(createElement(AgentPane, { bridge, loads, agentId: "a1", stateModel: header }));
+  assert.match(html, /class="attention-summary">Approve running pnpm run ci:quick</, "the agent's own words");
+  assert.match(html, /data-variant="primary"[^>]*data-state="closed"><span class="ui-button-label">Answer</, "its hint is a tooltip");
+  assert.match(html, /data-variant="ghost"[^>]*data-state="closed"><span class="ui-button-label">Dismiss</, "its hint is a tooltip");
+  assert.doesNotMatch(html, /Acknowledge/);
+});
+
 test("KAI-240: the pane says why messages do not reach an agent without hooks, with the command as code; gone with the notice", async (t) => {
   const { bridge, loads, header } = fixture(t);
   const text = "This agent cannot receive messages or scheduled prompts, because other accounts can change ~/.local: run `chmod go-w ~/.local`, then restart the agent.";
@@ -126,7 +148,7 @@ test("KAI-240: the pane says why messages do not reach an agent without hooks, w
   bridge.on("agent.get", async () => ({ agent }));
   const pane = () => renderToStaticMarkup(createElement(AgentPane, { bridge, loads, agentId: "a1", stateModel: header }));
   await loads.load(); await turn();
-  assert.match(pane(), /<div class="banner bad" role="status" data-hooks-off="none">This agent cannot receive messages or scheduled prompts, because other accounts can change ~\/\.local: run <code[^>]*>chmod go-w ~\/\.local<\/code>, then restart the agent\.<\/div>/);
+  assert.match(pane(), /data-tone="danger"[^>]*role="status" data-hooks-off="none">[\s\S]*?This agent cannot receive messages or scheduled prompts, because other accounts can change ~\/\.local: run <code class="agent-notice-command">chmod go-w ~\/\.local<\/code>, then restart the agent\./);
   agent = agentView();
   await header.refresh();
   assert.doesNotMatch(pane(), /data-hooks-off/);
@@ -139,7 +161,7 @@ test("KAI-240: the pane says that a message waits for a draft in the input box; 
   bridge.on("agent.get", async () => ({ agent }));
   const pane = () => renderToStaticMarkup(createElement(AgentPane, { bridge, loads, agentId: "a1", stateModel: header }));
   await loads.load(); await turn();
-  assert.ok(pane().includes(`<div class="banner" role="status" data-messages-waiting="1">${text}</div>`), pane());
+  assert.match(pane(), new RegExp(`data-tone="warning"[^>]*role="status" data-messages-waiting="1">[\\s\\S]*?${text.replace(/[.]/g, "\\.")}`));
   agent = agentView();
   await header.refresh();
   assert.doesNotMatch(pane(), /data-messages-waiting/);

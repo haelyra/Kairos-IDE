@@ -5,6 +5,7 @@
 // buttons that call onOpenDocument, and every other link is inert text with
 // its URL shown beside it.
 import { Fragment, useMemo, type ReactNode } from "react";
+import { TextLink } from "../ui/index.js";
 import { classifyLink } from "./links.js";
 import { parseMarkdown, plainText, type Block, type Inline } from "./md-parser.js";
 
@@ -12,7 +13,7 @@ export type MarkdownLinkOptions = {
   /** KAI-338: optional chat file-link hook. When provided, links that match `parseFileLink` become clickable buttons without changing viewers/links.ts for regular documents. */
   parseFileLink?: (href: string) => boolean;
   onOpenFileLink?: (href: string) => void;
-  linkifyText?: (text: string, keyPrefix: string) => ReactNode[];
+  linkifyText?: (text: string) => ReactNode;
 };
 
 export type MarkdownViewProps = {
@@ -38,8 +39,8 @@ function inlines(nodes: Inline[], ctx: Ctx, keyPrefix = ""): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}${index}`;
     switch (node.t) {
-      case "text": return ctx.fileLinks?.linkifyText !== undefined ? <Fragment key={key}>{ctx.fileLinks.linkifyText(node.v, `${key}.`)}</Fragment> : <Fragment key={key}>{node.v}</Fragment>;
-      case "code": return <code key={key} className="viewer-md-code">{ctx.fileLinks?.linkifyText !== undefined ? ctx.fileLinks.linkifyText(node.v, `${key}.`) : node.v}</code>;
+      case "text": return ctx.fileLinks?.linkifyText !== undefined ? <Fragment key={key}>{ctx.fileLinks.linkifyText(node.v)}</Fragment> : <Fragment key={key}>{node.v}</Fragment>;
+      case "code": return <code key={key} className="viewer-md-code">{ctx.fileLinks?.linkifyText !== undefined ? ctx.fileLinks.linkifyText(node.v) : node.v}</code>;
       case "em": return <em key={key}>{inlines(node.c, ctx, `${key}.`)}</em>;
       case "strong": return <strong key={key}>{inlines(node.c, ctx, `${key}.`)}</strong>;
       case "del": return <del key={key}>{inlines(node.c, ctx, `${key}.`)}</del>;
@@ -57,7 +58,7 @@ function inlines(nodes: Inline[], ctx: Ctx, keyPrefix = ""): ReactNode[] {
           return <button key={key} type="button" className="viewer-md-link" title={`#${target.slug}`} onClick={(event) => scrollToAnchor(event.currentTarget, target.slug)}>{label}</button>;
         }
         if (ctx.fileLinks?.onOpenFileLink !== undefined && ctx.fileLinks.parseFileLink?.(node.href) === true) {
-          return <button key={key} type="button" className="viewer-md-link chat-file-link" title={`Open in Review: ${node.href}`} onClick={() => ctx.fileLinks!.onOpenFileLink!(node.href)}>{label}</button>;
+          return <TextLink key={key} className="chat-file-link" title={`Open in Review: ${node.href}`} onOpen={() => ctx.fileLinks!.onOpenFileLink!(node.href)}>{label}</TextLink>;
         }
         const text = plainText(node.c);
         return (

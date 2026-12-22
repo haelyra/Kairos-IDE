@@ -4,7 +4,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACCOUNT_LABEL, type NodeAccountProvider } from "@kairos/domain/provider-accounts";
 import type { KairosBridge } from "../bridge.js";
-import { MARK_GLYPH, MARK_LABEL } from "../walkthrough/accounts.js";
+import { SettingCaption, SettingsSection } from "../settings/primitives.js";
+import { Banner, Button, Spinner, StatusDot } from "../ui/index.js";
+import { MARK_LABEL, MARK_TONE } from "../walkthrough/accounts.js";
 import { NODE_POLL_MS, NODE_SIGN_IN_EXPIRED, NODE_SIGN_IN_WAIT_MS, mergeAccount, nodeAccountRow, readNodeAccounts, replaceAccounts, signInDone, type NodeAccountsState } from "./node-accounts.js";
 
 export function NodeAccountsView(props: {
@@ -14,29 +16,28 @@ export function NodeAccountsView(props: {
 }) {
   const { node, state } = props;
   return (
-    <section className="settings-sign-in" aria-label={`Agent sign-ins on ${node}`}>
+    <SettingsSection title={`Agent sign-ins on ${node}`}
+      detail={`Sign in opens a terminal window here. The sign-in is stored on ${node}, where whoever administers that computer could use it.`}>
       <div className="tour-accounts">
-        {state.phase === "loading" ? <p className="muted" role="status">Checking {node}…</p>
-          : state.phase === "failed" ? <p className="muted" role="alert">{state.note}</p>
+        {state.phase === "loading" ? <SettingCaption>Checking {node}…</SettingCaption>
+          : state.phase === "failed" ? <Banner tone="warning" role="alert">{state.note}</Banner>
           : state.accounts.map((account) => {
             const row = nodeAccountRow(node, account, { waiting: props.waiting.has(account.provider), canSignIn: props.canSignIn, problem: props.problems.get(account.provider) });
-            const mark = row.label ?? MARK_LABEL[row.mark];
             const label = ACCOUNT_LABEL[account.provider];
             return (
               <div className={`tour-account ${row.mark}`} key={account.provider}>
-                <span className="tour-account-mark" role="img" aria-label={mark} title={mark}>{MARK_GLYPH[row.mark]}</span>
+                <StatusDot tone={MARK_TONE[row.mark]} label={row.label ?? MARK_LABEL[row.mark]} />
                 <div className="tour-account-text"><b>{label}{account.version === null ? "" : ` ${account.version}`}</b><span>{row.detail}</span></div>
-                {row.action === "sign-in" ? <button type="button" className="tour-button primary" aria-label={`${row.button ?? "Sign in"}: ${label} on ${node}`} onClick={() => props.onSignIn(account.provider)}>{row.button ?? "Sign in"}</button> : null}
-                {row.action === "waiting" ? <button type="button" className="tour-button" disabled>Waiting…</button> : null}
+                {row.action === "sign-in" ? <Button size="sm" aria-label={`${row.button ?? "Sign in"}: ${label} on ${node}`} onClick={() => props.onSignIn(account.provider)}>{row.button ?? "Sign in"}</Button> : null}
+                {row.action === "waiting" ? <Button size="sm" icon={<Spinner />} disabled>Waiting…</Button> : null}
               </div>
             );
           })}
         <div className="tour-accounts-foot">
-          <button type="button" className="tour-skip" onClick={props.onRefresh} disabled={props.checking}>{props.checking ? "Checking…" : "↻ Refresh"}</button>
-          <span>Sign in opens a terminal window here. The sign-in is stored on {node}, where whoever administers that computer could use it.</span>
+          <Button variant="ghost" size="sm" onClick={props.onRefresh} disabled={props.checking}>{props.checking ? "Checking…" : "Check again"}</Button>
         </div>
       </div>
-    </section>
+    </SettingsSection>
   );
 }
 

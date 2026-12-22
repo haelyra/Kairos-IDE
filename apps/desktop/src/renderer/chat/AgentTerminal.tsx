@@ -5,10 +5,13 @@
 // (KAI-158) the phone's agent screen and Sessions grid (mobile/AgentScreen.tsx, mobile/SessionGrid.tsx).
 import { useCallback, useMemo, useRef, useState, type ComponentProps } from "react";
 import { isApprovalProvider, parseApprovalDialog, parseChoiceDialog } from "@kairos/domain/approval-dialog";
+import { sendThroughTerminal } from "../agent-message.js";
 import { TerminalView, type EarlierState, type TerminalViewHandle } from "../TerminalView.js";
+
 import { chatTranscript, dialogRow, type ChatSnapshot } from "../terminal-chat.js";
 import { ChatView } from "./ChatView.js";
 import { chatStyle, useChatPrefs, type AgentView } from "./chat-prefs.js";
+import { SegmentedControl, type SegmentedOption } from "../ui/index.js";
 import type { ChatFileLink } from "./file-links.js";
 import type { ReactNode } from "react";
 
@@ -24,24 +27,16 @@ export const agentName = (provider: string): string => AGENT_NAMES[provider] ?? 
 /** Esc: Claude Code, Codex, Kimi, Copilot, Gemini and Antigravity all stop a running turn with it. */
 const INTERRUPT = "\u001b";
 
-/** Sends the composer's text; null once it is on its way, else why not. */
-export function sendChat(handle: Pick<TerminalViewHandle, "sendMessage"> | null, text: string, provider: string): string | null {
-  return handle === null ? "The terminal is not connected yet." : handle.sendMessage(text, provider);
-}
-
 type TerminalProps = ComponentProps<typeof TerminalView>;
 
-/** The Chat | Terminal switch of one agent's view. */
+const VIEW_OPTIONS: readonly SegmentedOption<AgentView>[] = [
+  { value: "chat", label: "Chat", title: "Only what you and the agent say, in a reading font" },
+  { value: "terminal", label: "Terminal", title: "The agent's terminal, commands and all" },
+];
+
+/** The Chat | Terminal switch of one agent's view (the phone's agent screen; a desktop pane has it in its ⋯ menu). */
 export function AgentViewSwitch(props: { view: AgentView; onChange: (view: AgentView) => void }) {
-  return (
-    <span className="agent-view-switch" role="group" aria-label="Agent view">
-      {(["chat", "terminal"] as const).map((v) => (
-        <button key={v} type="button" aria-pressed={props.view === v}
-          title={v === "chat" ? "Only what you and the agent say, in a reading font" : "The agent's terminal, commands and all"}
-          onClick={() => props.onChange(v)}>{v === "chat" ? "Chat" : "Terminal"}</button>
-      ))}
-    </span>
-  );
+  return <SegmentedControl<AgentView> className="agent-view-switch" size="sm" ariaLabel="Agent view" value={props.view} options={VIEW_OPTIONS} onValueChange={props.onChange} />;
 }
 
 export function AgentTerminal(props: TerminalProps & {
@@ -70,9 +65,14 @@ export function AgentTerminal(props: TerminalProps & {
   const [draft, setDraft] = useState("");
   const [earlier, setEarlier] = useState<EarlierState>(null);
   const handle = useRef<TerminalViewHandle | null>(null);
+  const surface = useRef<HTMLDivElement | null>(null);
   const onHandle = useCallback((h: TerminalViewHandle | null) => {
     handle.current = h;
-    handleRef?.(h);
+    // In Chat view the terminal is hidden, so the keyboard goes to the message field.
+    handleRef?.(h === null ? null : { ...h, focus: () => {
+      const field = surface.current?.querySelector<HTMLElement>(".chat textarea:not(:disabled)");
+      if (field != null) field.focus(); else h.focus();
+    } });
   }, [handleRef]);
 
   const dialog = useMemo(() => (snapshot !== null && isApprovalProvider(provider) ? parseApprovalDialog(provider, snapshot.screen) : null), [snapshot, provider]);
@@ -89,7 +89,7 @@ export function AgentTerminal(props: TerminalProps & {
   const working = transcript.working ?? (busy === true ? "Working…" : null);
 
   return (
-    <div className={`agent-surface${chat ? " chat-on" : ""}`}>
+    <div ref={surface} className={`agent-surface${chat ? " chat-on" : ""}`}>
       <TerminalView {...terminal} visible={terminal.visible !== false && !chat} handleRef={onHandle} chat={chat} onChat={setSnapshot} onEarlier={setEarlier} />
       {chat ? (
         <ChatView
@@ -101,7 +101,7 @@ export function AgentTerminal(props: TerminalProps & {
           canSend={ended !== true}
           draft={draft}
           onDraft={setDraft}
-          onSend={(text) => sendChat(handle.current, text, provider)}
+          onSend={(text) => sendThroughTerminal(handle.current, text, provider)}
           onOption={(n) => { handle.current?.sendMessage(String(n), provider); }}
           onStop={() => handle.current?.sendText(INTERRUPT)}
           compact={compact === true}

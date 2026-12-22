@@ -24,9 +24,9 @@ export function registerQChat(handlers: HandlerRegistry, service: () => Promise<
       // KAI-186: a paired phone reads a task's Orchestrator chat (qchat.get, remote observe; the
       // gateway's project scope requires task:<KEY>). Every write stays desktop and cli.
       const reader = type === "qchat.get" && request.role === "remote";
-      if (request.role !== "desktop" && request.role !== "cli" && !reader) return failWith(kspError("E_ROLE_FORBIDDEN", "only desktop and cli use QChat"));
+      if (request.role !== "desktop" && request.role !== "cli" && !reader) return failWith(kspError("E_ROLE_FORBIDDEN", "only desktop and cli use Queue chat"));
       const s = await service();
-      if (s === null) return failWith(kspError("E_NOT_READY", "QChat is unavailable; see kairosd's trace for qchat.unavailable", undefined, true));
+      if (s === null) return failWith(kspError("E_NOT_READY", "Queue chat is unavailable; see kairosd's trace for qchat.unavailable", undefined, true));
       return run(s, request, body);
     });
   }

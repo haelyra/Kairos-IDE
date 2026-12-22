@@ -41,7 +41,7 @@ export const NOTIFY_CLASS_HELP: Readonly<Record<NotifyClass, string>> = {
   blocked: "Needs approval, asked a question, is blocked, or failed.",
   idle: "A turn ended; the agent's output waits for your review or your next prompt.",
   requested: "An agent asked for attention, or Kairos lost track of a runtime.",
-  orchestrator: "The QChat orchestrator watching your agents needs a decision, an answer, or help it cannot give.",
+  orchestrator: "The Orchestrator watching your agents needs a decision, an answer, or help it cannot give.",
   notice: "An agent or a script sent you a message with kairos notify, often with a report attached.",
 };
 export const NOTIFY_CHANNEL_LABELS: Readonly<Record<NotifyChannel, string>> = { os: `This ${THIS_HOST}`, email: "Email", imessage: "iMessage" };
@@ -65,6 +65,11 @@ export interface NotifyRecord {
 
 /** KAI-156: a `kairos notify` record (kind requested, reason notify). Mirrors attention/record.ts isNoticeRecord, which this browser-safe module cannot import. */
 export const isNotice = (record: { kind?: unknown; reason?: unknown }): boolean => record.kind === "requested" && record.reason === "notify";
+
+/** KAI-333: whether acknowledging the record also resolves it, so an app offers Dismiss, not Acknowledge. Mirrors
+ *  attention/record.ts ACK_RESOLVES, which this browser-safe module cannot import (test/attention-notice.test.mjs checks). */
+export const acknowledgeResolves = (record: { kind?: unknown }): boolean =>
+  record.kind === "completed" || record.kind === "failed" || record.kind === "requested" || record.kind === "runtime_fault";
 
 /** Which preference row an attention record falls under. */
 export function notifyClassOf(record: Pick<NotifyRecord, "kind" | "reason">): NotifyClass {

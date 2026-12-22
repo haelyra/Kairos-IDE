@@ -1,10 +1,11 @@
 // QChat (KAI-130 QChat port; the maintainer, 2026-12-05): Focus Queue's QueueAgentChatView
 // (QueueView.swift) and QueueChatComponents.swift for the desktop. Top to bottom: the central
-// chat's tab strip, the settings bar (provider, model, effort, Clear Chat), the scope caption,
-// the transcript (QCHAT or ORCHESTRATOR over agent messages, YOU over the user's, each with a
+// chat's tab strip, the settings bar (provider, model, effort, Clear), the scope caption,
+// the transcript (each message under its author, "Orchestrator", "Assistant" or "You", with a
 // copy button), the progress row while a turn runs, and the composer (Return sends, Shift+Return
 // adds a line; the send button becomes Stop while a reply runs). Closing a tab that holds a
-// message, and Clear Chat, ask first, in FQ's words. kairosd runs every turn (qchat/model.ts).
+// message, and Clear, ask first in a dialog, in FQ's words. kairosd runs every turn (qchat/model.ts).
+// Built from the ui/ components; qchat.css only lays them out.
 //
 // KAI-154 (the maintainer, 2026-12-06): the central chat has two modes, chosen at the top. The Orchestrator
 // (one fixed conversation, and every task chat) wears its own theme color, shows its Watch agents
@@ -19,7 +20,8 @@
 // KAI-227 (the maintainer, 2026-12-15): the Orchestrator is the shown project's own chat, and says which
 // project it covers above the transcript and on each reply. All shows the All Orchestrator, with
 // each project's Orchestrator in a strip; a click shows that project's.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CopyIcon, PlusIcon, SquareIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import {
   QCHAT_ESCALATION_REASON_LABELS, QCHAT_LIMITS, QCHAT_MODE_LABELS, QCHAT_ORCHESTRATOR_TAB_ID, QCHAT_PROVIDER_LABELS, QCHAT_PROVIDERS, QCHAT_WATCH_REASON_LABELS,
   qchatModelDefaults, type QChatMode, type QChatProvider, type QChatWatchReason,
@@ -27,13 +29,15 @@ import {
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import { CORE_EFFORTS } from "../api/core-agents.js";
 import type { KairosBridge } from "../bridge.js";
+import { useCopied } from "../CopyButton.js";
+import { composing } from "../commands/keyboard.js";
 import { effortChoices, modelChoiceLabel, modelChoices } from "../launch-options.js";
 import { useLiveModels } from "../model-catalog.js";
-import { MenuButton, type MenuItem } from "../queue/Menu.js";
+import { Badge, Button, Dialog, IconButton, MenuButton, SegmentedControl, Spinner, Switch, Tab, TabList, Tabs, VisuallyHidden, type MenuItem } from "../ui/index.js";
 import { isAppProject } from "@kairos/domain/project-rules";
-import { IconArrowUp, IconChat, IconCheck, IconChevronDown, IconClose, IconCopy, IconPersonCircle, IconPlus, IconStopSquare, IconTerminal } from "../queue/icons.js";
 import { markdownElements, type MarkdownLinkOptions } from "../viewers/MarkdownView.js";
-import { chatFileLinkTitle, parseChatFileLink, splitChatLinks, type ChatFileLink } from "../chat/file-links.js"; // KAI-338
+import { FileLinkText, type OpenFileLink } from "../chat/FileLinkText.js";
+import { parseChatFileLink } from "../chat/file-links.js"; // KAI-338
 import { useChatFileLinkOpener } from "../chat/useChatFileLink.js";
 import { useWorkbenchIntents } from "../workbench/intents.js";
 import {
@@ -41,6 +45,7 @@ import {
   type QChatEscalationView, type QChatFeed, type QChatLiveView, type QChatMessageView, type QChatNeedsYou, type QChatState, type QChatTabView, type QChatTarget, type QChatView,
 } from "./model.js";
 import { orchestratorCss } from "./orchestrator-theme.js";
+import { backgroundPrefs } from "../theme/background-theme.js";
 import { insertIntoField, useFileDropZone } from "../file-drop/useFileDrop.js"; // KAI-174
 import { promptDropText } from "../file-drop/text.js";
 import type { QChatSide } from "../shell/view-prefs.js";
@@ -54,7 +59,7 @@ export const QCHAT_PLACEHOLDER_ALL = "Ask about all your projects";
 export const QCHAT_PLACEHOLDER_ORCHESTRATOR = "Ask the Orchestrator about this project";
 export const QCHAT_PLACEHOLDER_TASK = "Discuss this task or update its plan";
 /** The Watch agents switch's help, in the panel and in Settings. */
-export const WATCH_HELP = "When an agent in an open task stops (a question, a usage limit, an error, a turn that ended early), the Orchestrator reads its state and acts: it answers from the documentation, hands work to another provider, or resumes it, and notifies you only when it needs you. One switch covers every project; each project's Orchestrator handles its own agents.";
+export const WATCH_HELP = "When an agent in an open task stops, the Orchestrator answers, resumes, or hands off its work, and notifies you only when it needs you.";
 export const CLOSE_TAB_MESSAGE = "Its transcript is erased and its session closes, stopping any running reply.";
 export const COPILOT_QCHAT_CAPABILITIES = "Copilot works through Kairos tools: read files, edit task files and run this mode’s permitted Kairos commands.";
 
@@ -134,37 +139,38 @@ function ProjectStrip(props: { state: QChatState; projects: readonly QChatProjec
     <div className="qchat-projects" role="group" aria-label="Project Orchestrators">
       {projects.map((p) => {
         const row = rows.get(p.project_id);
-        const needs = row?.escalation_count ?? 0;
         return (
-          <button key={p.project_id} type="button" className="qchat-project" title={`Open the ${p.name} Orchestrator`} onClick={() => props.onSelect(p.project_id)}>
-            <span className="qchat-project-name">{p.name}</span>
-            {row?.responding === true ? <span className="qchat-spinner" aria-label="Working" /> : null}
-            {needs > 0 ? <span className="qchat-mode-badge" aria-label={`${needs} need you`}>{needs}</span> : null}
-          </button>
+          <Button key={p.project_id} size="sm" className="qchat-project" title={`Open the ${p.name} Orchestrator`} onClick={() => props.onSelect(p.project_id)}
+            trailing={<WorkState responding={row?.responding === true} needs={row?.escalation_count ?? 0} />}>{p.name}</Button>
         );
       })}
     </div>
   );
 }
 
+/**
+ * A spinner while a conversation works, and how many escalations wait on the user. It sits inside a
+ * segmented item, so the spinner is hidden from screen readers and "working" is part of the item's name.
+ */
+function WorkState(props: { responding: boolean; needs: number }) {
+  return (
+    <>
+      {props.responding ? <><Spinner /><VisuallyHidden>, working</VisuallyHidden></> : null}
+      {props.needs > 0 ? <Badge tone="warning" label={`${props.needs} need you`}>{props.needs}</Badge> : null}
+    </>
+  );
+}
+
 /** Closing asks first when the tab holds a user message or a reply runs (FQ closeNeedsConfirmation). */
 export const closeNeedsConfirmation = (tab: Pick<QChatTabView, "has_user_message" | "responding">): boolean => tab.has_user_message || tab.responding;
 
-type Confirm = { kind: "close"; tab: QChatTabView } | { kind: "clear" };
+export type QChatConfirm = { kind: "close"; tab: Pick<QChatTabView, "tab_id" | "title"> } | { kind: "clear" };
 
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* The webview may refuse; fall back. */ }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
+/** The confirmation's words, in FQ's: its title, what happens, and the destructive button. */
+export function confirmCopy(confirm: QChatConfirm, provider: QChatProvider): { title: string; message: string; action: string } {
+  return confirm.kind === "close"
+    ? { title: `Close ${confirm.tab.title}?`, message: CLOSE_TAB_MESSAGE, action: "Close chat" }
+    : { title: "Clear this conversation?", message: clearMessage(provider), action: "Clear conversation" };
 }
 
 /** The open escalation a reply's NEEDS-YOU line raised, if it is still open (same task, agent, reason, and text). */
@@ -186,13 +192,12 @@ function NeedsYouLines(props: { lines: readonly QChatNeedsYou[]; actions?: Needs
             <div className="qchat-needs-head">
               <span className="qchat-needs-tag">Needs you</span>
               <span className="qchat-needs-caption">{needsYouCaption(n)}</span>
-              <span className="spacer" />
               {n.agent_id !== null && actions?.onOpenAgent !== undefined ? (
-                <button type="button" className="fq-link" onClick={() => actions.onOpenAgent!(n.agent_id!)}>Open agent</button>
+                <Button variant="link" onClick={() => actions.onOpenAgent!(n.agent_id!)}>Open agent</Button>
               ) : null}
               {open !== null ? (
-                <button type="button" className="qchat-needs-dismiss" aria-label="Dismiss" title="Dismiss: it no longer needs you" disabled={actions!.disabled}
-                  onClick={() => actions!.dismiss(open.escalation_id)}><IconClose size={9} /></button>
+                <IconButton size="sm" label="Dismiss" tooltip="Dismiss: it no longer needs you" icon={<XIcon />} disabled={actions!.disabled}
+                  onClick={() => actions!.dismiss(open.escalation_id)} />
               ) : null}
             </div>
             <div className="qchat-needs-text">{n.text}</div>
@@ -203,7 +208,13 @@ function NeedsYouLines(props: { lines: readonly QChatNeedsYou[]; actions?: Needs
   );
 }
 
-function makeQChatFileLinks(onOpenFileLink: ((link: ChatFileLink) => void) | undefined): MarkdownLinkOptions | undefined {
+/** Who wrote a message, in sentence case: the user, the Kairos watch note, another project's Orchestrator, or this chat's agent. */
+export function messageAuthor(message: Pick<QChatMessageView, "role" | "from">, agentLabel: string): string {
+  if (message.from !== undefined) return `${message.from.name} Orchestrator`;
+  return message.role === "user" ? "You" : message.role === "watch" ? "Kairos watch" : agentLabel;
+}
+
+function makeQChatFileLinks(onOpenFileLink: OpenFileLink | undefined): MarkdownLinkOptions | undefined {
   if (onOpenFileLink === undefined) return undefined;
   return {
     parseFileLink: (href) => parseChatFileLink(href, { explicit: true }) !== null,
@@ -211,37 +222,21 @@ function makeQChatFileLinks(onOpenFileLink: ((link: ChatFileLink) => void) | und
       const link = parseChatFileLink(href, { explicit: true });
       if (link !== null) onOpenFileLink(link);
     },
-    linkifyText: (text, keyPrefix) => splitChatLinks(text).map((seg, i) => (
-      seg.kind === "text" ? <Fragment key={`${keyPrefix}${i}`}>{seg.text}</Fragment> : (
-        <button key={`${keyPrefix}${i}`} type="button" className="viewer-md-link chat-file-link" title={chatFileLinkTitle(seg.link)} onClick={() => onOpenFileLink(seg.link)}>
-          {seg.label}
-        </button>
-      )
-    )),
+    linkifyText: (text) => <FileLinkText text={text} onOpen={onOpenFileLink} />,
   };
 }
 
 function MessageRow(props: { message: QChatMessageView; agentLabel: string; needsYou?: NeedsYouActions | undefined; fileLinks?: MarkdownLinkOptions | undefined }) {
   const { message } = props;
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1_500);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const { copied, copy } = useCopied();
   const body = useMemo(() => markdownElements(message.text, "", undefined, message.role === "user" ? undefined : props.fileLinks), [message.text, message.role, props.fileLinks]);
-  const agent = message.role === "agent";
-  const watch = message.role === "watch";
   return (
     <div className={`qchat-msg ${message.role}${message.failed === true ? " failed" : ""}`} data-message-id={message.message_id}>
       <div className="qchat-msg-head">
-        <span className="qchat-msg-label">{agent || watch || message.from !== undefined ? <IconTerminal /> : <IconPersonCircle />}{message.from !== undefined ? `${message.from.name.toUpperCase()} ORCHESTRATOR` : agent ? props.agentLabel : watch ? "KAIROS WATCH" : "YOU"}</span>
-        {message.failed === true ? <span className="qchat-msg-failed">Failed</span> : null}
-        <span className="spacer" />
-        <button type="button" className="qchat-copy" aria-label="Copy message" title="Copy message text"
-          onClick={() => { void copyText(message.text).then((ok) => setCopied(ok)); }}>
-          {copied ? <IconCheck /> : <IconCopy />}
-        </button>
+        <span className="qchat-msg-label">{messageAuthor(message, props.agentLabel)}</span>
+        {message.failed === true ? <Badge tone="danger" dot>Failed</Badge> : null}
+        <IconButton size="sm" className="qchat-copy" label="Copy message" tooltip={copied ? "Copied" : "Copy message text"} icon={copied ? <CheckIcon /> : <CopyIcon />}
+          onClick={() => copy(message.text)} />
       </div>
       <div className="viewer-md-body qchat-md">{body}</div>
       {message.needs_you !== undefined && message.needs_you.length > 0 ? <NeedsYouLines lines={message.needs_you} actions={props.needsYou} /> : null}
@@ -262,50 +257,53 @@ function ModeSwitch(props: { state: QChatState; disabled: boolean; actions: QCha
     if (back !== undefined) void actions.selectTab(back.tab_id);
   };
   const waiting = state.orchestrator?.escalations.length ?? 0;
+  // The shown mode's work is in the transcript under the switch (its live turn), so only the other
+  // mode carries a spinner; a needs-you count shows on either.
+  const option = (mode: QChatMode, title: string, responding: boolean, needs: number) => ({
+    value: mode, title, disabled: props.disabled && state.mode !== mode,
+    // The class is a hook for the screenshot scenarios; the item itself is the segmented control's.
+    label: <span className={`qchat-mode ${mode}`}><span className="qchat-mode-label">{QCHAT_MODE_LABELS[mode]}</span><WorkState responding={responding && state.mode !== mode} needs={needs} /></span>,
+  });
   return (
-    <div className="qchat-modes" role="tablist" aria-label="QChat mode">
-      {(["orchestrator", "assistant"] as const).map((mode) => {
-        const on = state.mode === mode;
-        const responding = mode === "orchestrator" ? orchestrator.responding : assistants.some((t) => t.responding);
-        return (
-          <button key={mode} type="button" role="tab" aria-selected={on} className={`qchat-mode ${mode}${on ? " on" : ""}`} disabled={props.disabled && !on}
-            title={mode === "orchestrator" ? "Supervises the agents in the shown project's open tasks, or every project's in All" : "Answers about Kairos, settings, tasks, and documents"} onClick={() => pick(mode)}>
-            {mode === "orchestrator" ? <span className="qchat-mode-dot" aria-hidden="true" /> : null}
-            {QCHAT_MODE_LABELS[mode]}
-            {responding ? <span className="qchat-spinner" aria-label="Working" /> : null}
-            {mode === "orchestrator" && waiting > 0 ? <span className="qchat-mode-badge" aria-label={`${waiting} need you`}>{waiting}</span> : null}
-          </button>
-        );
-      })}
-    </div>
+    <SegmentedControl className="qchat-modes" size="sm" ariaLabel="Queue chat mode" value={state.mode} onValueChange={pick} options={[
+      option("orchestrator", "Supervises the agents in the shown project's open tasks, or every project's in All", orchestrator.responding, waiting),
+      option("assistant", "Answers about Kairos, settings, tasks, and documents", assistants.some((t) => t.responding), 0),
+    ]} />
   );
 }
 
-function TabStrip(props: { state: QChatState; disabled: boolean; actions: QChatActions; onClose(tab: QChatTabView): void }) {
+/**
+ * The App assistant's chat tabs. Every tab shows in the one transcript, so each controls it (no
+ * panel per tab); choosing one asks kairosd, so Enter or Space chooses the focused tab (manual).
+ * A close button sits beside its tab, not inside it, and the add button after the strip.
+ */
+function TabStrip(props: { state: QChatState; disabled: boolean; actions: QChatActions; onClose(tab: QChatTabView): void; transcriptId: string }) {
   const { state } = props;
   const tabs = state.tabs.filter((t) => t.mode === "assistant");
   const many = tabs.length > 1;
   return (
-    <div className="qchat-tabs" role="tablist" aria-label="QChat tabs">
-      {tabs.map((tab) => {
-        const on = tab.tab_id === state.active_tab_id;
-        return (
-          <div key={tab.tab_id} className={`qchat-tab${on ? " on" : ""}`}>
-            <button type="button" role="tab" aria-selected={on} className="qchat-tab-pick" disabled={props.disabled && !on}
-              title={tab.responding ? "Working: runs until finished" : tab.title} onClick={() => { void props.actions.selectTab(tab.tab_id); }}>
-              {tab.responding ? <span className="qchat-spinner" aria-label="Working" /> : null}
-              <span className="qchat-tab-title">{tab.title}</span>
-            </button>
-            {many ? (
-              <button type="button" className="qchat-tab-close" aria-label={`Close ${tab.title}`} title="Close this chat tab" disabled={props.disabled}
-                onClick={() => props.onClose(tab)}><IconClose size={9} /></button>
-            ) : null}
-          </div>
-        );
-      })}
-      <button type="button" className="qchat-tab-add" aria-label="New chat tab" title="New chat tab"
-        disabled={props.disabled || state.tabs.length >= QCHAT_LIMITS.tabs} onClick={() => { void props.actions.createTab(); }}><IconPlus size={11} /></button>
-    </div>
+    <Tabs className="qchat-tabs" activationMode="manual" value={state.active_tab_id} onValueChange={(id) => { void props.actions.selectTab(id); }}>
+      <TabList className="qchat-tab-list" aria-label="App assistant tabs">
+        {tabs.map((tab) => {
+          const on = tab.tab_id === state.active_tab_id;
+          return (
+            <div key={tab.tab_id} className={`qchat-tab${on ? " on" : ""}`}>
+              <Tab value={tab.tab_id} aria-controls={props.transcriptId} disabled={props.disabled && !on}
+                title={tab.responding ? "Working: runs until finished" : tab.title} {...(tab.responding ? { "aria-label": `${tab.title}, working` } : {})}>
+                {tab.responding ? <Spinner /> : null}
+                <span className="qchat-tab-title">{tab.title}</span>
+              </Tab>
+              {many ? (
+                <IconButton size="sm" label={`Close ${tab.title}`} tooltip="Close this chat tab" icon={<XIcon />} disabled={props.disabled}
+                  onClick={() => props.onClose(tab)} />
+              ) : null}
+            </div>
+          );
+        })}
+      </TabList>
+      <IconButton size="sm" className="qchat-tab-add" label="New chat tab" icon={<PlusIcon />}
+        disabled={props.disabled || state.tabs.length >= QCHAT_LIMITS.tabs} onClick={() => { void props.actions.createTab(); }} />
+    </Tabs>
   );
 }
 
@@ -317,8 +315,8 @@ function SettingsBar(props: { state: QChatState; disabled: boolean; actions: QCh
   const save = (changes: Record<string, unknown>) => { void actions.saveSettings(changes); };
   const efforts = qchatEffortChoices(provider, state.model, mode);
   const effort = qchatEffortFor(provider, state.model, mode, state.effort);
-  const providerItems = (): MenuItem[] => QCHAT_PROVIDERS.map((p) => ({
-    label: QCHAT_PROVIDER_LABELS[p], checked: p === provider,
+  const providerItems = (): MenuItem[] => QCHAT_PROVIDERS.map((p): MenuItem => ({
+    kind: "radio", group: "provider", label: QCHAT_PROVIDER_LABELS[p], checked: p === provider,
     // A model or effort chosen for one provider means nothing to the other; kairosd runs the new provider's concrete defaults.
     onSelect: () => { if (p !== provider) save({ [keys.provider]: p, [keys.model]: null, [keys.effort]: null }); },
   }));
@@ -326,24 +324,23 @@ function SettingsBar(props: { state: QChatState; disabled: boolean; actions: QCh
   // KAI-184: no "Default" row; a model switch lands on an effort that model offers.
   const modelItems = (): MenuItem[] => qchatModelChoices(provider, model).map((c): MenuItem => {
     const next = qchatEffortFor(provider, c.model, mode, state.effort);
-    return { label: c.label, checked: c.model === model, onSelect: () => save({ [keys.model]: c.model, ...(next === state.effort ? {} : { [keys.effort]: next }) }) };
+    return { kind: "radio", group: "model", label: c.label, checked: c.model === model, onSelect: () => save({ [keys.model]: c.model, ...(next === state.effort ? {} : { [keys.effort]: next }) }) };
   });
-  const effortItems = (): MenuItem[] => efforts.map((e) => ({ label: e, checked: e === effort, onSelect: () => save({ [keys.effort]: e }) }));
-  const chevron = <IconChevronDown size={9} />;
+  const effortItems = (): MenuItem[] => efforts.map((e): MenuItem => ({ kind: "radio", group: "effort", label: e, checked: e === effort, onSelect: () => save({ [keys.effort]: e }) }));
+  const menuLabel = (text: string) => <><span className="qchat-menu-text">{text}</span><ChevronDownIcon size={12} /></>;
   const modelLabel = qchatModelLabel(provider, model, mode);
   const who = QCHAT_MODE_LABELS[mode];
   return (
     <div className="qchat-settings">
-      <MenuButton className="qchat-menu" ariaLabel={`${who} agent: ${QCHAT_PROVIDER_LABELS[provider]}`} title={mode === "orchestrator" ? "The agent that runs the Orchestrator and every task chat" : "The agent that answers in the App assistant's tabs"}
-        disabled={props.disabled} label={<><span className="qchat-menu-text">{QCHAT_PROVIDER_LABELS[provider]}</span>{chevron}</>} items={providerItems} />
-      <MenuButton className="qchat-menu model" ariaLabel={`${who} model: ${modelLabel}`} title="The model the next message runs on"
-        disabled={props.disabled} label={<><span className="qchat-menu-text">{modelLabel}</span>{chevron}</>} items={modelItems} />
+      <MenuButton variant="ghost" size="sm" className="qchat-menu" ariaLabel={`${who} agent: ${QCHAT_PROVIDER_LABELS[provider]}`} title={mode === "orchestrator" ? "The agent that runs the Orchestrator and every task chat" : "The agent that answers in the App assistant's tabs"}
+        disabled={props.disabled} label={menuLabel(QCHAT_PROVIDER_LABELS[provider])} items={providerItems} />
+      <MenuButton variant="ghost" size="sm" className="qchat-menu model" ariaLabel={`${who} model: ${modelLabel}`} title="The model the next message runs on"
+        disabled={props.disabled} label={menuLabel(modelLabel)} items={modelItems} />
       {efforts.length > 0 && effort !== null ? (
-        <MenuButton className="qchat-menu" ariaLabel={`${who} effort: ${effort}`} title="Reasoning effort for the next message"
-          disabled={props.disabled} label={<><span className="qchat-menu-text">{effort}</span>{chevron}</>} items={effortItems} />
+        <MenuButton variant="ghost" size="sm" className="qchat-menu" ariaLabel={`${who} effort: ${effort}`} title="Reasoning effort for the next message"
+          disabled={props.disabled} label={menuLabel(effort)} items={effortItems} />
       ) : null}
-      <span className="spacer" />
-      <button type="button" className="qchat-clear" title="Erase this conversation and start a fresh session" disabled={props.disabled || !props.canClear} onClick={props.onClear}>Clear Chat</button>
+      <Button variant="ghost" size="sm" className="qchat-clear" title="Erase this conversation and start a fresh session" disabled={props.disabled || !props.canClear} onClick={props.onClear}>Clear</Button>
     </div>
   );
 }
@@ -354,12 +351,8 @@ function OrchestratorBar(props: { state: QChatState; disabled: boolean; actions:
   if (o === null) return null;
   return (
     <div className="qchat-orch-bar">
-      <label className="qchat-watch" title={WATCH_HELP}>
-        <input type="checkbox" role="switch" checked={o.watch} disabled={props.disabled} aria-label="Watch agents"
-          onChange={(e) => { void props.actions.saveSettings({ "qchat.orchestrator.watch": e.target.checked }); }} />
-        <span>Watch agents</span>
-      </label>
-      <span className="qchat-experimental">Experimental</span>
+      <Switch label="Watch agents" checked={o.watch} disabled={props.disabled}
+        onCheckedChange={(watch) => { void props.actions.saveSettings({ "qchat.orchestrator.watch": watch }); }} />
       <span className={`qchat-watch-status${o.paused !== null ? " paused" : ""}`} role="status">{watchStatus(o)}</span>
     </div>
   );
@@ -377,14 +370,13 @@ function LiveTurn(props: { live: QChatLiveView; analyzing: QChatState["conversat
   return (
     <div className="qchat-live" role="status" aria-label="Live output">
       <div className="qchat-live-head">
-        <span className="qchat-spinner" aria-hidden="true" />
+        <Spinner />
         <span className="qchat-live-headline">{props.live.headline ?? `${QCHAT_PROVIDER_LABELS[props.provider]} is working`}</span>
       </div>
       {props.analyzing.length > 0 ? (
-        <div className="qchat-analyzing" aria-label="Analyzing">
-          <span className="qchat-analyzing-label">Analyzing</span>
-          {props.analyzing.map((a) => <span key={`${a.task_key}:${a.agent_id}`} className="qchat-analyzing-chip" title={a.agent_id}>{analyzingText(a)}</span>)}
-        </div>
+        <ul className="qchat-analyzing" aria-label="Analyzing">
+          {props.analyzing.map((a) => <li key={`${a.task_key}:${a.agent_id}`} className="qchat-analyzing-chip" title={a.agent_id}>{analyzingText(a)}</li>)}
+        </ul>
       ) : null}
       {count > 0 ? (
         <div className="qchat-live-lines" ref={box}>
@@ -397,13 +389,12 @@ function LiveTurn(props: { live: QChatLiveView; analyzing: QChatState["conversat
   );
 }
 
-/** FQ's ". .. ..." working ellipsis as three dots that fade in turn (CSS, no timer). */
-function ProgressRow(props: { text: string }) {
+/** Close a tab or clear the conversation: both erase a transcript, so they ask first. */
+function ConfirmDialog(props: { confirm: QChatConfirm; provider: QChatProvider; onCancel(): void; onConfirm(): void }) {
+  const copy = confirmCopy(props.confirm, props.provider);
   return (
-    <div className="qchat-progress" role="status">
-      <span className="qchat-spinner" aria-hidden="true" />
-      <span>{props.text}<span className="qchat-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
-    </div>
+    <Dialog size="sm" onClose={props.onCancel} title={copy.title} description={copy.message}
+      footer={<><Button onClick={props.onCancel}>Cancel</Button><Button variant="danger" onClick={props.onConfirm}>{copy.action}</Button></>} />
   );
 }
 
@@ -419,8 +410,10 @@ export type QChatPanelViewProps = {
   /** KAI-227: every project (All included), and how to show another; without them the panel has no strip or All link. */
   projects?: readonly QChatProjectName[] | undefined;
   onSelectProject?: ((projectId: string) => void) | undefined;
+  /** True once after the user opened the chat: the composer takes the keyboard as soon as it is enabled, and clears it. */
+  wantsFocus?: RefObject<boolean> | undefined;
   /** KAI-338: clickable file links in agent replies open in Review (or prompt outside Kairos roots). */
-  onOpenFileLink?: ((link: ChatFileLink) => void) | undefined;
+  onOpenFileLink?: OpenFileLink | undefined;
   fileLinkNotice?: ReactNode;
 };
 
@@ -437,7 +430,10 @@ export function QChatPanelView(props: QChatPanelViewProps) {
   const orchestrator = mode === "orchestrator";
   if (central && state !== null && state.mode === "assistant") lastAssistantTab = state.active_tab_id;
   const color = state?.orchestrator?.color ?? null;
-  const css = useMemo(() => (orchestrator && color !== null ? orchestratorCss(color) : null), [orchestrator, color]);
+  // The link color is fitted to the background, so it is rewritten when Settings › Appearance changes it.
+  const background = useSyncExternalStore((listener) => backgroundPrefs.subscribe(listener), () => backgroundPrefs.current, () => backgroundPrefs.current);
+  const css = useMemo(() => (orchestrator && color !== null ? orchestratorCss(color, background) : null), [orchestrator, color, background]);
+  const transcriptId = useId();
   // KAI-165: the open escalations give the reply's Needs-you lines their Dismiss.
   const needsYou = useMemo<NeedsYouActions | undefined>(() => (orchestrator ? {
     escalations: state?.orchestrator?.escalations ?? [], disabled: busy, dismiss: (id) => { void actions.dismissEscalation(id); }, onOpenAgent: props.onOpenAgent,
@@ -451,7 +447,7 @@ export function QChatPanelView(props: QChatPanelViewProps) {
   const shown = useRef(conversation);
   shown.current = conversation;
 
-  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [confirm, setConfirm] = useState<QChatConfirm | null>(null);
   const transcript = useRef<HTMLDivElement | null>(null);
   const composer = useRef<HTMLTextAreaElement | null>(null);
   // KAI-174: a file dropped anywhere on the chat goes into the composer as its path.
@@ -461,6 +457,13 @@ export function QChatPanelView(props: QChatPanelViewProps) {
     accepts: () => state !== null,
     onDrop: (files) => insertIntoField(composer.current, draft, editDraft, promptDropText(files)),
   });
+  const ready = state !== null;
+  const { wantsFocus } = props;
+  useEffect(() => {
+    if (!ready || wantsFocus?.current !== true) return;
+    wantsFocus.current = false;
+    composer.current?.focus({ preventScroll: true });
+  }, [ready, wantsFocus]);
   const lastId = view.messages.at(-1)?.message_id ?? null;
   // A new message or a starting reply scrolls to the bottom; Show earlier's older page does not.
   useLayoutEffect(() => {
@@ -488,7 +491,7 @@ export function QChatPanelView(props: QChatPanelViewProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, state, responding, busy, actions, conversation]);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey && !composing(event.nativeEvent)) { event.preventDefault(); submit(); }
   };
   const onSubmit = (event: FormEvent) => { event.preventDefault(); submit(); };
   const askClose = (tab: QChatTabView) => {
@@ -499,7 +502,7 @@ export function QChatPanelView(props: QChatPanelViewProps) {
   // KAI-227: the project this Orchestrator covers, from the conversation kairosd answered with.
   const coveredId = conversationProject(conversation);
   const covered = coveredId === null ? null : props.projects?.find((p) => p.project_id === coveredId)?.name ?? (coveredId === props.projectId ? props.projectName : null) ?? "This project";
-  const agentLabel = !orchestrator ? "ASSISTANT" : !central ? "ORCHESTRATOR" : `${(covered ?? "All").toUpperCase()} ORCHESTRATOR`;
+  const agentLabel = !orchestrator ? "Assistant" : !central ? "Orchestrator" : `${covered ?? "All"} Orchestrator`;
   const allProject = props.projects?.find((p) => isAppProject(p.project_id));
   const { onSelectProject } = props;
   const provider = state?.provider ?? "claude";
@@ -508,10 +511,10 @@ export function QChatPanelView(props: QChatPanelViewProps) {
   const placeholder = !central ? QCHAT_PLACEHOLDER_TASK : orchestrator ? (covered === null ? QCHAT_PLACEHOLDER_ALL : QCHAT_PLACEHOLDER_ORCHESTRATOR) : QCHAT_PLACEHOLDER_CENTRAL;
   const empty = !central ? QCHAT_EMPTY_TASK : orchestrator ? (covered === null ? QCHAT_EMPTY_ALL : QCHAT_EMPTY_ORCHESTRATOR) : QCHAT_EMPTY_CENTRAL;
   return (
-    <div ref={panel} className={`qchat ${central ? "central" : "task"}${orchestrator ? " orchestrator" : " assistant"}`}>
+    <div ref={panel} className={`qchat ${central ? "central" : "task"}${orchestrator ? " orchestrator" : " assistant"}`} data-accent-scope={orchestrator ? "" : undefined}>
       {css !== null ? <style>{css}</style> : null}
       {central && state !== null ? <ModeSwitch state={state} disabled={busy} actions={actions} /> : null}
-      {central && state !== null && !orchestrator ? <TabStrip state={state} disabled={busy} actions={actions} onClose={askClose} /> : null}
+      {central && state !== null && !orchestrator ? <TabStrip state={state} disabled={busy} actions={actions} onClose={askClose} transcriptId={transcriptId} /> : null}
       {state !== null ? <SettingsBar state={state} disabled={busy} actions={actions} canClear={view.messages.length > 0 || responding} onClear={() => setConfirm({ kind: "clear" })} /> : null}
       {state?.provider === "copilot" ? <p className="qchat-note">{COPILOT_QCHAT_CAPABILITIES}</p> : null}
       {state !== null && orchestrator ? <OrchestratorBar state={state} disabled={busy} actions={actions} /> : null}
@@ -520,53 +523,47 @@ export function QChatPanelView(props: QChatPanelViewProps) {
         <div className="qchat-scope covers">
           <span className="qchat-scope-text">{orchestratorCaption(covered)}</span>
           {covered !== null && allProject !== undefined && onSelectProject !== undefined ? (
-            <button type="button" className="fq-link" title="Show the All Orchestrator, which covers every project" onClick={() => onSelectProject(allProject.project_id)}>All projects</button>
+            // fq-link is a hook for the screenshot scenarios (qchat-project).
+            <Button variant="link" className="fq-link" title="Show the All Orchestrator, which covers every project" onClick={() => onSelectProject(allProject.project_id)}>All projects</Button>
           ) : null}
         </div>
       ) : null}
       {central && state !== null && orchestrator && covered === null && props.projects !== undefined && onSelectProject !== undefined
         ? <ProjectStrip state={state} projects={props.projects} onSelect={onSelectProject} /> : null}
       {view.note !== null ? <div className={`qchat-note${view.unavailable ? " bad" : ""}`} role="status">{view.note}</div> : null}
-      <div className="qchat-transcript" ref={transcript} role="log" aria-label={central ? (orchestrator ? "Orchestrator transcript" : "QChat transcript") : "Task chat transcript"}>
+      <div className="qchat-transcript" id={transcriptId} ref={transcript} role="log" aria-label={central ? (orchestrator ? "Orchestrator transcript" : "App assistant transcript") : "Task chat transcript"}>
         {view.firstIndex > 0 ? (
-          <button type="button" className="qchat-earlier" disabled={busy} onClick={() => { void actions.showEarlier(); }}>
+          <Button variant="link" className="qchat-earlier" disabled={busy} onClick={() => { void actions.showEarlier(); }}>
             {view.pending === "earlier" ? "Loading earlier messages…" : `Show earlier (${view.firstIndex})`}
-          </button>
+          </Button>
         ) : null}
-        {state === null && view.note === null ? <p className="qchat-empty">Loading QChat…</p> : null}
+        {state === null && view.note === null ? <p className="qchat-empty">Loading Queue chat…</p> : null}
         {state !== null && view.messages.length === 0 && !responding ? (
-          <div className="qchat-empty"><IconChat size={20} /><p>{empty}</p></div>
+          <p className="qchat-empty">{empty}</p>
         ) : null}
         {view.messages.map((message) => <MessageRow key={message.message_id} message={message} agentLabel={agentLabel} needsYou={needsYou} fileLinks={fileLinks} />)}
         {responding && live !== null && state !== null
           ? <LiveTurn live={live} analyzing={state.conversation.analyzing} provider={state.conversation.turn_provider ?? provider} />
-          : responding ? <ProgressRow text={progressText(state?.conversation.turn_provider ?? null, provider)} /> : null}
+          : responding ? <p className="qchat-progress" role="status"><Spinner />{progressText(state?.conversation.turn_provider ?? null, provider)}</p> : null}
       </div>
-      {confirm !== null ? (
-        <div className="fq-confirm qchat-confirm" role="alertdialog" aria-label={confirm.kind === "close" ? `Close ${confirm.tab.title}?` : "Clear this conversation?"}>
-          <span><strong>{confirm.kind === "close" ? `Close ${confirm.tab.title}?` : "Clear this conversation?"}</strong> {confirm.kind === "close" ? CLOSE_TAB_MESSAGE : clearMessage(provider)}</span>
-          <button type="button" onClick={() => setConfirm(null)}>Cancel</button>
-          <button type="button" className="danger" onClick={() => {
-            const asked = confirm;
-            setConfirm(null);
-            if (asked.kind === "close") void actions.closeTab(asked.tab.tab_id);
-            else void actions.clear();
-          }}>{confirm.kind === "close" ? "Close Chat" : "Clear Conversation"}</button>
-        </div>
-      ) : null}
+      {confirm !== null ? <ConfirmDialog confirm={confirm} provider={provider} onCancel={() => setConfirm(null)} onConfirm={() => {
+        setConfirm(null);
+        if (confirm.kind === "close") void actions.closeTab(confirm.tab.tab_id);
+        else void actions.clear();
+      }} /> : null}
       {props.fileLinkNotice}
       {view.error !== null ? (
-        <div className="fq-card-message qchat-error" role="alert">{view.error} <button type="button" className="fq-link" onClick={() => actions.dismissError()}>Dismiss</button></div>
+        <div className="qchat-error" role="alert">{view.error} <Button variant="link" onClick={() => actions.dismissError()}>Dismiss</Button></div>
       ) : null}
       <form className="qchat-composer" onSubmit={onSubmit}>
         <textarea ref={composer} rows={1} value={draft} placeholder={placeholder}
-          aria-label={central ? (orchestrator ? "Message the Orchestrator" : "Message QChat") : "Message the task chat"} disabled={state === null} spellCheck
+          aria-label={central ? (orchestrator ? "Message the Orchestrator" : "Message the App assistant") : "Message the task chat"} disabled={state === null} spellCheck
           maxLength={QCHAT_LIMITS.messageChars} onChange={(e) => editDraft(e.target.value)} onKeyDown={onKeyDown} />
         {responding ? (
-          <button type="button" className="qchat-send stop" aria-label="Stop" title="Stop the running reply" disabled={view.pending === "stop"}
-            onClick={() => { void actions.stop(); }}><IconStopSquare /></button>
+          <IconButton variant="secondary" size="sm" className="qchat-send" label="Stop" tooltip="Stop the running reply" icon={<SquareIcon fill="currentColor" />} disabled={view.pending === "stop"}
+            onClick={() => { void actions.stop(); }} />
         ) : (
-          <button type="submit" className="qchat-send" aria-label="Send" title="Send (Return)" disabled={draft.trim() === "" || state === null || busy}><IconArrowUp /></button>
+          <IconButton type="submit" variant="primary" size="sm" className="qchat-send" label="Send" tooltip="Send (Return)" icon={<ArrowUpIcon />} disabled={draft.trim() === "" || state === null || busy} />
         )}
       </form>
     </div>
@@ -595,7 +592,7 @@ let preferredSeqDone = 0;
  * one time per seq; the user's own switches afterwards hold.
  */
 export function QChatPanel(props: { bridge: KairosBridge; target: QChatTarget; projectName?: string | null; onOpenAgent?: ((agentId: string) => void) | undefined; projects?: readonly QChatProjectName[] | undefined; onSelectProject?: ((projectId: string) => void) | undefined;
-  preferMode?: QChatMode | undefined; preferSeq?: number | undefined }) {
+  preferMode?: QChatMode | undefined; preferSeq?: number | undefined; wantsFocus?: RefObject<boolean> | undefined }) {
   const key = targetId(props.target);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const feed = useMemo(() => qchatFeedFor(props.bridge, props.target), [props.bridge, key]);
@@ -617,7 +614,7 @@ export function QChatPanel(props: { bridge: KairosBridge; target: QChatTarget; p
     else if (pick !== null) void feed.selectTab(pick);
   }, [central, preferMode, preferSeq, loaded, feed]);
   return <QChatPanelView view={view} target={props.target} actions={feed} projectId={projectId} projectName={props.projectName ?? null}
-    onOpenAgent={props.onOpenAgent} projects={props.projects} onSelectProject={props.onSelectProject}
+    onOpenAgent={props.onOpenAgent} projects={props.projects} onSelectProject={props.onSelectProject} wantsFocus={props.wantsFocus}
     onOpenFileLink={fileLinks.onOpenFileLink} fileLinkNotice={fileLinks.fileLinkNotice} />;
 }
 
@@ -698,21 +695,20 @@ export function useQChatDockDrag(from: QChatSide, dock: QChatDock | undefined) {
 
 /** The grip that says a QChat header can be dragged. */
 export function QChatGrip(props: { from: QChatSide }) {
-  return <span className="qchat-grip" title={`Drag to dock QChat on the ${props.from === "left" ? "right" : "left"}`} aria-hidden="true">⠿</span>;
+  return <span className="qchat-grip" title={`Drag to dock Queue chat on the ${props.from === "left" ? "right" : "left"}`} aria-hidden="true">⠿</span>;
 }
 
 /** FQ's "Queue chat" side panel: the central chat on the right, with its own close button. */
-export function QChatSidePanel(props: { bridge: KairosBridge; projectId: string | null; projectName: string | null; onClose(): void; onOpenAgent?: ((agentId: string) => void) | undefined; projects?: readonly QChatProjectName[] | undefined; onSelectProject?: ((projectId: string) => void) | undefined; dock?: QChatDock | undefined; preferMode?: QChatMode | undefined; preferSeq?: number | undefined }) {
+export function QChatSidePanel(props: { bridge: KairosBridge; projectId: string | null; projectName: string | null; onClose(): void; onOpenAgent?: ((agentId: string) => void) | undefined; projects?: readonly QChatProjectName[] | undefined; onSelectProject?: ((projectId: string) => void) | undefined; dock?: QChatDock | undefined; preferMode?: QChatMode | undefined; preferSeq?: number | undefined; wantsFocus?: RefObject<boolean> | undefined }) {
   const drag = useQChatDockDrag("right", props.dock);
   return (
     <div className="qchat-side">
       <div className={`qchat-side-head${props.dock !== undefined ? " qchat-draggable" : ""}`} {...drag}>
         {props.dock !== undefined ? <QChatGrip from="right" /> : null}
-        <IconChat /> <span className="qchat-side-title">Queue chat</span>
-        <span className="spacer" />
-        <button type="button" className="qchat-side-close" aria-label="Close Queue chat side panel" title="Close Queue chat side panel" onClick={props.onClose}><IconClose /></button>
+        <span className="qchat-side-title">Queue chat</span>
+        <IconButton size="sm" label="Close Queue chat side panel" icon={<XIcon />} onClick={props.onClose} />
       </div>
-      <QChatPanel bridge={props.bridge} target={{ kind: "central", projectId: props.projectId }} projectName={props.projectName} onOpenAgent={props.onOpenAgent} projects={props.projects} onSelectProject={props.onSelectProject} preferMode={props.preferMode} preferSeq={props.preferSeq} />
+      <QChatPanel bridge={props.bridge} target={{ kind: "central", projectId: props.projectId }} projectName={props.projectName} onOpenAgent={props.onOpenAgent} projects={props.projects} onSelectProject={props.onSelectProject} preferMode={props.preferMode} preferSeq={props.preferSeq} wantsFocus={props.wantsFocus} />
     </div>
   );
 }

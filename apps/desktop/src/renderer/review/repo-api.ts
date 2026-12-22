@@ -1,7 +1,8 @@
 // KAI-241: typed wrapper for `file.repo_status` and the Main branch tab's words. No React, so it
 // tests under node.
-import { formatAge } from "@kairos/domain/format-status";
+import { timeAgo } from "../format.js";
 import type { KairosBridge } from "../bridge.js";
+import { isMissingService } from "../service-version.js";
 import type { ErrorLike } from "./changes-model.js";
 import type { DiffEntry } from "./diff-api.js";
 import { remoteHost } from "@kairos/domain/host";
@@ -46,9 +47,10 @@ const commits = (n: number) => (n === 1 ? "1 commit" : `${n} commits`);
 export function branchSummary(s: Pick<RepoStatus, "main_branch" | "main_oid" | "upstream" | "ahead" | "behind">): { text: string; tone: BranchTone } {
   if (s.main_oid === null) return { text: `No local ${s.main_branch} branch`, tone: "warning" };
   if (s.upstream === null || s.ahead === null || s.behind === null) return { text: `No origin/${s.main_branch} to compare with`, tone: "muted" };
-  if (s.behind > 0 && s.ahead > 0) return { text: `${commits(s.behind)} to pull, ${s.ahead} to push`, tone: "warning" };
-  if (s.behind > 0) return { text: `${commits(s.behind)} to pull`, tone: "warning" };
-  if (s.ahead > 0) return { text: `${commits(s.ahead)} to push`, tone: "warning" };
+  // Commits to pull or push are routine, so they read as plain text; a missing branch is the warning.
+  if (s.behind > 0 && s.ahead > 0) return { text: `${commits(s.behind)} to pull, ${s.ahead} to push`, tone: "muted" };
+  if (s.behind > 0) return { text: `${commits(s.behind)} to pull`, tone: "muted" };
+  if (s.ahead > 0) return { text: `${commits(s.ahead)} to push`, tone: "muted" };
   return { text: `Up to date with ${s.upstream}`, tone: "success" };
 }
 
@@ -56,8 +58,7 @@ export function branchSummary(s: Pick<RepoStatus, "main_branch" | "main_oid" | "
 export function checkedLabel(s: Pick<RepoStatus, "upstream" | "fetched_at_ms">, checking: boolean, now: number): string | null {
   if (checking) return "Checking origin…";
   if (s.fetched_at_ms === null) return s.upstream === null ? null : "Origin not checked yet";
-  const age = now - s.fetched_at_ms;
-  return age < 60_000 ? "Checked just now" : `Checked ${formatAge(age)} ago`;
+  return `Checked ${timeAgo(s.fetched_at_ms, now)}`;
 }
 
 /** Set when the checkout (so Worktree and Docs) is not on the main branch. */
@@ -71,7 +72,7 @@ export function checkoutNote(s: Pick<RepoStatus, "main_branch" | "checked_out">)
 /** An error as one actionable sentence. */
 export function describeRepoError(error: ErrorLike): string {
   if (error.code === "E_NOT_FOUND" && error.details?.["reason"] === "no_repository") return `This project has no repository on this ${remoteHost()}. Add one from the project menu in the task queue.`;
-  if (error.code === "E_UNKNOWN_TYPE") return "Kairos's background service is older than this app and cannot read the main branch yet. Worktree and Docs still work.";
+  if (isMissingService(error)) return "Reading the main branch needs the updated Kairos service. Worktree and Docs still work.";
   if (error.code === "E_REPO_UNSUPPORTED") return "The project's folder is not a Git repository.";
   return error.message ?? "The main branch could not be read.";
 }

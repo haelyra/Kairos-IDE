@@ -34,7 +34,6 @@ test("for the only live agent: the agent actions leave the task open; the task a
   assert.deepEqual(menu.map((p) => p.resolution), ["completed", "archived", "closed", "completed", "archived", "closed"]);
   assert.deepEqual(menu.map((p) => p.task), [null, null, null, { status: "resolved" }, { archived: true }, { status: "cancelled" }],
     "an agent action never changes the task, even for its last live agent");
-  assert.ok(menu.slice(0, 3).every((p) => /The task stays open\.$/.test(p.detail)), "the agent actions say the task persists");
   assert.ok(menu.every((p) => p.terminate), "a live agent's session ends first");
   assert.deepEqual(menu.map((p) => p.confirm === null), [true, true, true, true, true, false], "an idle agent resolves at once; cancelling a task always asks");
   assert.match(menu[5].confirm, /Cancel “Ship it”\?/);
@@ -47,7 +46,6 @@ test("beside another live agent: only the agent actions, which say the other age
   const menu = resolveMenu(task, agent, "Builder", NOW);
   assert.deepEqual(menu.map((p) => p.action), ["done", "archive", "cancel-agent"]);
   assert.ok(menu.every((p) => p.task === null));
-  assert.ok(menu.every((p) => /The task stays open and its other agents keep running\.$/.test(p.detail)));
   for (const action of ["complete-task", "archive-task", "cancel-task"]) assert.equal(resolvePlan(action, task, agent, "Builder", NOW), null, action);
   assert.equal(otherLiveAgents(task, agent), 2);
   assert.equal(otherLiveAgents(taskView({ agents: [agent, ended("a0")] }), agent), 0);

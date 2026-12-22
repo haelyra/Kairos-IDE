@@ -10,6 +10,7 @@ import {
   type CapacitySnapshot, type CapacityTrend, type LaunchAdvice, type LaunchReadiness,
 } from "@kairos/domain/capacity";
 import { errorCode, parseUsageQuery, type UsageAggregate } from "../api/analytics.js";
+import { isMissingService } from "../service-version.js";
 import { remoteHost } from "@kairos/domain/host";
 
 /** Two-second samples between 5-hour token reloads: about once a minute (FQ samplesPerTokenReload). */
@@ -22,12 +23,11 @@ export type CapacityState = {
   snapshot: CapacitySnapshot | null;
   trend: CapacityTrend;
   advice: LaunchAdvice | null;
-  tipIndex: number;
   /** Why no reading shows: kairosd lacks capacity.get, or it is not reachable. */
   note: string | null;
 };
 
-export const INITIAL_CAPACITY: CapacityState = { snapshot: null, trend: "steady", advice: null, tipIndex: 0, note: null };
+export const INITIAL_CAPACITY: CapacityState = { snapshot: null, trend: "steady", advice: null, note: null };
 
 const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const fraction = (value: unknown): number | null => { const n = num(value); return n === null ? null : Math.min(1, Math.max(0, n)); };
@@ -76,13 +76,13 @@ export function nodeAdvice(node: string, snapshot: CapacitySnapshot, trend: Capa
 /** A failure as the panel's note; `stop` means retrying cannot help until Kairos updates. */
 export function capacityNote(error: unknown, node?: string): { text: string; stop: boolean } {
   const code = errorCode(error);
+  // KAI-191: a cluster node's load comes over SSH.
   if (code === "E_NODE_UNREACHABLE") return { text: `Kairos cannot reach ${node ?? "that computer"} over SSH, so its load is unknown.`, stop: false };
-  if (node !== undefined && code === "E_INVALID_ARGUMENT") return { text: `This kairosd cannot read ${node}'s load. Update Kairos to see it.`, stop: true };
+  if (node !== undefined && code === "E_INVALID_ARGUMENT") return { text: `Seeing ${node}'s load needs the updated Kairos service.`, stop: true };
+  if (isMissingService(error)) return { text: "The capacity panel needs the updated Kairos service.", stop: true };
   switch (code) {
-    case "E_UNKNOWN_TYPE": return { text: "This kairosd cannot read machine load. Update Kairos to use the capacity panel.", stop: true };
-    case "E_IPC_DENIED": return { text: "This Kairos app does not pass capacity requests to kairosd. Update Kairos to use the capacity panel.", stop: true };
     case "E_ROLE_FORBIDDEN": case "E_ACCESS_LEVEL": return { text: `Machine load reads only in the Kairos app on that ${remoteHost()}.`, stop: true };
-    default: return { text: "Kairos is not connected to kairosd, so machine load is unknown.", stop: false };
+    default: return { text: "The Kairos service is not reachable, so machine load is unknown.", stop: false };
   }
 }
 
@@ -160,17 +160,16 @@ export class CapacityFeed {
       const reading = parseCapacity(await this.#call("capacity.get", node === undefined ? {} : { node }), this.#tokens);
       if (generation !== this.#generation) return;
       if (reading === null) {
-        this.#emit({ ...this.#state, note: "kairosd sent an unreadable capacity sample." });
+        this.#emit({ ...this.#state, note: "The Kairos service sent an unreadable capacity sample." });
       } else {
-        // The tip advances on every sample, as in FQ.
-        this.#emit({ snapshot: reading.snapshot, trend: reading.trend, advice: node === undefined ? launchAdvice(reading.snapshot, reading.trend) : nodeAdvice(node, reading.snapshot, reading.trend), tipIndex: this.#state.tipIndex + 1, note: null });
+        this.#emit({ snapshot: reading.snapshot, trend: reading.trend, advice: node === undefined ? launchAdvice(reading.snapshot, reading.trend) : nodeAdvice(node, reading.snapshot, reading.trend), note: null });
       }
     } catch (error) {
       if (generation !== this.#generation) return;
       const note = capacityNote(error, node);
       if (node !== undefined) wait = NODE_RETRY_MS;
       stop = note.stop;
-      this.#emit({ ...INITIAL_CAPACITY, tipIndex: this.#state.tipIndex, note: note.text });
+      this.#emit({ ...INITIAL_CAPACITY, note: note.text });
     }
     if (this.#running && !stop && generation === this.#generation) {
       this.#timer = this.#timers.set(() => { this.#timer = null; void this.sample(generation); }, wait);
@@ -186,12 +185,6 @@ export class CapacityFeed {
       // Token use is optional context; the meters still show without it (FQ hides the label at 0).
     }
   }
-}
-
-/** The tip the panel shows: FQ's `tips[tipIndex % tips.count]`. */
-export function currentTip(state: CapacityState): string | null {
-  const tips = state.advice?.tips ?? [];
-  return tips.length === 0 ? null : tips[state.tipIndex % tips.length] ?? null;
 }
 
 type CallingBridge = { ksp: { call(type: string, body: Record<string, unknown>): Promise<unknown> } };

@@ -3,7 +3,8 @@
 // reads (devices-sync/store.ts and launch.devices).
 import { remoteHost } from "@kairos/domain/host";
 import type { SyncView } from "../../devices-sync/store.js";
-import { lastSeenText, type LaunchDevice } from "../../queue/LaunchDevices.js";
+import { timeAgo } from "../../format.js";
+import type { LaunchDevice } from "../../queue/LaunchDevices.js";
 
 export type SettingsTarget =
   | { kind: "this"; key: string; label: string; status: null }
@@ -15,7 +16,7 @@ export const THIS_KEY = "this";
 export const thisTarget = (): SettingsTarget => ({ kind: "this", key: THIS_KEY, label: `This ${remoteHost()}`, status: null });
 
 const away = (word: string, lastSeenAt: string | null, now: number): string => {
-  const seen = lastSeenText(lastSeenAt, now);
+  const seen = timeAgo(lastSeenAt, now);
   return seen === null ? word : `${word}, last seen ${seen}`;
 };
 
@@ -40,7 +41,7 @@ export function settingsTargets(sync: Pick<SyncView, "status" | "phones"> | null
 }
 
 const GROUPS: readonly { kind: SettingsTarget["kind"]; title: () => string }[] = [
-  { kind: "phone", title: () => "Mobile devices (iPhone & Android)" },
+  { kind: "phone", title: () => "Paired phones" },
   { kind: "host", title: () => "Other devices" },
   { kind: "node", title: () => "Cluster nodes" },
 ];
@@ -54,7 +55,7 @@ export function targetGroups(targets: readonly SettingsTarget[]): { title: strin
 export function whoseSettings(target: SettingsTarget): string | null {
   switch (target.kind) {
     case "this": return null;
-    case "phone": return `${target.label} is a mobile companion device (${target.status}). It cannot run a session persistence daemon or host its own agent jobs.`;
+    case "phone": return `These are ${target.label}'s own settings (${target.status}).`;
     case "host": return `These are ${target.label}'s settings (${target.status}). Changes are saved on ${target.label}, not on this ${remoteHost()}.`;
     case "node": return `${target.label} is a cluster node (${target.status}).`;
   }

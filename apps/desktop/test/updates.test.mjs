@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { drainState, drainTasks, updatesPill, UpdatesStore } from "../dist/renderer/updates/store.js";
-import { DRAIN_WARNING, UpdatesCardView, UpdatesPill } from "../dist/renderer/updates/UpdatesCard.js";
+import { drainState, updatesPill, UpdatesStore } from "../dist/renderer/updates/store.js";
+import { DRAIN_WARNING, UpdatesBody, UpdatesCardView, UpdatesPill } from "../dist/renderer/updates/UpdatesCard.js";
 
 const SHA = (c) => c.repeat(40);
 const status = (over = {}) => ({
@@ -47,45 +47,47 @@ test("each answer maps to one state, and only a needed or running drain shows th
     [view({ status: none() }), "none", null],
     [view({ status: none({ available: false, note: "No installed receipt." }) }), "unknown", null],
     [view({ status: none({ last_drain: null, note: "what a drain owes is unknown" }) }), "unknown", null],
-    [view({ status: status() }), "needed", { text: "Drain needed · 2", tone: "attention" }],
-    [view({ status: waiting() }), "waiting", { text: "Drain waiting", tone: "busy" }],
-    [view({ status: running() }), "running", { text: "Drain running", tone: "busy" }],
+    [view({ status: status() }), "needed", { text: "Restart Kairos to update", tone: "attention" }],
+    [view({ status: waiting() }), "waiting", { text: "Restart queued", tone: "queued" }],
+    [view({ status: running() }), "running", { text: "Restarting…", tone: "busy" }],
   ];
   for (const [v, state, pill] of cases) { assert.equal(drainState(v), state); assert.deepEqual(updatesPill(v), pill, state); }
-  assert.deepEqual(drainTasks(status()), ["KAI-193", "KAI-166"]);
 });
 
-test("with nothing owed the card still says so, with the last drain and a disabled Drain now", () => {
+test("with nothing owed the card still says so, with when the last restart ran, and offers no Restart now", () => {
   const html = card(view({ status: none() }));
   assert.match(html, /aria-label="Updates"/);
-  assert.match(html, /No drain needed/);
-  assert.match(html, /<dt>Last drain<\/dt><dd>aaaaaaaa, /);
-  assert.match(html, /<dt>Latest main<\/dt><dd>ffffffff</);
+  // Nothing owed is the steady state: a gray dot, not green.
+  assert.match(html, /<div class="updates-state none" role="status"><span data-slot="status-dot" data-tone="neutral"[^>]*><\/span><strong>No Kairos restart needed</);
+  assert.match(html, /<dt>Last restart<\/dt><dd>[A-Z][a-z]{2} \d/, "the date, not a commit hash");
+  assert.doesNotMatch(html, /aaaaaaaa|ffffffff|Latest main/);
   assert.match(html, /<dt>Checked<\/dt>/);
-  assert.match(drainButton(html), /disabled/);
+  assert.equal(drainButton(html), "", "a button that could do nothing is not shown");
   assert.match(html, />Check again</);
 });
 
 test("a needed drain lists its commits; Drain now asks first; a refusal shows its reason", () => {
   const html = card(view({ status: status() }));
-  assert.match(html, /Drain needed/);
-  assert.match(html, /2 commits are waiting for a drain: KAI-193, KAI-166\./);
+  assert.match(html, /Kairos restart needed/);
+  assert.match(html, /2 commits are waiting for a restart\./);
   assert.match(html, /bbbbbbbb<\/code> KAI-193: migration 0026/);
   assert.doesNotMatch(drainButton(html), /disabled/);
-  assert.doesNotMatch(html, /class="danger"/);
+  assert.doesNotMatch(html, /data-variant="danger"/);
+  assert.match(drainButton(html), /data-variant="primary"/, "a needed drain makes Drain now the primary action");
   const confirm = card(view({ status: status(), phase: { kind: "confirm" } }));
   assert.ok(confirm.includes(DRAIN_WARNING));
-  assert.match(confirm, /class="danger"[^>]*>Drain now</);
+  assert.match(confirm, /data-variant="danger"[^>]*><span class="ui-button-label">Restart Kairos now</);
   assert.match(card(view({ status: none(), phase: { kind: "refused", message: "Nothing since the last drain needs one." } })), /Nothing since the last drain needs one\./);
 });
 
-test("a running drain shows its log and cannot be started again; unreadable and old services say why", () => {
+test("a running restart says what happens in plain words and cannot be started again; unreadable and old services say why", () => {
   const html = card(view({ status: running() }));
-  assert.match(html, /Drain running/);
-  assert.match(html, /\/x\/drain\.log/);
-  assert.match(drainButton(html), /disabled/);
-  assert.match(card(view({ unsupported: true })), /too old to report it/);
-  assert.match(card(view({ status: none({ available: false, note: "No installed receipt." }) })), /Cannot tell whether a drain is needed.*No installed receipt\./);
+  assert.match(html, /<div class="updates-state running" role="status"><span data-slot="spinner"[^>]*><\/span><strong>Restarting Kairos</);
+  assert.match(html, /Agents pause, the Kairos service restarts with the update, and Kairos reopens\./);
+  assert.doesNotMatch(html, /\/x\/drain\.log|kairosd|install-cli/);
+  assert.equal(drainButton(html), "");
+  assert.match(card(view({ unsupported: true })), /It needs the updated Kairos service\./);
+  assert.match(card(view({ status: none({ available: false, note: "No installed receipt." }) })), /Cannot tell whether a restart is needed.*No installed receipt\./);
 });
 
 test("the store reads once and on window focus, never on a timer, and Check again asks for a fresh answer", async () => {
@@ -138,16 +140,20 @@ test("the pill renders from the store, and the Focus rail has no drain notice", 
   const pill = () => renderToStaticMarkup(createElement(UpdatesPill, { store, onOpen: noop }));
   assert.equal(pill(), "");
   await store.refresh();
-  assert.match(pill(), /Drain needed · 2/);
+  assert.match(pill(), /<span data-slot="status-dot" data-tone="warning"[^>]*><\/span><span class="ui-button-label">Restart Kairos to update</);
+  // A drain in progress turns the one spinner, as the sync pill does.
+  const busy = new UpdatesStore(fakeBridge([running()]));
+  await busy.refresh();
+  assert.match(renderToStaticMarkup(createElement(UpdatesPill, { store: busy, onOpen: noop })), /<span data-slot="spinner"[^>]*><\/span><span class="ui-button-label">Restarting…</);
   assert.doesNotMatch(readFileSync(new URL("../src/renderer/queue/QueueRail.tsx", import.meta.url), "utf8"), /drain/i);
 });
 
 // KAI-246: pressing Drain now queues it behind other heavy builds; the card must not call that running.
 test("a queued drain says it waits, for what, and when; agents keep working", () => {
   const html = card(view({ status: waiting() }));
-  assert.match(html, /Drain waiting its turn/);
+  assert.match(html, /<div class="updates-state waiting" role="status"><span data-slot="status-dot" data-tone="neutral"[^>]*><\/span><strong>Kairos restart queued</);
   assert.match(html, /Agents keep working until it starts\. It runs after KAI-236: iPhone app build, around /);
-  assert.match(drainButton(html), /disabled/);
+  assert.equal(drainButton(html), "", "a queued restart offers no second Restart now");
   assert.match(card(view({ status: waiting(["a", "b", "c"], null) })), /It runs after a and 2 more\. The Schedule/);
 });
 
@@ -169,4 +175,19 @@ test("while a drain job exists a build-queue event rereads the status; otherwise
   stop();
   bridge.emit(event("schedule.updated"));
   assert.equal(bridge.calls.length, 3);
+});
+
+test("KAI-343: another device's restart goes through owner.request, and its dialog names the device", async () => {
+  const calls = [];
+  const bridge = { ksp: { onEvent: () => () => {}, call: async (type, body) => { calls.push({ type, body }); return body.type === "install.drain" ? { started: true, message: "Drain started.", log: null } : status(); } } };
+  const store = new UpdatesStore(bridge, "h-mini");
+  await store.refresh(0);
+  await store.drain();
+  assert.deepEqual([...new Set(calls.map((c) => `${c.type} ${c.body.host_id}`))], ["owner.request h-mini"]);
+  const drain = calls.find((c) => c.body.type === "install.drain").body;
+  assert.equal(drain.body.expected, SHA("f"));
+  assert.notEqual(drain.command_id, drain.body.command_id, "the request and the restart each have their own command");
+  const html = renderToStaticMarkup(createElement(UpdatesBody, { view: view({ status: status(), phase: { kind: "confirm" } }), device: "Mac mini", onCheck: noop, onAsk: noop, onCancel: noop, onDrain: noop }));
+  assert.match(html, /Every agent on Mac mini pauses/);
+  assert.match(html, />Restart Kairos</);
 });

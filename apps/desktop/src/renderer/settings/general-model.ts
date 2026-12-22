@@ -2,7 +2,7 @@
 // QueueSettingsView.swift): the About Kairos rows, the keyboard shortcut rows, and the paths the
 // Diagnostics card shows. No DOM and no React, so node tests drive it.
 import type { DaemonStatus } from "../bridge.js";
-import { appCommands, type AppActions } from "../commands/app-commands.js";
+import { appCommands, commandShown, IDLE_CONTEXT, type AppActions } from "../commands/app-commands.js";
 import { formatShortcut, type Platform } from "../commands/keyboard.js";
 
 /** apps/desktop/package.json and src-tauri/tauri.conf.json; a test keeps the three equal. */
@@ -38,6 +38,9 @@ export const KAIROSD_LOG_PATH = `${SUPPORT_DIR}/logs/kairosd.log`;
 
 export type InfoRow = { label: string; value: string };
 
+/** About rows for someone debugging the service, folded under Technical details. */
+export const TECHNICAL_ABOUT_LABELS: ReadonlySet<string> = new Set(["Protocol", "Service epoch", "Capabilities"]);
+
 const DAEMON_STATE_LABELS: Readonly<Record<DaemonStatus["state"], string>> = {
   absent: "Not running",
   starting: "Starting",
@@ -61,10 +64,10 @@ const text = (value: unknown): string | null =>
  */
 export function aboutRows(status: DaemonStatus | null, appVersion: string = appVersionLabel()): InfoRow[] {
   const rows: InfoRow[] = [{ label: "Kairos", value: appVersion }];
-  if (status === null) return [...rows, { label: "kairosd", value: "Checking…" }];
+  if (status === null) return [...rows, { label: "Kairos service", value: "Checking…" }];
   const state = DAEMON_STATE_LABELS[status.state] ?? status.state;
   const startedBy = status.startedBy !== undefined && status.startedBy !== null ? STARTED_BY_LABELS[status.startedBy] ?? null : null;
-  rows.push({ label: "kairosd", value: startedBy === null ? state : `${state}, ${startedBy}` });
+  rows.push({ label: "Kairos service", value: startedBy === null ? state : `${state}, ${startedBy}` });
   if (status.state !== "ready" && status.remediation !== null && status.remediation !== "") rows.push({ label: "Problem", value: status.remediation });
   const hello = status.hello ?? null;
   if (hello !== null && typeof hello === "object") {
@@ -73,7 +76,7 @@ export function aboutRows(status: DaemonStatus | null, appVersion: string = appV
     const minor = text(protocol?.minor);
     if (major !== null) rows.push({ label: "Protocol", value: `KSP ${major}${minor === null ? "" : `.${minor}`}` });
     const epoch = text(hello["daemon_epoch"]);
-    if (epoch !== null) rows.push({ label: "Coordinator epoch", value: epoch });
+    if (epoch !== null) rows.push({ label: "Service epoch", value: epoch });
     const capabilities = Array.isArray(hello["capabilities"]) ? hello["capabilities"].filter((c): c is string => typeof c === "string") : [];
     if (capabilities.length > 0) rows.push({ label: "Capabilities", value: capabilities.join(", ") });
   }
@@ -89,17 +92,20 @@ const SHORTCUT_DETAILS: Readonly<Record<string, string>> = {
   "mode.supervise": "Switches to the Supervise layout: the agents' terminals, a page at a time.",
   "mode.review": "Switches to the Review layout.",
   "mode.prototype": "Switches to the Prototype layout.",
-  "task.new": "Opens New Task for the selected project.",
-  "rail.toggle": "Shows or hides the queue rail.",
+  "task.new": "Opens New task for the selected project.",
+  "attention.next": "Shows the next agent that is asking for you or has work to review, in Supervise. Press again for the one after.",
+  "rail.toggle": "Shows or hides the task queue.",
   "panel.close": "Closes the active panel. Its agent keeps running. Does nothing while a terminal that holds input has focus.",
-  "process.open": "Opens the selected project's Process view, full screen.",
+  "process.open": "Opens the Process page on its last tab (task tree, board, grid, schedule, devices, dev plan), or closes it.",
   "settings.open": "Opens Settings over the workbench. Escape returns to it.",
 };
 
 /** Keys that belong to the focused panel, not the registry (commands/README.md "Component-local keys"). */
 const LOCAL_KEYS: readonly { id: string; title: string; mac: string; other: string | null; detail: string }[] = [
   { id: "editor.save", title: "Save file", mac: "⌘S", other: "Ctrl+S", detail: "In a focused editor." },
-  { id: "form.submit", title: "Submit", mac: "⌘↩", other: "Ctrl+Enter", detail: "Creates the task in New Task, and saves a task card's summary while you edit it." },
+  { id: "form.submit", title: "Submit", mac: "⌘↩", other: "Ctrl+Enter", detail: "Launches from any field of New task and New agent (Return in the prompt adds a line), and saves a task card's summary while you edit it." },
+  { id: "rail.search", title: "Search tasks", mac: "⌘F", other: "Ctrl+F", detail: "Opens the task queue's search, unless a field or an editor has focus." },
+  { id: "rail.move", title: "Next or previous task", mac: "J, K", other: "J, K", detail: "With a task title focused in the task queue; the arrow keys work too. Return opens the task's agents." },
   { id: "status.wrong", title: "Status wrong?", mac: "⇧⌘S", other: null, detail: "In a focused agent pane: marks the status it shows as wrong." },
   { id: "terminal.copy", title: "Copy, select all", mac: "⌘C, ⌘A", other: null, detail: "In a focused terminal. Hold Option to select inside apps that use the mouse." },
   { id: "close", title: "Close", mac: "Esc", other: "Esc", detail: "Closes the open sheet, menu, palette, or this page." },
@@ -107,14 +113,17 @@ const LOCAL_KEYS: readonly { id: string; title: string; mac: string; other: stri
 
 const NO_ACTIONS: AppActions = {
   togglePalette() {}, setMode() {}, newTask() {}, toggleRail() {}, closePanel() {}, resetLayout() {}, toggleInspector() {},
-  openCompactQueue() {}, openProcess() {},
+  openCompactQueue() {}, toggleProcess() {},
 };
 
-/** The registry's commands that have a shortcut, grouped by their palette group in registry order, then the panels' own keys. */
-export function shortcutGroups(platform: Platform): ShortcutGroup[] {
+/**
+ * The registry's commands that have a shortcut, grouped by their palette group in registry order, then
+ * the panels' own keys. Experimental commands are listed only while Experimental is on.
+ */
+export function shortcutGroups(platform: Platform, experimental = false): ShortcutGroup[] {
   const groups = new Map<string, ShortcutRow[]>();
   for (const spec of appCommands(NO_ACTIONS)) {
-    if (spec.shortcut === undefined) continue;
+    if (spec.shortcut === undefined || !commandShown(spec, { ...IDLE_CONTEXT, experimental })) continue;
     const title = spec.group ?? "General";
     const rows = groups.get(title) ?? [];
     rows.push({ id: spec.id, title: spec.title, keys: formatShortcut(spec.shortcut, platform), detail: SHORTCUT_DETAILS[spec.id] ?? "" });

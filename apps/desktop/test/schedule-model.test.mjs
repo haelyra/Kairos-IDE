@@ -200,18 +200,7 @@ test("actions: retime and cancel send their bodies and update the snapshot; a re
   model.dispose();
 });
 
-test("page visibility is shared state: one entry point opens it, every subscriber sees it", () => {
-  const { model } = fixture();
-  let notified = 0;
-  const off = model.subscribe(() => { notified += 1; });
-  assert.equal(model.getSnapshot().pageOpen, false);
-  model.togglePage();
-  assert.equal(model.getSnapshot().pageOpen, true);
-  model.setPageOpen(true);
-  assert.equal(notified, 1, "no change, no notification");
-  model.togglePage();
-  assert.equal(model.getSnapshot().pageOpen, false);
-  off();
+test("one schedule store per bridge", () => {
   const bridge = new FakeBridge();
-  assert.equal(scheduleModelFor(bridge), scheduleModelFor(bridge), "one store per bridge");
+  assert.equal(scheduleModelFor(bridge), scheduleModelFor(bridge));
 });

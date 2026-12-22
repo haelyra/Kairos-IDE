@@ -1,21 +1,21 @@
-// KAI-095: the first-run walkthrough overlay (Focus Queue's
-// WalkthroughOverlay.swift, ported). Setup steps show a centered card on a
-// dimmed, click-blocking scrim. Spotlight steps dim the window around one
-// live control, ring it, and point a callout at it; the dim layer passes
-// clicks through, so the user does the step for real and goal steps advance
-// on their own. Styling lives in walkthrough.css (CSP style-src 'self').
+// KAI-095: the first-run walkthrough. Setup steps show a modal dialog (ui/Dialog). Spotlight steps
+// dim the window around one live control, ring it, and point a callout at it; the dim layer passes
+// clicks through, so the user does the step for real and goal steps advance on their own. Styling
+// lives in walkthrough.css (CSP style-src 'self').
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { DaemonStatus, FailureReportMode, KairosBridge } from "../bridge.js";
 import type { ListState } from "../load.js";
 import { LAUNCH_PROFILE_ORDER, LAUNCH_PROFILES, rememberProfile, rememberedProfile, type LaunchProfile } from "../launch-options.js";
-import { appCommands } from "../commands/app-commands.js";
-import { ACCOUNT_LABEL, ACCOUNT_PROVIDERS, FAILED_RETRIES, GITHUB_ONLY, MARK_GLYPH, MARK_LABEL, POLL_MS, accountRow, accountState, shouldPoll, type AccountProvider, type AccountState } from "./accounts.js";
-import { detectPlatform, formatShortcut } from "../commands/keyboard.js";
+import { appCommands, commandShown, IDLE_CONTEXT } from "../commands/app-commands.js";
+import { useViewPrefs } from "../shell/view-prefs.js";
+import { ACCOUNT_LABEL, ACCOUNT_PROVIDERS, FAILED_RETRIES, GITHUB_ONLY, MARK_LABEL, MARK_TONE, POLL_MS, accountRow, accountState, shouldPoll, type AccountProvider, type AccountState } from "./accounts.js";
+import { composing, detectPlatform, formatShortcut } from "../commands/keyboard.js";
 import { appearancePrefs } from "../theme/appearance-prefs.js";
+import { Banner, Button, Checkbox, Dialog, Field, Kbd, SegmentedControl, Select, Spinner, StatusDot } from "../ui/index.js";
 import {
   STEPS, STEP_SPECS, back, calloutPlacement, isFirst, isGoalMet, isLast, next, snapshotOf,
   PROFILE_EVENT, SHEET_SELECTOR, spotlightSelectors, startProgress, stepOf, visibleHole,
-  type Appearance, type KeyValue, type Rect, type WalkthroughProgress,
+  type Appearance, type KeyValue, type Rect, type WalkthroughProgress, type WalkthroughStep,
 } from "./steps.js";
 
 /** The first selector with a visible match wins; within one selector, the first visible element (such as the top task card). */
@@ -37,12 +37,19 @@ function sameRect(a: Rect | null, b: Rect | null): boolean {
   return Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
 }
 
-export function Walkthrough(props: { bridge: KairosBridge; state: ListState; storage: KeyValue | null; onFinish: () => void }) {
+export function Walkthrough(props: { bridge: KairosBridge; state: ListState; storage: KeyValue | null; onFinish: () => void; onShowQueue?: () => void }) {
   const { state, onFinish } = props;
   const [progress, setProgress] = useState<WalkthroughProgress>(() => startProgress(snapshotOf(state)));
   const step = stepOf(progress);
   const spec = STEP_SPECS[step];
   const snapshot = useMemo(() => snapshotOf(state), [state]);
+  // The page knows the step, so a control that shows only on hover (a card's ⋯) can show while a step points at it.
+  useEffect(() => {
+    document.documentElement.dataset["tourStep"] = step;
+    return () => { delete document.documentElement.dataset["tourStep"]; };
+  }, [step]);
+  const showQueue = props.onShowQueue;
+  useEffect(() => { if (STEP_SPECS[step].inQueue === true) showQueue?.(); }, [step, showQueue]);
 
   const advance = useCallback(() => {
     setProgress((p) => {
@@ -89,57 +96,47 @@ export function Walkthrough(props: { bridge: KairosBridge; state: ListState; sto
   // Read with the step's own selectors, so a stale flag from an earlier step never applies.
   const sheetHint = onSheet && selectors !== "" ? spec.sheetHint : undefined;
 
-  // Card steps are modal: Enter goes on, Escape skips. Spotlight steps leave
+  // Card steps are modal: Enter goes on, and the dialog's Escape skips. Spotlight steps leave
   // the keyboard to the app, so terminals and sheets keep their keys.
   useEffect(() => {
     if (spec.target !== undefined) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === "Enter") { e.preventDefault(); advance(); }
-      else if (e.key === "Escape") { e.preventDefault(); onFinish(); }
+      if (composing(e) || e.key !== "Enter") return;
+      // Enter on a control is that control's own press (Skip skips, Back goes back, Next goes on:
+      // it has autoFocus), so only Enter with no control focused goes on here.
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("button, select, input, textarea, a, [role=radio], [role=tab]") != null) return;
+      e.preventDefault();
+      advance();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [spec.target, advance, onFinish]);
+  }, [spec.target, advance]);
 
-  const controls = <Controls progress={progress} onSkip={onFinish} onBack={retreat} onNext={advance} />;
+  const controls = <TourControls progress={progress} onSkip={onFinish} onBack={retreat} onNext={advance} />;
 
   if (spec.target === undefined) {
     return (
-      <div className="tour-scrim" role="dialog" aria-modal="true" aria-labelledby="tour-title">
-        <div className="tour-card" key={step}>
-          {/* KAI-240: only this part scrolls. Next takes the focus, which would scroll a tall card to its end. */}
-          <div className="tour-scroll">
-            {step === "welcome" ? <div className="tour-logo" aria-hidden="true">K</div> : <div className="tour-kicker">{spec.kicker}</div>}
-            <h2 id="tour-title" className={step === "welcome" ? "tour-title big" : "tour-title"}>{spec.title}</h2>
-            <p className="tour-message">{spec.message}</p>
-            {step === "welcome" ? <WelcomeContent storage={props.storage} /> : null}
-            {step === "coordinator" ? <CoordinatorContent bridge={props.bridge} state={state} /> : null}
-            {step === "agents" ? <AgentsContent bridge={props.bridge} /> : null}
-            {step === "github" ? <GitHubContent bridge={props.bridge} /> : null}
-          </div>
-          {controls}
-        </div>
-      </div>
+      <Dialog onClose={onFinish} dismissOnOutsideClick={false}
+        title={spec.title} description={spec.message} footer={controls}>
+        <CardStepContent step={step} bridge={props.bridge} state={state} />
+      </Dialog>
     );
   }
   return (
-    <div className="tour-spotlight" role="dialog" aria-modal="false" aria-labelledby="tour-title">
+    <div data-above-dialogs className="tour-spotlight" role="dialog" aria-modal="false" aria-labelledby="tour-title">
       <svg className="tour-dim" width={view.width} height={view.height} aria-hidden="true">
         <path fillRule="evenodd" d={`M0 0H${view.width}V${view.height}H0Z${hole === null ? "" : roundedRectPath(hole, 12)}`} />
       </svg>
       {hole !== null ? <div className="tour-ring" style={{ left: hole.left, top: hole.top, width: hole.width, height: hole.height }} /> : null}
       <Callout hole={hole} view={view} stepKey={step} compact={sheetHint !== undefined}>
-        <div className="tour-kicker">{spec.kicker}</div>
-        <h2 id="tour-title" className="tour-title small">{spec.title}</h2>
+        <h2 id="tour-title" className="tour-title">{spec.title}</h2>
         <p className="tour-message">{sheetHint ?? spec.message}</p>
-        {step === "launchAgent" && sheetHint === undefined ? <LaunchCompare /> : null}
-        {step === "launchAgent" && sheetHint === undefined ? <Lifecycle stages={["Task", "Own worktree", "Terminal", "Review", "Done"]} /> : null}
         {step === "help" ? <PaletteCommands /> : null}
         {step === "project" && sheetHint === undefined && progress.baseline.projects.length > 0 ? <Note>You already have a project. Add another, or press Next.</Note> : null}
-        {step === "newTask" && state.selectedProjectId === null && state.projects.length > 0 ? <Note>Pick your project from the project menu at the top first; + turns on once one is selected.</Note> : null}
+        {step === "newTask" && state.selectedProjectId === null && state.projects.length > 0 ? <Note>Pick a project from the project menu at the top first; New task turns on once one is selected.</Note> : null}
         {hole === null && spec.fallback !== undefined ? <Note>{spec.fallback}</Note> : null}
-        {spec.goal !== undefined ? <div className="tour-goal"><span className="tour-spinner" aria-hidden="true" />{GOAL_TEXT[spec.goal]}</div> : null}
+        {spec.goal !== undefined ? <div className="tour-goal"><Spinner />{GOAL_TEXT[spec.goal]}</div> : null}
         {controls}
       </Callout>
     </div>
@@ -178,22 +175,6 @@ function Callout(props: { hole: Rect | null; view: { width: number; height: numb
   );
 }
 
-/** KAI-102: the two ways to start an agent, side by side. */
-function LaunchCompare() {
-  return (
-    <dl className="tour-compare">
-      <div>
-        <dt>+ at the top of the queue</dt>
-        <dd>New work. Kairos places the prompt: it joins the open task it names or creates a new task, then starts the first agent.</dd>
-      </div>
-      <div>
-        <dt>New Agent on a task card</dt>
-        <dd>One more agent on this task. No placement step: it starts right away in its own terminal, with its own worktree and branch when the project has a Git repository.</dd>
-      </div>
-    </dl>
-  );
-}
-
 const NO_ACTIONS = {
   togglePalette() {}, setMode() {}, newTask() {}, toggleRail() {}, closePanel() {}, resetLayout() {}, toggleInspector() {},
 };
@@ -201,76 +182,66 @@ const NO_ACTIONS = {
 /** KAI-102: the palette's built-in commands, read from the same registry ⌘K searches, so this list cannot drift. */
 export function PaletteCommands() {
   const platform = detectPlatform();
+  // The same commands the palette lists: experimental ones only while Experimental is on.
+  const { experimental } = useViewPrefs();
+  const context = { ...IDLE_CONTEXT, experimental };
   return (
     <ul className="tour-commands" aria-label="Command palette commands">
-      {appCommands(NO_ACTIONS).filter((c) => c.id !== "palette.toggle").map((c) => (
+      {appCommands(NO_ACTIONS).filter((c) => c.id !== "palette.toggle" && commandShown(c, context)).map((c) => (
         <li key={c.id}>
           <span>{c.title}</span>
-          {c.shortcut !== undefined ? <kbd>{formatShortcut(c.shortcut, platform)}</kbd> : null}
+          {c.shortcut !== undefined ? <Kbd>{formatShortcut(c.shortcut, platform)}</Kbd> : null}
         </li>
       ))}
     </ul>
   );
 }
 
-function Controls(props: { progress: WalkthroughProgress; onSkip: () => void; onBack: () => void; onNext: () => void }) {
+/** The card's footer, or the callout's last row: the step count, Skip, Back, and Next. */
+export function TourControls(props: { progress: WalkthroughProgress; onSkip: () => void; onBack: () => void; onNext: () => void }) {
   const { progress } = props;
-  const position = progress.index + 1;
   return (
     <div className="tour-controls">
-      <progress className="tour-progress" value={position} max={STEPS.length} aria-label={`Step ${position} of ${STEPS.length}`} />
-      <span className="tour-count">{position}/{STEPS.length}</span>
-      <button type="button" className="tour-skip" onClick={props.onSkip} title="Skip the tour. Replay it any time from the ? button.">Skip</button>
+      <span className="tour-count">Step {progress.index + 1} of {STEPS.length}</span>
+      <Button variant="ghost" size="sm" className="tour-skip" onClick={props.onSkip} tooltip="Skip the tour. Replay it any time from View options.">Skip</Button>
       <span className="tour-spacer" />
-      {!isFirst(progress) ? <button type="button" className="tour-button" onClick={props.onBack}>Back</button> : null}
-      <button type="button" className="tour-button primary" onClick={props.onNext} autoFocus={STEP_SPECS[stepOf(progress)].target === undefined}>
+      {!isFirst(progress) ? <Button size="sm" onClick={props.onBack}>Back</Button> : null}
+      <Button variant="primary" size="sm" onClick={props.onNext} autoFocus={STEP_SPECS[stepOf(progress)].target === undefined}>
         {isFirst(progress) ? "Start tour" : isLast(progress) ? "Finish" : "Next"}
-      </button>
+      </Button>
     </div>
   );
 }
 
 function Note(props: { children: ReactNode }) {
-  return <p className="tour-note">{props.children}</p>;
+  return <p className="tour-hint">{props.children}</p>;
 }
 
-function Lifecycle(props: { stages: readonly string[] }) {
-  const [active, setActive] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setActive((a) => (a + 1) % props.stages.length), 1100);
-    return () => clearInterval(timer);
-  }, [props.stages.length]);
-  return (
-    <ol className="tour-lifecycle" aria-label={props.stages.join(", then ")}>
-      {props.stages.map((stage, i) => <li key={stage} className={i === active ? "on" : ""}>{stage}</li>)}
-    </ol>
-  );
+/** What a card step shows under its title and message. */
+export function CardStepContent(props: { step: WalkthroughStep; bridge: KairosBridge; state: ListState }) {
+  if (props.step === "welcome") return <WelcomeContent />;
+  if (props.step === "coordinator") return <CoordinatorContent bridge={props.bridge} state={props.state} />;
+  if (props.step === "agents") return <AgentsContent bridge={props.bridge} />;
+  if (props.step === "github") return <GitHubContent bridge={props.bridge} />;
+  return null;
 }
 
 const subscribeAppearance = (listener: () => void) => appearancePrefs.subscribe(listener);
 const currentTheme = (): Appearance => appearancePrefs.current.theme;
+const THEMES = [{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }] as const;
 
-function WelcomeContent(props: { storage: KeyValue | null }) {
-  // KAI-127: Settings › Appearance owns the theme; going through its store keeps one writer, so a
-  // later accent or opaque change there cannot restore a stale theme.
-  void props.storage;
+function WelcomeContent() {
+  // KAI-127: Settings › Appearance owns the theme; going through its store keeps one writer.
   const appearance = useSyncExternalStore(subscribeAppearance, currentTheme, currentTheme);
-  const choose = (value: Appearance) => appearancePrefs.update({ theme: value });
   return (
     <div className="tour-body">
       <ul className="tour-features">
         <li><b>Queue.</b> Every task is a card with its plan, status, and agents.</li>
         <li><b>Workbench.</b> Terminals, plans, files, and evidence open side by side.</li>
-        <li><b>Coordinator.</b> Agents keep running when you close the app.</li>
+        <li><b>Kairos service.</b> Agents keep running when you close the app.</li>
       </ul>
-      <div className="tour-segmented" role="radiogroup" aria-label="Appearance">
-        {(["system", "light", "dark"] as const).map((value) => (
-          <button key={value} type="button" role="radio" aria-checked={appearance === value} className={appearance === value ? "on" : ""} onClick={() => choose(value)}>
-            {value === "system" ? "System" : value === "light" ? "Light" : "Dark"}
-          </button>
-        ))}
-      </div>
-      <p className="tour-hint">About two minutes. Use Back and Next, or skip and replay it later from the ? button.</p>
+      <SegmentedControl<Appearance> ariaLabel="Appearance" value={appearance} options={THEMES} onValueChange={(theme) => appearancePrefs.update({ theme })} />
+      <p className="tour-hint">About two minutes. Replay it later from View options in the toolbar.</p>
     </div>
   );
 }
@@ -288,14 +259,14 @@ function CoordinatorContent(props: { bridge: KairosBridge; state: ListState }) {
   const live = props.state.subscriptionActive;
   return (
     <div className="tour-body">
-      <div className={`tour-check ${status === null ? "pending" : ready ? "ok" : "bad"}`}>
-        <span className="tour-check-dot" aria-hidden="true" />
+      <div className="tour-check">
+        {status === null ? <Spinner /> : <StatusDot tone={ready ? "success" : "danger"} />}
         <div>
-          <b>{status === null ? "Checking the coordinator…" : ready ? "Coordinator connected" : "Coordinator unavailable"}</b>
-          <span>{status === null ? "" : ready ? `${live ? "Live updates on" : "Snapshot only"}${status.startedBy === "already-running" ? " · it was already running" : ""}` : status.remediation ?? "kairosd is not running."}</span>
+          <b>{status === null ? "Checking the Kairos service…" : ready ? "Kairos service connected" : "Kairos service unavailable"}</b>
+          <span>{status === null ? "" : ready ? `${live ? "Live updates on" : "Live updates paused"}${status.startedBy === "already-running" ? " · it was already running" : ""}` : status.remediation ?? "The Kairos service is not running."}</span>
         </div>
       </div>
-      <p className="tour-hint">Projects, tasks, and terminals live in the coordinator, not in this window. Reopen Kairos and everything is where you left it.</p>
+      <p className="tour-hint">Projects, tasks, and terminals live in the Kairos service, not in this window. Reopen Kairos and everything is where you left it.</p>
     </div>
   );
 }
@@ -388,10 +359,10 @@ function AccountLine(props: { provider: AccountProvider; state: AccountState | n
   const row = accountRow(props.provider, props.state, props.waiting);
   return (
     <div className={`tour-account ${row.mark}`}>
-      <span className="tour-account-mark" role="img" aria-label={row.label ?? MARK_LABEL[row.mark]} title={row.label ?? MARK_LABEL[row.mark]}>{MARK_GLYPH[row.mark]}</span>
+      <StatusDot tone={MARK_TONE[row.mark]} label={row.label ?? MARK_LABEL[row.mark]} />
       <div className="tour-account-text"><b>{ACCOUNT_LABEL[props.provider]}</b><span>{row.detail}</span>{row.docs === undefined ? null : <span className="tour-account-docs">Paid or API-key access: {row.docs}</span>}</div>
-      {row.action === "sign-in" ? <button type="button" className="tour-button primary" onClick={props.onSignIn}>{row.button ?? "Sign in"}</button> : null}
-      {row.action === "waiting" ? <button type="button" className="tour-button" disabled>Waiting…</button> : null}
+      {row.action === "sign-in" ? <Button size="sm" onClick={props.onSignIn}>{row.button ?? "Sign in"}</Button> : null}
+      {row.action === "waiting" ? <Button size="sm" icon={<Spinner />} disabled>Waiting…</Button> : null}
     </div>
   );
 }
@@ -403,12 +374,12 @@ function AccountLine(props: { provider: AccountProvider; state: AccountState | n
 export function SignInRows(props: { bridge: KairosBridge }) {
   const accounts = props.bridge.accounts;
   const { states, waiting, checking, signIn, checkAgain } = useSignIns(accounts, ACCOUNT_PROVIDERS, shouldPoll);
-  if (accounts === undefined) return <p className="tour-hint">Sign in to each CLI in a terminal: codex login, claude auth login, kimi login, copilot login, agy login (Antigravity).</p>;
+  if (accounts === undefined) return <p className="tour-hint">Sign in to each CLI in a terminal: <code>codex login</code>, <code>claude auth login</code>, <code>kimi login</code>, <code>copilot login</code>, <code>agy login</code> (Antigravity), <code>ori login</code> (OpenRouter), <code>opencode auth login</code>.</p>;
   return (
     <div className="tour-accounts" aria-label="Provider sign-in">
       {ACCOUNT_PROVIDERS.map((p) => <AccountLine key={p} provider={p} state={states[p] ?? null} waiting={waiting.has(p)} onSignIn={() => signIn(p)} />)}
       <div className="tour-accounts-foot">
-        <button type="button" className="tour-skip" onClick={checkAgain} disabled={checking}>{checking ? "Checking…" : "↻ Check again"}</button>
+        <Button variant="ghost" size="sm" onClick={checkAgain} disabled={checking}>{checking ? "Checking…" : "Check again"}</Button>
         <span>Sign in to at least one. Skip any you don't use.</span>
       </div>
     </div>
@@ -442,17 +413,15 @@ export function GitHubContent(props: { bridge: KairosBridge }) {
       <div className="tour-accounts" aria-label="GitHub sign-in">
         <AccountLine provider="github" state={states.github ?? null} waiting={waiting.has("github")} onSignIn={() => signIn("github")} />
         <div className="tour-accounts-foot">
-          <button type="button" className="tour-skip" onClick={checkAgain} disabled={checking}>{checking ? "Checking…" : "↻ Check again"}</button>
+          <Button variant="ghost" size="sm" onClick={checkAgain} disabled={checking}>{checking ? "Checking…" : "Check again"}</Button>
           {signedIn ? null : <span>Sign in opens github.com in your browser.</span>}
         </div>
       </div>
       {signedIn && mode !== null ? (
-        <label className="tour-consent">
-          <input type="checkbox" checked={mode === "auto"} onChange={(e) => choose(e.target.checked ? "auto" : "ask")} />
-          <span><b>Report failures automatically</b>If an install or an agent sign-in fails, file it as a public issue on the Kairos repository from your account. Tokens, emails, names and home folders are removed first. Otherwise Kairos asks each time.</span>
-        </label>
+        <Checkbox label="Report failures automatically" checked={mode === "auto"} onCheckedChange={(on) => choose(on ? "auto" : "ask")}
+          description="If an install or an agent sign-in fails, file it as a public issue on the Kairos repository from your account. Tokens, emails, names and home folders are removed first. Otherwise Kairos asks each time." />
       ) : null}
-      {saveError === null ? null : <p className="tour-note" role="alert">Could not save that choice: {saveError}</p>}
+      {saveError === null ? null : <Banner tone="danger" role="alert">Could not save that choice: {saveError}</Banner>}
     </div>
   );
 }
@@ -467,18 +436,13 @@ export function AgentsContent(props: { bridge: KairosBridge }) {
   return (
     <div className="tour-body">
       <SignInRows bridge={props.bridge} />
-      <div className="tour-section">
-        <h3 id="tour-first-agent" className="tour-section-title">First agent</h3>
-        <p className="tour-hint">Pick the agent your first New Task starts with. After that, New Task and New Agent start with the agent, model, and effort you last launched.</p>
-      </div>
-      <div className="tour-choices" role="radiogroup" aria-labelledby="tour-first-agent">
-        {LAUNCH_PROFILE_ORDER.map((p) => (
-          <button key={p} type="button" role="radio" aria-checked={profile === p} className={`tour-choice${profile === p ? " on" : ""}`} onClick={() => choose(p)}>
-            <b>{LAUNCH_PROFILES[p].label}</b>
-            <span>{PROFILE_NOTES[p]}</span>
-          </button>
-        ))}
-      </div>
+      <Field label="First agent" hint={`${PROFILE_NOTES[profile]} Later launches start with the agent, model, and effort you last used.`}>
+        {(id, describedBy) => (
+          <Select id={id} aria-describedby={describedBy} value={profile} onChange={(e) => choose(e.target.value as LaunchProfile)}>
+            {LAUNCH_PROFILE_ORDER.map((p) => <option key={p} value={p}>{LAUNCH_PROFILES[p].label}</option>)}
+          </Select>
+        )}
+      </Field>
     </div>
   );
 }

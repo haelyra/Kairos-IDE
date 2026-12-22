@@ -8,7 +8,7 @@ import { RESERVED_SHORTCUTS, detectPlatform, formatShortcut, matches } from "../
 import { CommandRegistry } from "../dist/renderer/commands/registry.js";
 import { appCommands, appRegistry, canClosePanel, IDLE_CONTEXT } from "../dist/renderer/commands/app-commands.js";
 import { fuzzyMatch } from "../dist/renderer/commands/fuzzy.js";
-import { agentLabel, containsWords, firstEnabled, highlightRuns, moveSelection, paletteItems, rankItems } from "../dist/renderer/commands/palette-model.js";
+import { containsWords, firstEnabled, highlightRuns, moveSelection, paletteItems, rankItems } from "../dist/renderer/commands/palette-model.js";
 import { modalOpen, terminalFocus } from "../dist/renderer/commands/focus.js";
 import { paletteKey } from "../dist/renderer/commands/Palette.js";
 import { composing, SWALLOWED_WHEN_DISABLED } from "../dist/renderer/commands/keyboard.js";
@@ -25,7 +25,7 @@ const ctx = (over = {}) => ({ ...IDLE_CONTEXT, hasProject: true, activePanelId: 
 
 test("the reserved set is exactly the nine documented shortcuts", () => {
   assert.deepEqual(Object.fromEntries(Object.entries(RESERVED_SHORTCUTS).map(([id, s]) => [id, formatShortcut(s, "mac")])), {
-    "palette.toggle": "⌘K", "mode.supervise": "⌘1", "mode.review": "⌘2", "mode.prototype": "⌘3", "task.new": "⇧⌘N", "rail.toggle": "⌘B", "panel.close": "⌘W", "process.open": "⇧⌘D",
+    "palette.toggle": "⌘K", "mode.supervise": "⌘1", "mode.review": "⌘2", "mode.prototype": "⌘3", "task.new": "⇧⌘N", "attention.next": "⌘J", "rail.toggle": "⌘B", "panel.close": "⌘W", "process.open": "⇧⌘D",
     "settings.open": "⌘,", // KAI-127
   });
   assert.equal(formatShortcut(RESERVED_SHORTCUTS["task.new"], "other"), "Ctrl+Shift+N");
@@ -87,6 +87,7 @@ test("Cmd+W closes the active panel only when focus is not in a lease-holding te
   assert.equal(run(ctx({ terminalFocused: true, terminalHasLease: true, activePanelId: "agent:a1" })), null);
   assert.equal(run(ctx({ activePanelId: null })), null, "nothing to close");
   assert.equal(run(ctx({ modalOpen: true })), null);
+  assert.equal(run(ctx({ supervising: true, activePanelId: "multiplexer" })), null, "Supervise's agents grid is the mode, not a pane");
   assert.deepEqual(calls, [["closePanel", "document:task:t1:plan.md"], ["closePanel", "agent:a1"]]);
   assert.equal(canClosePanel(ctx({ terminalFocused: false, terminalHasLease: true })), true, "a lease without focus does not block");
 });
@@ -137,6 +138,7 @@ test("fuzzy matching: in-order subsequences, word starts and runs rank first, mi
     assert.equal(fuzzyMatch(q, t) !== null, plain, `${q} in ${t}: a subsequence always matches`);
   }
   assert.deepEqual(highlightRuns("Review", [0, 1]), [{ text: "Re", hit: true }, { text: "view", hit: false }]);
+  assert.deepEqual(highlightRuns("Rebase onto main", [0, 2, 7, 12]).filter((r) => r.hit).map((r) => r.text), ["R", "o", "m"], "a lone letter inside a word is not marked");
 });
 
 const TASKS = [
@@ -172,12 +174,11 @@ test("palette items: commands, open panels (not the active one or Welcome), agen
   const byId = Object.fromEntries(items.map((i) => [i.id, i]));
   assert.equal(byId["agent:0193a6f0-aaaa-7d2a-9b3c-4d5e6f708194"].title, "Review diff");
   assert.equal(byId["agent:0193a6f0-aaaa-7d2a-9b3c-4d5e6f708194"].detail, "Builds the Review mode diff.");
-  assert.equal(byId["agent:0193a6f0-bbbb-7d2a-9b3c-4d5e6f708195"].title, "0193a6f0", "an unnamed agent shows its short ID");
-  assert.equal(byId["agent:0193a6f0-bbbb-7d2a-9b3c-4d5e6f708195"].detail, "claude on KAI-091");
+  assert.equal(byId["agent:0193a6f0-bbbb-7d2a-9b3c-4d5e6f708195"].title, "Claude agent", "an unnamed agent is named by its CLI, never a short ID");
+  assert.equal(byId["agent:0193a6f0-bbbb-7d2a-9b3c-4d5e6f708195"].detail, "Claude on KAI-091");
   assert.equal(byId["task:t1"].detail, "KAI-091: open plan");
   for (const id of ["command:mode.review", "panel:agent:x", "agent:0193a6f0-aaaa-7d2a-9b3c-4d5e6f708194", "task:t2"]) byId[id].run();
   assert.deepEqual(log, ["mode", "panel:agent:x", "agent:0193a6f0-aaaa-7d2a-9b3c-4d5e6f708194", "plan:t2"]);
-  assert.equal(agentLabel({ agent_id: "abcdef0123", title: "  " }), "abcdef01");
 });
 
 test("ranking: title matches first, hidden keywords still find agents by ID and tasks by key, disabled rows sort last", () => {

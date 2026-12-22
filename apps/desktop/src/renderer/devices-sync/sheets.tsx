@@ -5,20 +5,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { SyncResult, SyncStore } from "./store.js";
 import { isOnlyCopyRefusal, ONLY_COPY_TEXT } from "./store.js";
 import { repoName } from "./model.js";
-import type { AddProgress, CatalogProject, Host, JoinableSet, MyJoin, PendingJoin, ProposedRepo } from "./types.js";
-import type { InstallStatus } from "../updates/store.js";
-import { DRAIN_WARNING } from "../updates/UpdatesCard.js";
+import { Sheet } from "../queue/Sheet.js";
+import { Button, Checkbox, Field, TextInput } from "../ui/index.js";
+import type { AddProgress, CatalogProject, JoinableSet, MyJoin, PendingJoin, ProposedRepo } from "./types.js";
 
-export function SyncSheet(props: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  return (
-    <div className="fq-sheet-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
-      <div className={`fq-sheet ds-sheet${props.wide === true ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={props.title}
-        onKeyDown={(e) => { if (e.key === "Escape") props.onClose(); }}>
-        <h2>{props.title}</h2>
-        {props.children}
-      </div>
-    </div>
-  );
+/** The Devices and sync sheets' frame: queue/Sheet.tsx, with `.ds-sheet` for this file's styles. */
+export function SyncSheet(props: { title: string; onClose: () => void; children: ReactNode }) {
+  return <Sheet title={props.title} onClose={props.onClose} className="ds-sheet">{props.children}</Sheet>;
 }
 
 /** "123 456": the six-digit short authentication string, split for reading aloud. */
@@ -52,7 +45,7 @@ export function AddSheetBody(props: {
   if (state.phase === "missing") {
     return <><p className="ds-muted" data-state="missing">Adding projects is not available yet on this device. It arrives with a Kairos update.</p><SheetButtons onClose={props.onClose} /></>;
   }
-  if (state.phase === "error") return <><p className="mark-error" role="alert">{state.message}</p><SheetButtons onClose={props.onClose} /></>;
+  if (state.phase === "error") return <><p className="ds-error" role="alert">{state.message}</p><SheetButtons onClose={props.onClose} /></>;
   if (state.phase === "adding") {
     const p = state.progress;
     const pct = p !== null && p.total > 0 ? Math.round((p.done / p.total) * 100) : null;
@@ -71,12 +64,12 @@ export function AddSheetBody(props: {
       <div className="ds-repos">
         {state.repos.length === 0 ? <p className="ds-muted">This project has no repositories. Only its tasks and documents are copied.</p> : null}
         {state.repos.map((repo, i) => (
-          <label key={repo.originUrl} className="ds-repo-field">
-            <span className="ds-repo-name">{repoName(repo.originUrl)}</span>
-            <input type="text" value={repo.path} spellCheck={false} disabled={repo.existing} aria-label={`Folder for ${repoName(repo.originUrl)}`}
-              onChange={(e) => props.onPath?.(i, e.target.value)} />
-            {repo.existing ? <small className="ds-muted">Already cloned here, so Kairos uses this clone</small> : null}
-          </label>
+          <Field key={repo.originUrl} label={`Folder for ${repoName(repo.originUrl)}`} {...(repo.existing ? { hint: "Already cloned here, so Kairos uses this clone" } : {})}>
+            {(id, describedBy) => (
+              <TextInput id={id} aria-describedby={describedBy} className="ds-path-input" type="text" value={repo.path} spellCheck={false} autoComplete="off" translate="no"
+                disabled={repo.existing} onChange={(e) => props.onPath?.(i, e.target.value)} />
+            )}
+          </Field>
         ))}
       </div>
       <SheetButtons onClose={props.onClose} primary={{ label: "Add to this device", onClick: () => props.onAdd?.(), disabled: state.repos.some((r) => r.path.trim() === "") }} />
@@ -122,7 +115,7 @@ export function RemoveSheetBody(props: { project: Pick<CatalogProject, "name">; 
       {/* After L1's only-copy refusal, no other device has a copy to keep, so that half is left out. */}
       <p className="ds-ok">{onlyCopy ? "Your repository clones stay where they are." : "Your repository clones stay where they are, and your other devices keep their copies."}</p>
       {props.result !== null && !props.result.ok ? (
-        <p className={props.result.missing ? "ds-muted" : "mark-error"} role="alert">
+        <p className={props.result.missing ? "ds-muted" : "ds-error"} role="alert">
           {props.result.missing ? "Removing projects is not available yet on this device." : onlyCopy ? ONLY_COPY_TEXT : props.result.message}
         </p>
       ) : null}
@@ -159,7 +152,7 @@ export function RevokeSheetBody(props: { label: string; busy: boolean; result: S
       <p>{props.label} stops syncing with your devices at once. Its copy of your projects stays on it but no longer updates.</p>
       <p className="ds-muted">To sync again, {props.label} must ask to join and be approved, with a new code.</p>
       {props.result !== null && !props.result.ok ? (
-        <p className={props.result.missing ? "ds-muted" : "mark-error"} role="alert">{props.result.missing ? "Revoking devices is not available yet on this device." : props.result.message}</p>
+        <p className={props.result.missing ? "ds-muted" : "ds-error"} role="alert">{props.result.missing ? "Revoking devices is not available yet on this device." : props.result.message}</p>
       ) : null}
       <SheetButtons onClose={props.onClose} primary={{ label: props.busy ? "Revoking…" : `Stop syncing with ${props.label}`, onClick: props.onRevoke, disabled: props.busy, danger: true }} />
     </>
@@ -215,11 +208,9 @@ export function JoinSheetBody(props: {
     return (
       <>
         <p className="ds-ok">This device now syncs with your other devices.</p>
-        <label className="ds-check">
-          <input type="checkbox" checked={props.addAll} onChange={(e) => props.onAddAll(e.target.checked)} />
-          <span>Add all projects to this device ({props.notInstalled} not here yet)</span>
-        </label>
-        <p className="ds-muted">Kairos clones nothing yet. For a project whose repositories are not here, choose Add to this device on its row and confirm the folders.</p>
+        <Checkbox checked={props.addAll} onCheckedChange={props.onAddAll}
+          label={`Add all projects to this device (${props.notInstalled} not here yet)`} />
+        <p className="ds-muted">This adds only projects whose repositories are already cloned here. For the others, choose Add to this device on the project&apos;s row and confirm where to clone.</p>
         {/* R3 L4-M3: only this button adds; dismissing the sheet adds nothing. Neither clones. */}
         <SheetButtons onClose={props.onClose} closeLabel="Close"
           primary={{ label: props.addAll && props.notInstalled > 0 ? `Add ${props.notInstalled === 1 ? "1 project" : `${props.notInstalled} projects`}` : "Done", onClick: props.onDone }} />
@@ -228,7 +219,7 @@ export function JoinSheetBody(props: {
   }
   return (
     <>
-      {myJoin !== null ? <p className="mark-error" role="alert">{myJoin.state === "denied" ? "The request was denied." : "The request expired."} You can ask again.</p> : null}
+      {myJoin !== null ? <p className="ds-error" role="alert">{myJoin.state === "denied" ? "The request was denied." : "The request expired."} You can ask again.</p> : null}
       {props.joinable.length === 0 ? (
         <p className="ds-muted">No device signed in to your GitHub account is syncing on your tailnet right now. Open Kairos on one of your devices and turn on sync there.</p>
       ) : (
@@ -237,12 +228,12 @@ export function JoinSheetBody(props: {
             <li key={set.peerSetId}>
               <span>{set.hosts.length === 0 ? "Your devices" : set.hosts.join(", ")}</span>
               {set.githubLogin !== null ? <small className="ds-muted">GitHub {set.githubLogin}</small> : null}
-              <button type="button" className="primary" disabled={props.busy} onClick={() => props.onJoin(set.peerSetId)}>Ask to join</button>
+              <Button variant="primary" size="sm" className="ds-joinable-action" disabled={props.busy} onClick={() => props.onJoin(set.peerSetId)}>Ask to join</Button>
             </li>
           ))}
         </ul>
       )}
-      {props.error !== null ? <p className="mark-error" role="alert">{props.error}</p> : null}
+      {props.error !== null ? <p className="ds-error" role="alert">{props.error}</p> : null}
       <SheetButtons onClose={props.onClose} />
     </>
   );
@@ -255,11 +246,11 @@ export function ApproveSheetBody(props: { join: PendingJoin; busy: boolean; erro
       <p>{join.label}{join.model !== null && !join.model.startsWith(join.label) ? ` (${join.model})` : ""} wants to sync your projects. Approve only if its screen shows this same code.</p>
       <JoinCode code={join.code} />
       <p className="ds-muted">Approving lets it read and change every synced project, task, and document. You can revoke it later.</p>
-      {props.error !== null ? <p className="mark-error" role="alert">{props.error}</p> : null}
+      {props.error !== null ? <p className="ds-error" role="alert">{props.error}</p> : null}
       <div className="ds-sheet-buttons">
-        <button type="button" onClick={props.onClose}>Later</button>
-        <button type="button" className="danger" disabled={props.busy} onClick={props.onDeny}>Deny</button>
-        <button type="button" className="primary" disabled={props.busy} onClick={props.onApprove}>Approve</button>
+        <Button variant="ghost" onClick={props.onClose}>Later</Button>
+        <Button variant="secondary" disabled={props.busy} onClick={props.onDeny}>Deny</Button>
+        <Button variant="primary" disabled={props.busy} onClick={props.onApprove}>Approve</Button>
       </div>
     </>
   );
@@ -284,117 +275,12 @@ export function ApproveSheet(props: { store: SyncStore; join: PendingJoin; onClo
   );
 }
 
-// ---- Per-device drain and install options (KAI-343) ----
-
-export function DeviceUpdateSheet(props: { store: SyncStore; host: Host; view: { peers: { autoUpdatePeers?: boolean | null } | null; saving: boolean }; onClose: () => void }) {
-  const { store, host } = props;
-  const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState<InstallStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  const check = () => {
-    setLoading(true);
-    setError(null);
-    void store.installStatus(host).then((res) => {
-      setLoading(false);
-      if ("error" in res) { setStatus(null); setError(res.error); }
-      else setStatus(res);
-    });
-  };
-  useEffect(() => {
-    let live = true;
-    void store.installStatus(host).then((res) => {
-      if (!live) return;
-      setLoading(false);
-      if ("error" in res) { setStatus(null); setError(res.error); }
-      else setStatus(res);
-    });
-    return () => { live = false; };
-  }, [store, host]);
-
-  const canDrain = status !== null && status.available && status.drain_owed && !status.job.running && status.target !== null;
-  const runDrain = () => {
-    if (!status?.target) return;
-    setBusy(true);
-    setMessage(null);
-    void store.drainHost(host, status.target).then((r) => {
-      setBusy(false);
-      setConfirming(false);
-      if (r.ok) {
-        setMessage(typeof r.body["message"] === "string" ? r.body["message"] : "Update started.");
-        check();
-      } else setError(r.message);
-    });
-  };
-
-  return (
-    <SyncSheet title={`Updates and drain options: ${host.label}`} onClose={props.onClose} wide>
-      {loading && status === null ? <p className="ds-muted">Checking {host.label}…</p> : null}
-      {error !== null ? <p className="mark-error" role="alert">{error}</p> : null}
-      {status !== null ? (
-        <>
-          <p>
-            <strong>
-              {!status.available ? "Updates unavailable"
-                : status.job.running ? (status.job.waiting ? "Drain waiting in queue" : "Drain running")
-                : status.drain_owed ? "Drain / update available"
-                : "Up to date"}
-            </strong>
-            {status.note !== null ? <> — {status.note}</> : null}
-          </p>
-          <dl className="general-info">
-            {host.kairosVersion !== null ? <div><dt>Running version</dt><dd>{host.kairosVersion}</dd></div> : null}
-            {host.schemaVersion !== null ? <div><dt>Schema</dt><dd>{host.schemaVersion}</dd></div> : null}
-            {status.last_drain !== null ? <div><dt>Last drain</dt><dd>{status.last_drain.commit.slice(0, 8)}</dd></div> : null}
-            {status.target !== null ? <div><dt>Target commit</dt><dd>{status.target.slice(0, 8)}</dd></div> : null}
-            {status.job.log !== null ? <div><dt>Log</dt><dd><code>{status.job.log}</code></dd></div> : null}
-          </dl>
-          {status.drain_owed && status.commits.length > 0 ? (
-            <ul className="updates-commits" aria-label="Commits waiting for a drain">
-              {status.commits.slice(0, 8).map((c) => <li key={c.sha}><code>{c.sha.slice(0, 8)}</code> {c.subject}</li>)}
-              {status.commits.length > 8 ? <li>and {status.commits.length - 8} more</li> : null}
-            </ul>
-          ) : null}
-        </>
-      ) : null}
-      {props.view.peers?.autoUpdatePeers != null ? (
-        <label className="ds-check">
-          <input type="checkbox" checked={props.view.peers.autoUpdatePeers} disabled={props.view.saving}
-            onChange={(e) => void store.setAutoUpdatePeers(e.target.checked)} />
-          <span>Auto-update connected devices after a drain</span>
-        </label>
-      ) : null}
-      {message !== null ? <p className="ds-ok" role="status">{message}</p> : null}
-      {confirming ? (
-        <div className="updates-confirm">
-          <span>{DRAIN_WARNING}</span>
-          <div className="ds-sheet-buttons">
-            <button type="button" onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
-            <button type="button" className="danger" onClick={runDrain} disabled={busy}>{busy ? "Starting…" : `Drain ${host.label} now`}</button>
-          </div>
-        </div>
-      ) : (
-        <div className="ds-sheet-buttons">
-          <button type="button" onClick={check} disabled={loading}>Check again</button>
-          <button type="button" onClick={props.onClose}>Close</button>
-          <button type="button" className={canDrain ? "primary" : undefined} disabled={!canDrain || busy} onClick={() => setConfirming(true)}>
-            {host.kind === "this" ? "Drain now…" : `Drain ${host.label}…`}
-          </button>
-        </div>
-      )}
-    </SyncSheet>
-  );
-}
-
 function SheetButtons(props: { onClose: () => void; closeLabel?: string; primary?: { label: string; onClick: () => void; disabled?: boolean; danger?: boolean } }) {
   return (
     <div className="ds-sheet-buttons">
-      <button type="button" onClick={props.onClose}>{props.closeLabel ?? "Cancel"}</button>
+      <Button variant={props.primary === undefined ? "secondary" : "ghost"} onClick={props.onClose}>{props.closeLabel ?? "Cancel"}</Button>
       {props.primary !== undefined ? (
-        <button type="button" className={props.primary.danger === true ? "danger" : "primary"} disabled={props.primary.disabled} onClick={props.primary.onClick}>{props.primary.label}</button>
+        <Button variant={props.primary.danger === true ? "danger" : "primary"} disabled={props.primary.disabled} onClick={props.primary.onClick}>{props.primary.label}</Button>
       ) : null}
     </div>
   );

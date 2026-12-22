@@ -156,7 +156,13 @@ test("the real stores: appearance is reported only with Separate theme on, and a
   assert.equal(separateThemePrefs.current, true);
   assert.equal(appearancePrefs.current.theme, "light");
   assert.equal(phoneSettingsPort.read()["appearance.theme"], "light");
-  assert.equal(Object.keys(phoneSettingsPort.read()).length, 16, "its four, and the twelve appearance settings");
+  // The appearance settings this app reads; kairosd's other appearance.* keys are never reported.
+  assert.deepEqual(Object.keys(phoneSettingsPort.read()).filter((key) => key.startsWith("appearance.") && key !== "appearance.separate").sort(),
+    ["appearance.background", "appearance.capacity_panel", "appearance.highlight", "appearance.task_notices", "appearance.terminal", "appearance.theme"]);
+  // A Mac on a build with more appearance options can send one of them: the phone leaves it alone.
+  phoneSettingsPort.apply({ "appearance.accent": "vivid" });
+  assert.equal("appearance.accent" in phoneSettingsPort.read(), false);
+  assert.equal(appearancePrefs.current.theme, "light");
   phoneSettingsPort.apply({ "appearance.separate": false });
   assert.equal("appearance.theme" in phoneSettingsPort.read(), false);
 });

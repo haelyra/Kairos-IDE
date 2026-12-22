@@ -115,7 +115,7 @@ export function scheduledActionCount(schedules: readonly Schedule[]): number {
   return schedules.filter((s) => s.action === "launch" ? s.state === "pending" : s.state === "pending" || s.state === "claimed").length;
 }
 
-/** What SchedulePage receives. D2 mounts it from App.tsx; D1 implements it. */
+/** What SchedulePage receives. App.tsx passes it to the Process page, which shows it as a tab; D1 implements it. */
 export type SchedulePageProps = {
   data: ScheduleData;
   actions: ScheduleActions;
@@ -124,5 +124,6 @@ export type SchedulePageProps = {
   selectedProjectId: string | null;
   /** Opens the task's lead agent or card, as the task map's "Open task" does. */
   openTask(taskId: string): void;
-  close(): void;
+  /** Opens Settings at the scheduled reports; the report popover offers it only when present. */
+  openReportSettings?(): void;
 };

@@ -30,7 +30,7 @@ test("a project is read by its ID, a task by its key, and the sentence is kairos
     { scope: "project", target_id: "p1", kind: "facts" },
     { scope: "task", target_id: "KAI-7", kind: "facts" },
   ]);
-  assert.match(renderToStaticMarkup(createElement(DataFullText, { text: TEXT })), /role="status">This project&#x27;s data file is full: 2,982 of 3,000 bytes used\./);
+  assert.match(renderToStaticMarkup(createElement(DataFullText, { text: TEXT })), /data-tone="warning"[^>]*role="status">[\s\S]*?<div class="ui-banner-text">This project&#x27;s data file is full: 2,982 of 3,000 bytes used\./);
 });
 
 test("a file with room, or a kairosd that does not send the field, shows nothing", async () => {

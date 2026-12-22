@@ -22,34 +22,44 @@
 // newer draft from another surface (the browser page, the phone) is adopted
 // unless this panel has unsent changes, which then win as the last writer.
 // Open in browser asks kairosd for the loopback browser session.
+import { XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { VIEWPORT_MAX, VIEWPORT_MIN, VIEWPORT_PRESETS, displayTitle, presenceLabel, summarizeEdit, type CanvasViewport } from "@kairos/domain/canvas";
+import { VIEWPORT_MAX, VIEWPORT_MIN, VIEWPORT_PRESETS, displayTitle, presenceLabel, type CanvasViewport } from "@kairos/domain/canvas";
 import { joinDisplayParts } from "@kairos/domain/format-status";
+import { copyText } from "../clipboard.js";
+import { isMissingService } from "../service-version.js";
+import { ServiceNote } from "../viewers/service-note.js";
 import { useBridge, type KairosBridge } from "../bridge.js";
 import { DraftAutosaver, awaitingCount, canvasBrowser, endCanvas, fitPreview, getCanvas, getDraft, listCanvases, readDraft, putDraft, readCanvas, restoreFromDraft, sendCanvas, sessionViewport, viewportSpec, watchCanvas, type CanvasArtifact, type CanvasDraft, type CanvasSend, type CanvasSessionView, type CanvasSummary } from "./model.js";
-import { SelectionInspector, type CanvasSelection } from "./SelectionInspector.js";
+import { EditTools, PendingEdits, SelectionInspector, type CanvasSelection } from "./SelectionInspector.js";
+import { Badge, Button, IconButton, SegmentedControl, Spinner, StatusDot, TextInput, type Tone } from "../ui/index.js";
 import type { CanvasAgentColumnArgs } from "./AgentColumn.js";
+import { browserStorage, readStoredJson, writeStored } from "../storage.js";
 
 type Selection = CanvasSelection | null;
 type EditorState = { edits: Record<string, unknown>[]; canUndo: boolean; canRedo: boolean; status: string; mode: "edit" | "interact"; ready: boolean };
 const EDITOR_IDLE: EditorState = { edits: [], canUndo: false, canRedo: false, status: "", mode: "edit", ready: false };
 
+const CANVAS_MODES = [
+  { value: "edit", label: "Edit", title: "Select, move and restyle parts of the prototype" },
+  { value: "interact", label: "Interact", title: "Use the prototype: its buttons, links and fields work" },
+] as const;
+
+/** A prototype's presence as a dot: parked on the user is the "needs you" signal, working is calm. */
+const PRESENCE_TONE: Record<CanvasSummary["presence"], Tone> = { listening: "warning", typing: "info", thinking: "info", queued: "neutral", waiting: "neutral", ended: "neutral" };
+
 /** KAI-119: the window's chosen canvas, so a restart reopens it. */
 export const CHOSEN_CANVAS_KEY = "kairos.canvas.chosen";
 
-export function rememberedCanvas(storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): { task_id: string; key: string } | null {
-  try {
-    const parsed = JSON.parse(storage?.getItem(CHOSEN_CANVAS_KEY) ?? "null") as unknown;
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const { task_id, key } = parsed as Record<string, unknown>;
-    return typeof task_id === "string" && typeof key === "string" ? { task_id, key } : null;
-  } catch {
-    return null;
-  }
+export function rememberedCanvas(storage: Pick<Storage, "getItem"> | null = browserStorage()): { task_id: string; key: string } | null {
+  const parsed = readStoredJson(CHOSEN_CANVAS_KEY, storage);
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const { task_id, key } = parsed as Record<string, unknown>;
+  return typeof task_id === "string" && typeof key === "string" ? { task_id, key } : null;
 }
 
 function rememberCanvas(choice: { task_id: string; key: string }): void {
-  try { globalThis.localStorage?.setItem(CHOSEN_CANVAS_KEY, JSON.stringify(choice)); } catch { /* A lost choice only reopens the newest canvas. */ }
+  writeStored(CHOSEN_CANVAS_KEY, JSON.stringify(choice));
 }
 
 /** The canvas to show from a fresh list: the current one if listed, else the remembered one, else the newest. */
@@ -76,6 +86,7 @@ export function CanvasPanel(props: { visible: boolean; bridge?: KairosBridge; re
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
   const [browserOpened, setBrowserUrl] = useState<{ key: string; url: string } | null>(null);
   const stage = useRef<HTMLDivElement | null>(null);
   const saver = useRef<DraftAutosaver | null>(null);
@@ -100,10 +111,16 @@ export function CanvasPanel(props: { visible: boolean; bridge?: KairosBridge; re
       try {
         const list = await listCanvases(bridge);
         if (run.stopped) return;
+        setMissing(false);
         setSessions(list);
         const live = list.filter((s) => s.status !== "ended");
         setRef((current) => chooseCanvas(live, current, rememberedCanvas()));
-      } catch (e) { if (!run.stopped) setError(message(e)); }
+      } catch (e) {
+        if (run.stopped) return;
+        // An older service has no canvas requests: say so once and stop asking.
+        if (isMissingService(e)) { setMissing(true); clearInterval(timer); return; }
+        setError(message(e));
+      }
     };
     void load();
     const timer = setInterval(load, 10_000);
@@ -362,7 +379,7 @@ export function CanvasPanel(props: { visible: boolean; bridge?: KairosBridge; re
 
   const copyBrowserUrl = () => {
     if (browserUrl === null) return;
-    void (navigator.clipboard?.writeText(browserUrl) ?? Promise.reject(new Error("no clipboard"))).catch(() => setError("Copy failed: select the address and copy it."));
+    void copyText(browserUrl).then((copied) => { if (!copied) setError("Copy failed: select the address and copy it."); });
   };
 
   const end = async () => {
@@ -375,6 +392,7 @@ export function CanvasPanel(props: { visible: boolean; bridge?: KairosBridge; re
 
   // The queue holds live prototypes only; an ended session's mockup disappears.
   const live = sessions === null ? null : sessions.filter((s) => s.status !== "ended");
+  if (missing) return <ServiceNote what="The Prototype canvas" />;
   if (live !== null && live.length === 0) {
     return (
       <div className="cv-empty" role="note">
@@ -393,59 +411,41 @@ export function CanvasPanel(props: { visible: boolean; bridge?: KairosBridge; re
         {preview !== undefined && !ended ? (
           <>
             <CanvasModeSwitch mode={editor.mode} onMode={(mode) => { modeRef.current = mode; setEditor((e) => ({ ...e, mode })); command({ type: "uc:set-mode", mode }); }} />
-            <div className="cv-edit-tools">
-              <button type="button" disabled={!editor.canUndo} onClick={() => command({ type: "uc:undo" })}>Undo</button>
-              <button type="button" disabled={!editor.canRedo} onClick={() => command({ type: "uc:redo" })}>Redo</button>
-              <button type="button" disabled={selection === null} onClick={() => command({ type: "uc:remove" })}>Remove</button>
-              <button type="button" disabled={editor.edits.length === 0} onClick={() => command({ type: "uc:reset" })}>Reset</button>
-            </div>
+            <EditTools canUndo={editor.canUndo} canRedo={editor.canRedo} hasSelection={selection !== null} edits={editor.edits.length} command={command} />
           </>
         ) : null}
         <ViewportPicker key={`${viewport.width}x${viewport.height}`} value={viewport} onChange={setViewport} />
         {!ended ? (
-          <input className="cv-note-input" aria-label={`Note for ${agent}`} value={note} onChange={(e) => setNote(e.target.value)}
-            placeholder="Note…" title="Note sent with Apply or Finish" />
+          <>
+            <TextInput aria-label={`Note for ${agent}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note…" title="Sent with Apply or Finish" />
+            <div className="cv-actions">
+              <Button size="sm" disabled={busy !== null || preview === undefined || editor.edits.length === 0} onClick={() => void act("Apply", "edits")} title="Send these edits to the agent">Apply</Button>
+              <Button size="sm" variant="primary" disabled={busy !== null || artifact === null} onClick={() => void act("Save and Finish", "finish")} title="Save the prototype and finish">Finish</Button>
+              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void end()}>End</Button>
+              <Button size="sm" variant="ghost" disabled={busy !== null || ref === null} onClick={() => void openBrowser()} title="Open in browser">Browser</Button>
+            </div>
+          </>
         ) : null}
-        {busy !== null ? <span className="muted cv-busy">{busy}…</span> : null}
-        {!ended ? (
-          <div className="cv-actions">
-            <button type="button" title="Apply edits" disabled={busy !== null || preview === undefined || editor.edits.length === 0} onClick={() => void act("Apply", "edits")}>Apply</button>
-            <button type="button" className="primary" title="Save and Finish" disabled={busy !== null || artifact === null} onClick={() => void act("Save and Finish", "finish")}>Finish</button>
-            <button type="button" disabled={busy !== null} onClick={() => void end()}>End</button>
-            <button type="button" className="cv-open-browser" title="Open in browser" disabled={busy !== null || ref === null} onClick={() => void openBrowser()}>Browser</button>
-          </div>
-        ) : null}
-        {session !== null ? <span className={`cv-presence-dot ${session.presence}`} role="status" aria-label={presenceLabel(session.presence, agent)} title={presenceLabel(session.presence, agent)} /> : null}
+        {/* One slot for what is happening now, so a message never moves the page below. */}
+        <span className="cv-presence" role="status">
+          {busy !== null ? <><Spinner /> {busy}…</>
+            : editor.status !== "" ? editor.status
+            : session !== null ? <><StatusDot tone={PRESENCE_TONE[session.presence]} /> {presenceLabel(session.presence, agent)}</>
+            : error === null ? "Loading…" : null}
+        </span>
       </div>
-      {preview !== undefined && !ended && (editor.edits.length > 0 || error !== null || browserUrl !== null) ? (
+      {editor.edits.length > 0 || error !== null ? (
         <div className="cv-meta-bar">
-          {editor.edits.length > 0 ? (
-            <details className="cv-edits">
-              <summary>{editor.edits.length} edit{editor.edits.length === 1 ? "" : "s"} not yet sent</summary>
-              <ul>{editor.edits.map((edit, i) => <li key={i}>{summarizeEdit(edit)}</li>)}</ul>
-            </details>
-          ) : null}
+          <PendingEdits edits={editor.edits} className="cv-edits" />
           {error !== null ? <p className="cv-error" role="alert">{error}</p> : null}
-          {browserUrl !== null ? (
-            <div className="cv-browser-url" role="status">
-              <span>Opened in your browser. It keeps working while Kairos is closed.</span>
-              <input aria-label="Browser session address" readOnly value={browserUrl} onFocus={(e) => e.currentTarget.select()} />
-              <button type="button" onClick={copyBrowserUrl}>Copy</button>
-              <button type="button" aria-label="Dismiss" onClick={() => setBrowserUrl(null)}>×</button>
-            </div>
-          ) : null}
         </div>
-      ) : (error !== null || browserUrl !== null) ? (
-        <div className="cv-meta-bar">
-          {error !== null ? <p className="cv-error" role="alert">{error}</p> : null}
-          {browserUrl !== null ? (
-            <div className="cv-browser-url" role="status">
-              <span>Opened in your browser. It keeps working while Kairos is closed.</span>
-              <input aria-label="Browser session address" readOnly value={browserUrl} onFocus={(e) => e.currentTarget.select()} />
-              <button type="button" onClick={copyBrowserUrl}>Copy</button>
-              <button type="button" aria-label="Dismiss" onClick={() => setBrowserUrl(null)}>×</button>
-            </div>
-          ) : null}
+      ) : null}
+      {browserUrl !== null ? (
+        <div className="cv-browser-url" role="status">
+          <span>Opened in your browser. It keeps working while Kairos is closed.</span>
+          <TextInput aria-label="Browser session address" readOnly value={browserUrl} onFocus={(e) => e.currentTarget.select()} />
+          <Button size="sm" onClick={copyBrowserUrl}>Copy</Button>
+          <IconButton size="sm" label="Dismiss" icon={<XIcon />} onClick={() => setBrowserUrl(null)} />
         </div>
       ) : null}
       <div className="cv-body">
@@ -453,13 +453,13 @@ export function CanvasPanel(props: { visible: boolean; bridge?: KairosBridge; re
           <div className="cv-queue">
             <div className="cv-queue-head">
               <span>Prototypes</span>
-              {awaiting > 0 ? <span className="cv-count" title={`${awaiting} waiting on you`}>{awaiting}</span> : null}
+              {awaiting > 0 ? <Badge tone="warning" dot>{awaiting} waiting</Badge> : null}
             </div>
             <div className="cv-queue-list" role="listbox" aria-label="Prototypes">
               {live.map((s) => (
                 <button key={`${s.task_id}/${s.key}`} type="button" role="option" aria-selected={chosen(s)} className={chosen(s) ? "cv-queue-row on" : "cv-queue-row"}
                   onClick={() => setRef({ task_id: s.task_id, key: s.key })}>
-                  <span className={`cv-dot ${s.presence}`} aria-hidden="true" />
+                  <StatusDot tone={PRESENCE_TONE[s.presence]} className="cv-dot" />
                   <span className="cv-queue-name">{joinDisplayParts([s.task_key, displayTitle({ title: s.title, file: s.file })])}</span>
                   <span className="cv-queue-file">{s.file.split("/").filter((p) => p !== "").pop() ?? s.file}</span>
                 </button>
@@ -491,14 +491,15 @@ export function CanvasPanel(props: { visible: boolean; bridge?: KairosBridge; re
   );
 }
 
+const VIEWPORTS = [
+  { value: "mobile", label: "Mobile" },
+  { value: "desktop", label: "Desktop" },
+  { value: "custom", label: "Custom" },
+] as const;
+
 /** KAI-304: both modes are always named, so it is clear which one is on and how to reach the other. */
 export function CanvasModeSwitch(props: { mode: "edit" | "interact"; onMode: (mode: "edit" | "interact") => void }) {
-  return (
-    <span className="wb-segmented cv-mode" role="group" aria-label="Canvas mode">
-      <button type="button" aria-pressed={props.mode === "edit"} title="Select, move and restyle parts of the prototype" onClick={() => props.onMode("edit")}>Edit</button>
-      <button type="button" aria-pressed={props.mode === "interact"} title="Use the prototype: its buttons, links and fields work" onClick={() => props.onMode("interact")}>Interact</button>
-    </span>
-  );
+  return <SegmentedControl size="sm" ariaLabel="Canvas mode" value={props.mode} options={CANVAS_MODES} onValueChange={props.onMode} />;
 }
 
 /** Mobile, desktop, or a custom WxH (each side 100 to 20,000). */
@@ -510,15 +511,13 @@ export function ViewportPicker(props: { value: CanvasViewport; onChange: (v: Can
     if (Number.isInteger(w) && Number.isInteger(h) && w >= VIEWPORT_MIN && h >= VIEWPORT_MIN && w <= VIEWPORT_MAX && h <= VIEWPORT_MAX) props.onChange({ preset: "custom", width: w, height: h });
   };
   return (
-    <span className="cv-viewport" role="group" aria-label="Viewport">
-      {(["mobile", "desktop", "custom"] as const).map((preset) => (
-        <button key={preset} type="button" aria-pressed={props.value.preset === preset} onClick={() => props.onChange(VIEWPORT_PRESETS[preset])}>{preset[0]!.toUpperCase() + preset.slice(1)}</button>
-      ))}
+    <span className="cv-viewport">
+      <SegmentedControl size="sm" ariaLabel="Viewport" value={props.value.preset} options={VIEWPORTS} onValueChange={(preset) => props.onChange(VIEWPORT_PRESETS[preset as keyof typeof VIEWPORT_PRESETS])} />
       {props.value.preset === "custom" ? (
         <>
-          <input aria-label="Width" inputMode="numeric" size={5} value={width} onChange={(e) => setWidth(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+          <TextInput aria-label="Width" inputMode="numeric" size={5} value={width} onChange={(e) => setWidth(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
           ×
-          <input aria-label="Height" inputMode="numeric" size={5} value={height} onChange={(e) => setHeight(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+          <TextInput aria-label="Height" inputMode="numeric" size={5} value={height} onChange={(e) => setHeight(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
         </>
       ) : null}
     </span>

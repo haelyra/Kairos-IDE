@@ -285,7 +285,7 @@ export function messageWindow(messages: readonly QChatMessage[], before: number 
     const size = bytes(view);
     if (used + size > budget) {
       if (out.length > 0) break;
-      const note = "\n\n[QChat shows the first part of this message.]";
+      const note = "\n\n[Queue chat shows the first part of this message.]";
       let keep = Math.max(0, budget - bytes({ ...view, text: "" }) - note.length * 2);
       let text = m.text.slice(0, keep);
       while (keep > 0 && bytes({ ...view, text: `${text}${note}` }) > budget) { keep = Math.floor(keep * 0.9); text = m.text.slice(0, keep); }
@@ -393,7 +393,7 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
   }
 
   function requireTab(scope: QChatScope): void {
-    if (scope.kind === "tab" && !tabs.tabs.some((t) => t.id === scope.tab_id)) notFound(`QChat has no tab ${scope.tab_id}`);
+    if (scope.kind === "tab" && !tabs.tabs.some((t) => t.id === scope.tab_id)) notFound(`Queue chat has no tab ${scope.tab_id}`);
   }
 
   /** KAI-154: a task chat, a project's chat, and the orchestrator tab run the Orchestrator; every other tab the App assistant. */
@@ -873,7 +873,7 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
         }
         const executable = options.resolve(provider);
         if (executable === null) {
-          const message = `${QCHAT_PROVIDER_LABELS[provider]} is not installed, or kairosd cannot find it. Install it, or pick another provider in Settings › Harness › QChat.`;
+          const message = `${QCHAT_PROVIDER_LABELS[provider]} is not installed, or the Kairos service cannot find it. Install it, or pick another provider in Settings › Automation.`;
           cooldowns.refused(provider);
           errors.push(message);
           trace("qchat.provider_failed", { turn_id: turnId, provider, message });
@@ -938,7 +938,7 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
         trace("qchat.provider_failed", { turn_id: turnId, provider, message: reply.error.slice(0, 300) });
       }
       if (closed || c.turn?.turn_id !== turnId) return;
-      const lastError = errors.at(-1) ?? "No configured QChat provider could answer.";
+      const lastError = errors.at(-1) ?? "No configured Queue chat provider could answer.";
       const finalError = errors.length <= 1 ? lastError : `All configured providers failed (${chain.map((x) => QCHAT_PROVIDER_LABELS[x.provider]).join(" → ")}). Last error: ${lastError}`;
       finish(scope, turnId, { ok: false, error: finalError.slice(0, 2_000) });
     } catch (error) {
@@ -1084,8 +1084,8 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
       const scope = await scopeFor(body["conversation"]);
       if (replayed(body)) return state(scope, body);
       const text = typeof body["text"] === "string" ? body["text"].trim() : "";
-      if (text === "") return invalid("QChat needs a message");
-      if ([...text].length > QCHAT_LIMITS.messageChars) return invalid(`a QChat message has at most ${QCHAT_LIMITS.messageChars} characters`);
+      if (text === "") return invalid("Queue chat needs a message");
+      if ([...text].length > QCHAT_LIMITS.messageChars) return invalid(`a Queue chat message has at most ${QCHAT_LIMITS.messageChars} characters`);
       requireTab(scope);
       const fromAll = body["sender"] === "all_orchestrator";
       if (fromAll && scope.kind !== "project") return invalid("the All Orchestrator messages project Orchestrators only (project:<project_id>)");
@@ -1096,7 +1096,7 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
       }
       if (scope.kind === "project" && !(await identity.projectsAfter(null, 500)).some((p) => p.project_id === scope.project_id)) return notFound(`no project ${scope.project_id}`);
       const c = conversation(scope);
-      if (c.turn !== null) return failWith(kspError("E_BUSY", "QChat is still answering in this conversation; wait, or press Stop", undefined, true));
+      if (c.turn !== null) return failWith(kspError("E_BUSY", "Queue chat is still answering in this conversation; wait, or press Stop", undefined, true));
       const recap = qchatRecap(c.messages);
       if (scope.kind === "tab") {
         const tab = tabs.tabs.find((t) => t.id === scope.tab_id)!;
@@ -1160,7 +1160,7 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
 
     async tabCreate(_request, body) {
       if (replayed(body)) return state(tabScope(tabs.active, body), body);
-      if (tabs.tabs.length >= QCHAT_LIMITS.tabs) return invalid(`QChat keeps at most ${QCHAT_LIMITS.tabs} tabs; close one first`);
+      if (tabs.tabs.length >= QCHAT_LIMITS.tabs) return invalid(`Queue chat keeps at most ${QCHAT_LIMITS.tabs} tabs; close one first`);
       let id = shortId();
       while (tabs.tabs.some((t) => t.id === id) || id === "main" || id === QCHAT_ORCHESTRATOR_TAB_ID) id = shortId();
       tabs.tabs.push({ id, title: nextDefaultTitle(assistantTabs()), title_is_automatic: true, mode: "assistant" });
@@ -1174,7 +1174,7 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
       const id = String(body["tab_id"] ?? "");
       if (replayed(body)) return state(tabScope(tabs.active, body), body);
       const index = tabs.tabs.findIndex((t) => t.id === id);
-      if (index < 0) return notFound(`QChat has no tab ${id.slice(0, 40)}`);
+      if (index < 0) return notFound(`Queue chat has no tab ${id.slice(0, 40)}`);
       if (id === QCHAT_ORCHESTRATOR_TAB_ID) return invalid("The orchestrator tab stays open; Clear Chat erases its transcript");
       const scope: QChatScope = { kind: "tab", tab_id: id };
       const c = conversation(scope);
@@ -1202,7 +1202,7 @@ export function createQChatService(options: QChatServiceOptions): QChatService {
     async tabSelect(_request, body) {
       const id = String(body["tab_id"] ?? "");
       if (replayed(body)) return state(tabScope(tabs.active, body), body);
-      if (!tabs.tabs.some((t) => t.id === id)) return notFound(`QChat has no tab ${id.slice(0, 40)}`);
+      if (!tabs.tabs.some((t) => t.id === id)) return notFound(`Queue chat has no tab ${id.slice(0, 40)}`);
       if (tabs.active !== id) {
         tabs.active = id;
         saveTabs();

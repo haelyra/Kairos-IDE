@@ -1,30 +1,36 @@
 // KAI-129: Focus Queue's CapacityPanelView (CapacityView.swift): the compact hardware and budget
 // readout above the queue's tabs and at the top of the New Task sheet. Advisory only; it never
 // blocks a launch. Shown only while Settings › General › Capacity panel is on.
-import { gigabytes, compactTokens, meterTone, READINESS_HEADLINES, type CapacityTrend } from "@kairos/domain/capacity";
+import { TrendingDownIcon, TrendingUpIcon, type LucideIcon } from "lucide-react";
+import { gigabytes, meterTone, READINESS_HEADLINES, type CapacityTrend, type LaunchReadiness } from "@kairos/domain/capacity";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { ScheduledLink } from "../queue/ProjectHeader.js";
-import { IconBolt, IconPerson, IconSwap, IconTrendEasing, IconTrendRising, IconTrendSteady } from "../queue/icons.js";
 import { useViewPrefs } from "../shell/view-prefs.js";
-import { capacityFeedFor, currentTip, INITIAL_CAPACITY, type CapacityState } from "./model.js";
+import { Spinner, StatusDot, type Tone } from "../ui/index.js";
+import { capacityFeedFor, INITIAL_CAPACITY, type CapacityState } from "./model.js";
+import { plural } from "../format.js";
 
-const TREND: Record<CapacityTrend, { icon: () => ReactNode; text: string }> = {
-  rising: { icon: IconTrendRising, text: "Load rising" },
-  steady: { icon: IconTrendSteady, text: "Steady" },
-  easing: { icon: IconTrendEasing, text: "Easing" },
+/** A load that is moving shows which way; a steady one shows nothing. */
+const TREND: Record<CapacityTrend, { icon: LucideIcon; text: string } | null> = {
+  rising: { icon: TrendingUpIcon, text: "Load rising" },
+  steady: null,
+  easing: { icon: TrendingDownIcon, text: "Load easing" },
 };
 
+/** Comfortable is calm; Busy and Overloaded are the limit-close-to-running-out signal. */
+const READINESS_TONES: Record<LaunchReadiness, Tone> = { comfortable: "success", cautious: "warning", strained: "danger" };
+
+/** One line: the name, a short bar, the percent. The exact figures are in its tooltip. */
 function Meter(props: { label: string; fraction: number; detail: string }) {
-  const width = `${Math.max(3, Math.min(1, props.fraction) * 100)}%`;
+  const percent = Math.round(Math.min(1, props.fraction) * 100);
+  const width = `${Math.max(3, percent)}%`;
   return (
-    <div className="capacity-meter">
-      <div className="capacity-meter-head">
-        <span className="capacity-meter-label">{props.label}</span>
-        <span className="capacity-meter-detail">{props.detail}</span>
-      </div>
-      <div className="capacity-bar" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(props.fraction * 100)}>
+    <div className="capacity-meter" title={props.detail}>
+      <span className="capacity-meter-label">{props.label}</span>
+      <div className="capacity-bar" role="meter" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={`${percent}%, ${props.detail}`}>
         <div className={`capacity-bar-fill tone-${meterTone(props.fraction)}`} style={{ width }} />
       </div>
+      <span className="capacity-meter-value">{percent}%</span>
     </div>
   );
 }
@@ -35,39 +41,41 @@ export type CapacityPanelViewProps = { state: CapacityState; scheduledCount?: nu
 export function CapacityPanelView(props: CapacityPanelViewProps) {
   const { snapshot, advice, trend } = props.state;
   const { node } = props;
-  const tip = currentTip(props.state);
+  // The advice alone, steady: the other tips repeat the figures now in the meters' tooltips.
+  const tip = props.state.advice?.tips[0] ?? null;
   const Trend = TREND[trend];
   let body: ReactNode;
   if (snapshot !== null && advice !== null) {
+    // The verdict, the two meters, and one piece of advice. The figures behind the meters are in their
+    // tooltips: the live agents with CPU, swap (memory running short) with Memory. Tokens are the usage
+    // meters' to show.
+    const live = snapshot.liveAgentCount === 0 ? "" : `, ${node === undefined ? `${snapshot.liveAgentCount} live` : plural(snapshot.liveAgentCount, "Kairos job")}`;
+    const swap = snapshot.swapUsedBytes > 0 ? `, swap ${gigabytes(snapshot.swapUsedBytes)} GB` : "";
     body = (
       <>
         <div className="capacity-head">
-          <span className={`capacity-dot readiness-${advice.readiness}`} aria-hidden="true" />
+          <StatusDot tone={READINESS_TONES[advice.readiness]} />
           {node === undefined ? null : <span className="capacity-node" title={node}>{node}</span>}
-          <span className="capacity-headline">{READINESS_HEADLINES[advice.readiness]}</span>
-          {/* Scheduled launches are this Mac's, so a node's panel leaves them out. */}
-          {node === undefined ? <ScheduledLink count={props.scheduledCount ?? 0} {...(props.onOpenSchedule === undefined ? {} : { onOpen: props.onOpenSchedule })} /> : null}
+          {/* One span, so the scheduled link sits a word space after the headline, not a flex gap. */}
+          <span className="capacity-title">
+            <span className="capacity-headline">{READINESS_HEADLINES[advice.readiness]}</span>
+            {/* Scheduled launches are this Mac's, so a node's panel leaves them out. */}
+            {node === undefined && (props.scheduledCount ?? 0) > 0 ? <>{" "}<ScheduledLink count={props.scheduledCount ?? 0} {...(props.onOpenSchedule === undefined ? {} : { onOpen: props.onOpenSchedule })} /></> : null}
+          </span>
           <span className="spacer" />
-          <span className="capacity-trend"><Trend.icon />{Trend.text}</span>
+          {Trend === null ? null : <span className="capacity-trend" title={Trend.text} role="img" aria-label={Trend.text}><Trend.icon size={14} /></span>}
         </div>
         <div className="capacity-meters">
-          <Meter label="CPU" fraction={snapshot.cpuUsedFraction} detail={`${Math.round(snapshot.cpuUsedFraction * 100)}% · ${snapshot.cpuCoreCount} cores`} />
-          <Meter label="Memory" fraction={snapshot.memoryUsedFraction} detail={`${gigabytes(snapshot.memoryUsedBytes)}/${gigabytes(snapshot.memoryTotalBytes)} GB`} />
+          <Meter label="CPU" fraction={snapshot.cpuUsedFraction} detail={`${snapshot.cpuCoreCount} cores${live}`} />
+          <Meter label="Memory" fraction={snapshot.memoryUsedFraction} detail={`${gigabytes(snapshot.memoryUsedBytes)} of ${gigabytes(snapshot.memoryTotalBytes)} GB${swap}`} />
         </div>
-        {snapshot.tokensLast5Hours > 0 || snapshot.liveAgentCount > 0 || snapshot.swapUsedBytes > 0 ? (
-          <div className="capacity-facts">
-            {snapshot.tokensLast5Hours > 0 ? <span><IconBolt />~{compactTokens(snapshot.tokensLast5Hours)} tokens · 5h</span> : null}
-            {snapshot.liveAgentCount > 0 ? <span>{node === undefined ? <><IconPerson />{snapshot.liveAgentCount} live</> : <>{snapshot.liveAgentCount} Kairos job{snapshot.liveAgentCount === 1 ? "" : "s"}</>}</span> : null}
-            {snapshot.swapUsedBytes > 0 ? <span><IconSwap />swap {gigabytes(snapshot.swapUsedBytes)} GB</span> : null}
-          </div>
-        ) : null}
         {tip !== null ? <p className="capacity-tip" key={tip} title={tip}>{tip}</p> : null}
       </>
     );
   } else if (props.state.note !== null) {
     body = <p className="capacity-note">{props.state.note}</p>;
   } else {
-    body = <div className="capacity-loading"><span className="capacity-spinner" aria-hidden="true" />{node === undefined ? "Reading machine load…" : `Reading ${node}…`}</div>;
+    body = <div className="capacity-loading"><Spinner />{node === undefined ? "Reading machine load…" : `Reading ${node}…`}</div>;
   }
   return <section className="capacity-panel" aria-label={node === undefined ? "Machine capacity estimate" : `Capacity estimate for ${node}`}>{body}</section>;
 }

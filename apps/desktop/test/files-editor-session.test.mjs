@@ -115,6 +115,19 @@ test("open: repository roots, mixed endings, binary, and missing files", async (
   const missing = await opened({}, "gone.txt");
   assert.equal(missing.session.snapshot().phase, "error");
   assert.match(missing.session.snapshot().error, /gone.txt does not exist/);
+  assert.equal(missing.session.snapshot().gone, null, "a missing file under a live root waits for the file");
+});
+
+test("open: a plan under a deleted task or agent reads as gone, not as a file still to be written", async () => {
+  for (const [kind, word] of [["task", "task"], ["workspace", "agent"]]) {
+    const fake = fakeDisk();
+    fake.bridge.on("file.read", async () => kspError("E_NOT_FOUND", "no such root", { root_kind: kind }));
+    const session = new EditorSession(fake.bridge, ROOT, "plan.md", { drafts: new DraftStore(new MemoryStorage()), newId, openPath: () => {}, setTimer: () => 0, clearTimer: () => {} });
+    session.attach(host());
+    await session.open();
+    assert.equal(session.snapshot().missing, true);
+    assert.equal(session.snapshot().gone, word);
+  }
 });
 
 test("open: a file larger than one save frame opens read-only with the reason", async () => {

@@ -76,7 +76,7 @@ export async function sendEscalations(
   const text = notices.map((n) => (notices.length === 1 ? n.body : `${n.title}: ${n.body}`)).join("\n");
   for (const channel of enabled) {
     try {
-      await channels[channel].send(settings, { subject, text: channel === "email" ? `${text}\n\nOpen QChat's Orchestrator in Kairos to answer.` : `${subject}\n${text}` });
+      await channels[channel].send(settings, { subject, text: channel === "email" ? `${text}\n\nOpen Queue chat's Orchestrator in Kairos to answer.` : `${subject}\n${text}` });
       trace("qchat.escalation_sent", { channel, count: escalations.length });
     } catch (error) {
       trace("qchat.escalation_send_failed", { channel, message: String((error as Error)?.message ?? error).slice(0, 300) });

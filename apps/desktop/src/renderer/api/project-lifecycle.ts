@@ -103,11 +103,11 @@ export class ProjectLifecycleApiError extends Error {
 
 export function lifecycleErrorMessage(error: unknown): string {
   if (error instanceof ProjectLifecycleApiError) {
-    return error.unsupported ? "Update the Kairos background service to archive or delete projects." : error.message;
+    return error.unsupported ? "Update the Kairos service to archive or delete projects." : error.message;
   }
   const e = asCommandError(error);
   const apiErr = new ProjectLifecycleApiError(e.code, e.message, e.details);
-  return apiErr.unsupported ? "Update the Kairos background service to archive or delete projects." : apiErr.message;
+  return apiErr.unsupported ? "Update the Kairos service to archive or delete projects." : apiErr.message;
 }
 
 async function call<T>(bridge: KairosBridge, type: string, body: Record<string, unknown>): Promise<T> {
@@ -152,12 +152,4 @@ export function deleteProject(
     scope,
     confirm_name: confirmName,
   });
-}
-
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }

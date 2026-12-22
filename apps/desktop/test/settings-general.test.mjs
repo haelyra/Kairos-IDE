@@ -10,6 +10,7 @@ import { RESERVED_SHORTCUTS } from "../dist/renderer/commands/keyboard.js";
 import { GeneralTab } from "../dist/renderer/settings/sections/GeneralTab.js";
 import { ListModel } from "../dist/renderer/load.js";
 import { viewPrefs } from "../dist/renderer/shell/view-prefs.js";
+import { capital, THIS_HOST } from "@kairos/domain/host";
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
@@ -30,29 +31,31 @@ test("About shows the release version package-mac stamps, and marks any other bu
 });
 
 test("About rows: the app version, then what kairosd's hello reports", () => {
-  assert.deepEqual(aboutRows(null, "1.2.3"), [{ label: "Kairos", value: "1.2.3" }, { label: "kairosd", value: "Checking…" }]);
+  assert.deepEqual(aboutRows(null, "1.2.3"), [{ label: "Kairos", value: "1.2.3" }, { label: "Kairos service", value: "Checking…" }]);
   const ready = aboutRows({
     state: "ready", remediation: null, startedBy: "launchd",
     hello: { protocol: { major: 1, minor: 4 }, daemon_epoch: 17, daemon_state: "ready", capabilities: ["subscribe", "pty"] },
   }, "0.0.0");
   assert.deepEqual(ready, [
     { label: "Kairos", value: "0.0.0" },
-    { label: "kairosd", value: "Running, started by launchd" },
+    { label: "Kairos service", value: "Running, started by launchd" },
     { label: "Protocol", value: "KSP 1.4" },
-    { label: "Coordinator epoch", value: "17" },
+    { label: "Service epoch", value: "17" },
     { label: "Capabilities", value: "subscribe, pty" },
   ]);
   const failed = aboutRows({ state: "failed", remediation: "kairosd is not running." });
-  assert.deepEqual(failed.slice(1), [{ label: "kairosd", value: "Failed" }, { label: "Problem", value: "kairosd is not running." }]);
+  assert.deepEqual(failed.slice(1), [{ label: "Kairos service", value: "Failed" }, { label: "Problem", value: "kairosd is not running." }]);
   // A hello with odd fields shows only what parses.
   const odd = aboutRows({ state: "ready", remediation: null, hello: { protocol: "x", daemon_epoch: { n: 1 }, capabilities: "all" } });
-  assert.deepEqual(odd.map((r) => r.label), ["Kairos", "kairosd"]);
+  assert.deepEqual(odd.map((r) => r.label), ["Kairos", "Kairos service"]);
 });
 
 test("every reserved shortcut is listed once, grouped, with a detail line", () => {
-  const groups = shortcutGroups("mac");
+  const groups = shortcutGroups("mac", true);
   const registry = groups.slice(0, -1).flatMap((g) => g.rows);
   assert.deepEqual(registry.map((r) => r.id).sort(), Object.keys(RESERVED_SHORTCUTS).sort());
+  // KAI-325: Process holds the task map and the schedule, so its shortcut is listed for everyone.
+  assert.equal(shortcutGroups("mac").flatMap((g) => g.rows).filter((r) => r.id === "process.open").length, 1);
   for (const row of registry) assert.notEqual(row.detail, "", row.id);
   assert.deepEqual(groups.map((g) => g.title), ["General", "Layout", "Task", "View", "In a focused panel"]);
   const keys = Object.fromEntries(registry.map((r) => [r.id, r.keys]));
@@ -82,24 +85,27 @@ function fakeCtx(overrides = {}) {
   };
 }
 
-test("the tab renders Focus Queue's General cards in its order, mapped to Kairos", () => {
+test("the tab puts what people change first and the build's facts last", () => {
   const html = renderToStaticMarkup(createElement(GeneralTab, { ctx: fakeCtx() }));
-  const order = ["Updates", "About Kairos", "Projects", "Keyboard shortcuts", "Supervise", "Notifications", "Reports", "Tools", "Diagnostics"];
+  const order = ["Notifications", "Idle agents", `${capital(THIS_HOST)} restarts`, "Projects", "Keyboard shortcuts", "Experimental", "Reports", "About", "Updates", "Version", "Diagnostics"];
   let at = -1;
   for (const title of order) {
     const next = html.indexOf(`aria-label="${title}"`) >= 0 ? html.indexOf(`aria-label="${title}"`) : html.indexOf(`>${title}<`);
     assert.ok(next > at, `${title} follows the previous card`);
     at = next;
   }
-  for (const text of ["Token analytics", "Copy path", "settings.json", "kairosd.log", "Open setup wizard", "Browse sessions", "Agent panes per page", process.platform === "darwin" ? "⌘K" : "Ctrl+K", "global hotkeys", "Send device notifications"]) {
+  for (const text of ["Token analytics", "Copy path", "settings.json", "kairosd.log", "New project…", "Send device notifications"]) {
     assert.ok(html.includes(text), text);
   }
+  assert.match(html, /<kbd data-slot="kbd"[^>]*>(⌘|Ctrl\+)K<\/kbd>/, "shortcuts show as keys, in this platform's notation");
+  assert.ok(!html.includes("global hotkeys"), "the Shortcuts detail is one sentence about what the keys do");
+  assert.equal((html.match(/New project…/g) ?? []).length, 1, "one control adds a project");
   // KAI-231 moved Capacity and scheduling to Appearance.
   for (const gone of ["Capacity and scheduling", "Markdown files", "Bulletin board", "Weekly data cleanup", "Connector diagnostics", "Program Log window", "Terminal app"]) {
     assert.ok(!html.includes(gone), gone);
   }
-  // The panes picker reads the View menu's store.
-  assert.match(html, new RegExp(`aria-checked="true" class="on" title="${viewPrefs.current.panesPerPage} agent pane`));
+  // Panes per page is set in the View menu only: one place for each setting.
+  assert.ok(!html.includes("Agent panes per page"), "no second panes control");
 });
 
 test("with no projects, Projects says how to start", () => {
@@ -118,7 +124,24 @@ test("Projects shows the queue's project with its task IDs and the open buttons"
   assert.ok(html.includes("Task IDs: KAI-###"));
   assert.ok(html.includes("Active in the queue"));
   assert.ok(html.includes("Project folder: loading…"));
-  for (const button of [">Files<", ">Plan<", ">Data<", ">Repository<", ">Process view<", ">Add project<"]) assert.ok(html.includes(button), button);
+  for (const button of [">Files<", ">Plan<", ">Memory<", ">Repository<", ">New project…<"]) assert.ok(html.includes(button), button);
+});
+
+test("KAI-231: the Dev plan button shows only with Show experimental features on", (t) => {
+  const ctx = fakeCtx();
+  ctx.model.patch({ projects: [{ project_id: "p1", name: "Kairos", task_prefix: "KAI" }], selectedProjectId: "p1" });
+  const before = viewPrefs.current.experimental;
+  t.after(() => viewPrefs.update({ experimental: before }));
+  viewPrefs.update({ experimental: false });
+  let html = renderToStaticMarkup(createElement(GeneralTab, { ctx }));
+  assert.ok(html.includes("Show experimental features"));
+  const card = /<section class="settings-card" aria-label="Experimental">(.*?)<\/section>/s.exec(html)?.[1] ?? "";
+  assert.ok(card.includes("Features still being built: Queue chat, Process › Dev plan, the project map, agent contracts and scopes."), "one line says what it covers");
+  assert.equal((card.match(/Dev plan/g) ?? []).length, 1, "and the switch does not repeat it");
+  assert.ok(!html.includes(">Dev plan<"), "hidden while off");
+  viewPrefs.update({ experimental: true });
+  html = renderToStaticMarkup(createElement(GeneralTab, { ctx }));
+  assert.ok(html.includes(">Dev plan<"), "shown while on");
 });
 
 test("KAI-231: Notifications renders Task notices auto-clear controls and preserves custom durations", () => {
@@ -131,8 +154,8 @@ test("KAI-231: Notifications renders Task notices auto-clear controls and preser
 });
 
 test("KAI-317: General offers one daily database backup, off unless the setting is on", () => {
-  const toggle = (settings) => /<[^>]*aria-label="Keep a daily backup"[^>]*>/.exec(renderToStaticMarkup(createElement(GeneralTab, { ctx: fakeCtx({ settings }) })))?.[0] ?? "";
-  assert.match(toggle({}), /role="switch"/);
-  assert.doesNotMatch(toggle({}), /checked=""/);
-  assert.match(toggle({ "backups.enabled": true }), /checked=""/);
+  const card = (settings) => { const html = renderToStaticMarkup(createElement(GeneralTab, { ctx: fakeCtx({ settings }) })); const at = html.indexOf('aria-label="Database backup"'); return at < 0 ? "" : html.slice(at, html.indexOf("</section>", at)); };
+  assert.match(card({}), />Keep a daily backup</);
+  assert.match(card({}), /role="switch" aria-checked="false"/);
+  assert.match(card({ "backups.enabled": true }), /role="switch" aria-checked="true"/);
 });

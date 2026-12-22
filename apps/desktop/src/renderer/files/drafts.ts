@@ -5,6 +5,7 @@
 // keeps the same keys. A draft is deleted after its save reaches disk or the
 // user discards it. Storage failures (quota, private mode) never throw.
 import { rootKey, type FileRoot } from "../workbench/intents.js";
+import { browserStorage } from "../storage.js";
 
 export type Draft = { root_key: string; path: string; base_revision: string | null; text: string; saved_at: number };
 
@@ -36,11 +37,7 @@ export class DraftStore {
 
   /** The store over window.localStorage, or a no-op store when it is unavailable. */
   static browser(): DraftStore {
-    try {
-      return new DraftStore(typeof localStorage === "undefined" ? null : localStorage);
-    } catch {
-      return new DraftStore(null);
-    }
+    return new DraftStore(browserStorage());
   }
 
   private keysFor(root: FileRoot, path: string): string[] {

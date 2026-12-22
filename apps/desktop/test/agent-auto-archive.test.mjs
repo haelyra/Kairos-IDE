@@ -65,28 +65,41 @@ test("the compact queue lists only the agents that are not archived", () => {
   assert.deepEqual(rows[0].agents.map((a) => a.agentId), ["l1", "z2"]);
 });
 
-function card(agents, selectedAgentId = null) {
+function card(agents, selectedAgentId = null, selected = false) {
   const bridge = new FakeBridge();
   const model = new ListModel(bridge);
   const task = taskView({ task_id: "t1", key: "KAI-1", title: "Task", status: "in-progress", agents });
   const intents = { openAgent() {}, openFiles() {} };
-  return renderToStaticMarkup(createElement(TaskCard, { bridge, model, task, intents, selectedAgentId, stale: false }));
+  return renderToStaticMarkup(createElement(TaskCard, { bridge, model, task, intents, selectedAgentId, selected, stale: false }));
 }
 
-test("the task card folds archived agents behind a count", () => {
+test("the task card folds archived agents behind a count on the selected card", () => {
   const old = ago(AUTO_ARCHIVE_AFTER_MS * 6);
-  const html = card([liveAgent("l1"), endedAgent("z1", "sleeping", old), endedAgent("c1", "cancelled", old)]);
-  assert.match(html, /Agents \(1\)/);
-  assert.match(html, /2 archived/);
+  const agents = [liveAgent("l1"), endedAgent("z1", "sleeping", old), endedAgent("c1", "cancelled", old)];
+  const html = card(agents, null, true);
+  assert.match(html, />2 archived</);
   assert.match(html, /Agent l1/);
   assert.doesNotMatch(html, /Agent z1|Agent c1/, "archived rows stay hidden until shown");
-  assert.match(html, /Right-click to show or hide archived agents/);
+  assert.doesNotMatch(card(agents), /archived</, "an unselected card shows no count");
 });
 
 test("the selected agent stays in the card even when archived", () => {
   const old = ago(AUTO_ARCHIVE_AFTER_MS * 6);
   const html = card([liveAgent("l1"), endedAgent("z1", "sleeping", old)], "z1");
-  assert.match(html, /Agents \(2\)/);
+  assert.match(html, /Agent l1/);
   assert.match(html, /Agent z1/);
   assert.doesNotMatch(html, /archived/);
+});
+
+test("KAI-331: the selected card says when the task was created; an unselected one does not", () => {
+  const bridge = new FakeBridge();
+  const model = new ListModel(bridge);
+  const intents = { openAgent() {}, openFiles() {} };
+  const render = (task, selected) => renderToStaticMarkup(createElement(TaskCard, { bridge, model, task, intents, selectedAgentId: null, selected, stale: false }));
+  const dated = taskView({ task_id: "t1", key: "KAI-1", title: "Task", status: "in-progress", created_at: "2025-03-04T15:00:00.000Z" });
+  assert.match(render(dated, true), /<span class="fq-meta-item" title="[^"]+">Created Mar 4, 2025<\/span>/);
+  assert.doesNotMatch(render(dated, false), /Created/);
+  // No created_at: kairosd's UUIDv7 task ID carries it.
+  const minted = taskView({ task_id: "01a299f9-f0cb-767a-9a1e-1ca0f9e3e3b6", key: "KAI-2", title: "Task", status: "in-progress", created_at: null });
+  assert.match(render(minted, true), />Created [^<]+<\/span>/);
 });

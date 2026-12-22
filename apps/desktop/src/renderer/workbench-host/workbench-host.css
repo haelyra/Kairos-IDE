@@ -3,54 +3,62 @@
    workbench follows theme/tokens.css in dark and light. */
 @import "dockview-react/dist/styles/dockview.css";
 
+/* No color-scheme here: the tokens' light-dark() resolves by the root's scheme, which Settings › Appearance sets. */
 .dockview-theme-kairos {
-  color-scheme: dark light;
-  --dv-paneview-active-outline-color: var(--fq-accent);
-  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-paneview-active-outline-color: var(--color-accent-ring);
+  --dv-tabs-and-actions-container-font-size: var(--text-xs);
   --dv-tabs-and-actions-container-height: 30px;
-  --dv-drag-over-background-color: color-mix(in srgb, var(--fq-accent) 22%, transparent);
-  --dv-drag-over-border-color: var(--fq-accent);
-  --dv-edge-dock-indicator-color: var(--fq-accent);
-  --dv-tabs-container-scrollbar-color: var(--fq-text-muted);
-  --dv-icon-hover-background-color: var(--fq-surface-hover);
-  --dv-floating-box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-  --dv-floating-border: 1px solid var(--fq-border);
-  --dv-overlay-z-index: 999;
+  --dv-drag-over-background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  --dv-drag-over-border-color: var(--color-accent);
+  --dv-edge-dock-indicator-color: var(--color-accent);
+  --dv-tabs-container-scrollbar-color: var(--color-text-muted);
+  --dv-icon-hover-background-color: var(--color-active);
+  --dv-floating-box-shadow: var(--shadow-popover);
+  --dv-floating-border: 1px solid var(--color-border);
   --dv-tab-font-size: inherit;
   --dv-border-radius: 0px;
   --dv-tab-margin: 0;
   --dv-sash-color: transparent;
-  --dv-active-sash-color: var(--fq-accent);
-  --dv-active-sash-transition-duration: 0.1s;
+  --dv-active-sash-color: var(--color-accent);
+  --dv-active-sash-transition-duration: var(--duration-fast);
   --dv-active-sash-transition-delay: 0.3s;
   --dv-spacing-padding: 0px;
   --dv-tab-border-radius: 0px;
   --dv-sash-border-radius: 0px;
-  --dv-dropdown-border-radius: var(--fq-radius-sm);
+  --dv-dropdown-border-radius: var(--radius-sm);
   --dv-tab-close-icon-size: inherit;
   --dv-floating-group-border: none;
   --dv-drag-over-border: none;
-  --dv-group-view-background-color: var(--fq-bg);
-  --dv-tabs-and-actions-container-background-color: var(--fq-surface);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--fq-bg);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--fq-surface);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--fq-bg);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--fq-surface);
-  --dv-tab-divider-color: var(--fq-border);
-  --dv-activegroup-visiblepanel-tab-color: var(--fq-text);
-  --dv-activegroup-hiddenpanel-tab-color: var(--fq-text-muted);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--fq-text-muted);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--fq-text-muted);
-  --dv-separator-border: var(--fq-border);
-  --dv-paneview-header-border-color: var(--fq-border);
-  --dv-scrollbar-background-color: var(--fq-surface-2);
-  --dv-background-color: var(--fq-bg);
-  font-family: var(--fq-font);
+  --dv-group-view-background-color: var(--color-bg);
+  --dv-tabs-and-actions-container-background-color: var(--color-surface);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--color-bg);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--color-surface);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--color-bg);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--color-surface);
+  --dv-tab-divider-color: var(--color-border);
+  --dv-activegroup-visiblepanel-tab-color: var(--color-text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--color-text-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--color-text-muted);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--color-text-muted);
+  --dv-separator-border: var(--color-border);
+  --dv-paneview-header-border-color: var(--color-border);
+  --dv-scrollbar-background-color: var(--color-surface-2);
+  --dv-background-color: var(--color-bg);
+  font-family: var(--font-sans);
 }
+/* A tab's label starts where its panel's content does (12 px in), so the two line up. */
+.dockview-theme-kairos .dv-tab { padding-left: var(--space-3); padding-right: var(--space-3); }
 /* The active tab carries an accent underline, like Focus Queue's selected card. */
 .dockview-theme-kairos .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
-  box-shadow: inset 0 -1px 0 var(--fq-accent);
+  box-shadow: inset 0 -1px 0 var(--color-accent-ring);
 }
+/* When the tabs overflow, the tab cut at the edge fades out beside the overflow menu instead of
+   ending in a clipped word ("Wo" for Worktree at the 640 px minimum window). */
+.dockview-theme-kairos .dv-tabs-and-actions-container:has(.dv-tabs-overflow-dropdown-root) .dv-tabs-container {
+  mask-image: linear-gradient(to right, currentColor calc(100% - var(--space-6)), transparent);
+}
+/* Dockview leaves the space before the tabs a block box; the Show/Hide worktree button centers in it. */
+.dockview-theme-kairos .dv-pre-actions-container > .dv-react-part { display: flex; height: 100%; align-items: center; }
 /* KAI-304: a group opened from zero width keeps Dockview's overflow menu, which then clips the one
    tab it lists. A lone tab needs no menu. */
 .dockview-theme-kairos .dv-tabs-and-actions-container:has(.wb-worktree-toggle):has(.dv-tab:only-child) .dv-tabs-overflow-dropdown-root {
@@ -61,16 +69,21 @@
 .dockview-theme-kairos .dv-view-container > .dv-view:not(.visible) > * {
   visibility: hidden;
 }
-/* KAI-122 lane E: Review's tab group (Changes, Worktree, Evidence) narrows to 240 px beside an
+/* KAI-122 lane E: Review's tab group (Changes, Worktree, Evidence) narrows to 256 px beside an
    open file. In a group that narrow, tabs pad less and an inactive tab drops its (hidden) close
-   button, so all three tabs fit without the overflow menu. The active tab keeps its close button. */
+   button, so all three tabs fit without the overflow menu. The active tab keeps its close button.
+   They take about 216 px, so they fit even beside Dockview's 34 px overflow menu: a menu shown
+   while the column narrows goes away again (Dockview checks only when the tab strip resizes). */
 .dockview-theme-kairos .dv-groupview {
   container-type: inline-size;
 }
 @container (max-width: 320px) {
+  /* The first tab keeps its left padding, so its label still starts where the content does. */
   .dockview-theme-kairos .dv-tab {
-    padding-left: 6px;
-    padding-right: 6px;
+    padding-right: var(--space-1);
+  }
+  .dockview-theme-kairos .dv-tab:not(:first-child) {
+    padding-left: var(--space-2);
   }
   .dockview-theme-kairos .dv-tab.dv-inactive-tab .dv-default-tab .dv-default-tab-action {
     display: none;

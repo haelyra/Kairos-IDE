@@ -7,6 +7,7 @@
 
 import { LINUX_CLI_INSTALL } from "@kairos/domain/cli-install";
 import { ACCOUNT_CLI as CLI, type AccountProvider, type AccountState, type CopilotCredential, type GeminiCredential } from "@kairos/domain/provider-accounts";
+import type { Tone } from "../ui/index.js";
 export { ACCOUNT_LABEL, GITHUB_EXPIRED, accountState, type AccountProvider, type AccountState, type CopilotCredential, type GeminiCredential, type StatusResult } from "@kairos/domain/provider-accounts";
 
 /**
@@ -44,7 +45,7 @@ const GEMINI_FOUND: Record<GeminiCredential, string> = {
 /** Kairos starts agents in a fresh environment, so a key or Vertex AI setting kept in the shell profile never reaches one. */
 export const GEMINI_SHELL_ONLY = "Gemini credentials are set only in your shell, which Kairos agents don't read. Put them in ~/.gemini/.env or sign in to Gemini CLI.";
 export const GROK_SHELL_ONLY = "XAI_API_KEY is set only in your shell, and agents don't receive it. Run grok login.";
-export const OPENCODE_SHELL_ONLY = "OPENROUTER_API_KEY is set only in your shell, which launchd agents don't receive. Connect OpenRouter with opencode auth login or /connect.";
+export const OPENCODE_SHELL_ONLY = "OPENROUTER_API_KEY is set only in your shell, and agents don't receive it. Connect OpenRouter with opencode auth login or /connect.";
 export const CURSOR_SHELL_ONLY = "Cursor credentials are set only in your shell, which Kairos agents don't receive. Run cursor-agent login.";
 /** Only the user may answer it: it holds Google's terms and a data-use choice. */
 export const ANTIGRAVITY_SETUP = "Signed in, but Antigravity's first-run setup (color scheme, terms and data use) isn't finished, so agents can't start yet.";
@@ -78,6 +79,8 @@ const signedInDetail = (provider: AccountProvider, via: CopilotCredential | Gemi
   if (provider === "gemini") return GEMINI_FOUND[(via as GeminiCredential | undefined) ?? "stored"];
   if (provider === "antigravity") return "Signed in with your Google account";
   if (provider === "github") return "Signed in with the GitHub CLI";
+  if (provider === "openrouter") return "Signed in to OpenRouter";
+  if (provider === "opencode") return "OpenRouter is connected";
   return `Signed in to your ${PLAN[provider]} plan`;
 };
 
@@ -114,8 +117,9 @@ function baseRow(provider: AccountProvider, state: AccountState, waiting: boolea
   }
 }
 
-export const MARK_GLYPH: Record<AccountRow["mark"], string> = { ok: "✓", bad: "✗", none: "○", absent: "–", pending: "…", unverified: "?" };
 export const MARK_LABEL: Record<AccountRow["mark"], string> = { ok: "Signed in", bad: "Check failed", none: "Not signed in", absent: "Not installed", pending: "Checking", unverified: "Sign-in unverified" };
+/** Only a check that failed is loud; signed in is quiet success, the rest neutral. */
+export const MARK_TONE: Readonly<Record<AccountRow["mark"], Tone>> = { ok: "success", bad: "danger", none: "neutral", absent: "neutral", pending: "neutral", unverified: "neutral" };
 
 /**
  * Focus Queue re-checks every 4 s while a sign-in window is open or nothing is signed in yet.

@@ -9,6 +9,7 @@ import { MobileShell, MOBILE_TABS } from "../dist/renderer/mobile/MobileShell.js
 import { demoBridge } from "../dist/renderer/mobile/demo-bridge.js";
 import { demoDrafts } from "../dist/renderer/mobile/demo-data.js";
 import { reviewAgents, reviewError } from "../dist/renderer/mobile/ReviewScreen.js";
+import { THIS_HOST } from "@kairos/domain/host";
 import { orchestratorPreview, plainPreview } from "../dist/renderer/mobile/SessionGrid.js";
 import { gridTiles, LIVE_PREVIEW_LIMIT, pinchVerdict, reviewTaskId, swipeVerdict, sessionTaskOf, unifiedDiff } from "../dist/renderer/mobile/review-model.js";
 import { INITIAL_QCHAT, parseQChatState, adoptState } from "../dist/renderer/qchat/model.js";
@@ -16,8 +17,8 @@ import { agentView, taskView } from "./fake-bridge.mjs";
 
 const text = (html) => html.replace(/<!-- -->/g, "");
 
-test("the phone has five tabs: Tasks, Agent, Review, Plans, Prototype (no Files, old Review, or Process)", () => {
-  assert.deepEqual(MOBILE_TABS.map((t) => t.label), ["Tasks", "Agent", "Review", "Plans", "Prototype"]);
+test("the phone has five tabs: Tasks, Agent, Review, Docs, Prototype (no Files, old Review, or Process)", () => {
+  assert.deepEqual(MOBILE_TABS.map((t) => t.label), ["Tasks", "Agent", "Review", "Docs", "Prototype"]);
   assert.deepEqual(MOBILE_TABS.map((t) => t.tab), ["tasks", "agent", "review", "plans", "prototype"]);
 });
 
@@ -56,7 +57,7 @@ test("Review lists agents most recently active first and leaves resolved, ended 
     agentView({ agent_id: "done", resolution: "completed", runtime: null }),
   ] });
   assert.deepEqual(reviewAgents(task).map((a) => a.agent_id), ["new", "old"]);
-  assert.match(reviewError({ code: "E_ROLE_FORBIDDEN" }), /older than this app/);
+  assert.equal(reviewError({ code: "E_ROLE_FORBIDDEN" }), `Diffs need the updated Kairos service on the ${THIS_HOST}.`);
   assert.match(reviewError({ code: "E_NOT_FOUND", details: { reason: "no_workspace" } }), /no workspace yet/);
 });
 
@@ -100,7 +101,8 @@ test("Review opens on the open agent's task, lists its agents' changes, then the
   const { model, html } = await demoShell({ initialTab: "review" });
   const second = model.current.tasks[1];
   const out = html({ selectedAgentId: second.agents[0].agent_id });
-  assert.match(out, new RegExp(`<span class="m-review-task-title">${second.title}</span>`));
+  assert.match(out, new RegExp(`aria-label="Task: ${second.title}"`), "the task picker names the open agent's task");
+  assert.match(out, new RegExp(`<option value="${second.task_id}" selected="">[^<]*${second.title}</option>`));
   assert.match(out, /Recent changes/);
   assert.match(out, /Loading changes…/);
   assert.match(out, /Draft · M17 File browser and editor/);
@@ -136,7 +138,11 @@ test("the Agent tab's session grid shows the task's Orchestrator and every agent
   assert.doesNotMatch(agent, /session-grid/);
   assert.match(agent, /aria-label="All sessions of this task"/);
   assert.doesNotMatch(agent, /class="m-top"|aria-label="Project: |aria-label="Settings"/, "KAI-158: no project menu or Settings over an agent");
-  assert.match(html({ selectedAgentId: open, initialSettings: true }), /aria-label="Close settings"/, "open Settings can always be closed");
+  assert.match(html({ selectedAgentId: open, initialSettings: true }), /aria-label="Settings" aria-pressed="true"/, "open Settings can always be closed");
+  // With no agent open, the Agent tab lists every agent under the project's bar.
+  const inbox = html({ selectedAgentId: null });
+  assert.match(inbox, /<header class="m-top">[\s\S]*class="fq-agents m-inbox"/, "the list of agents keeps the top bar");
+  assert.match(agent, /aria-label="Back to Tasks"/, "an agent opened from Tasks goes back to Tasks");
 });
 
 test("KAI-158: a swipe folds the task info only when it is long enough and clearly up or down", () => {

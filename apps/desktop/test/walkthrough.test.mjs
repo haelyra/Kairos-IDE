@@ -13,6 +13,8 @@ import {
   SHEET_SELECTOR, spotlightSelectors,
 } from "../dist/renderer/walkthrough/steps.js";
 import { AgentsContent, GitHubContent, PaletteCommands, SIGN_IN_SLOW, SignInRows, Walkthrough } from "../dist/renderer/walkthrough/Walkthrough.js";
+import { Dialog } from "../dist/renderer/ui/index.js";
+import { elementTree } from "./sheet-frame.mjs";
 import { ACCOUNT_LABEL, ACCOUNT_PROVIDERS, accountRow, accountState, githubInstall, installPlatform, shouldPoll } from "../dist/renderer/walkthrough/accounts.js";
 import { FakeBridge } from "./fake-bridge.mjs";
 
@@ -24,12 +26,18 @@ const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new
 const listState = (projects = [], tasks = []) => ({ phase: "ready", projects, tasks, subscriptionActive: true });
 const at = (step) => ({ index: STEPS.indexOf(step), baseline: snapshotOf(listState()) });
 
+test("no step names a control the rail no longer has", () => {
+  const text = STEPS.map((step) => `${STEP_SPECS[step].title} ${STEP_SPECS[step].message} ${STEP_SPECS[step].sheetHint ?? ""}`).join(" ");
+  for (const gone of ["? button", "Done button", "Today's focus", "circle", "context files", "badges", "Launch an agent now", "Click +"]) assert.ok(!text.includes(gone), gone);
+});
+
 test("setup cards come first, then spotlights, ending on help", () => {
   assert.deepEqual(STEPS.slice(0, 4), ["welcome", "coordinator", "agents", "github"]);
   for (const step of STEPS.slice(0, 4)) assert.equal(STEP_SPECS[step].target, undefined, step);
   for (const step of STEPS.slice(4)) assert.equal(typeof STEP_SPECS[step].target, "string", step);
   assert.equal(STEPS.at(-1), "help");
-  assert.equal(STEP_SPECS.help.target, "button[aria-label=\"Walkthrough\"]");
+  assert.equal(STEP_SPECS.help.target, ".view-menu");
+  assert.equal(STEPS.length, 10, "a short tour: setup (GitHub optional), then six controls");
   assert.equal(new Set(STEPS).size, STEPS.length);
 });
 
@@ -58,7 +66,7 @@ test("goal steps finish when a new ID appears, never on counts alone", () => {
 
   const agent = { index: STEPS.indexOf("launchAgent"), baseline: before };
   assert.equal(isGoalMet(agent, snapshotOf(listState([], [{ task_id: "t1", agents: [{ agent_id: "a1" }] }]))), true);
-  assert.equal(isGoalMet(at("planAndContext"), snapshotOf(listState([{ project_id: "x" }]))), false, "a step without a goal never auto-advances");
+  assert.equal(isGoalMet(at("workModes"), snapshotOf(listState([{ project_id: "x" }]))), false, "a step without a goal never auto-advances");
 });
 
 test("the tour auto-starts until completed, and a broken store never starts it", () => {
@@ -113,26 +121,34 @@ test("the callout sits on the roomier side and stays inside the window", () => {
 });
 
 test("the first card renders as a modal dialog with Start tour and Skip", () => {
-  const html = renderToStaticMarkup(createElement(Walkthrough, { bridge: new FakeBridge(), state: listState(), storage: memory(), onFinish() {} }));
-  assert.match(html, /role="dialog"/);
-  assert.match(html, /aria-modal="true"/);
-  assert.match(html, /Welcome to Kairos/);
-  assert.match(html, />Start tour</);
-  assert.match(html, />Skip</);
-  assert.match(html, /aria-label="Step 1 of 13"/);
-  assert.match(html, /role="radiogroup" aria-label="Appearance"/);
-  assert.doesNotMatch(html, />Back</, "no Back on the first step");
+  // ui/Dialog renders in a portal, which server rendering skips: read its element, then render its parts.
+  let finished = 0;
+  const dialog = elementTree(Walkthrough, { bridge: new FakeBridge(), state: listState(), storage: memory(), onFinish() { finished += 1; } });
+  assert.equal(dialog.type, Dialog, "a design-system modal dialog: focus trap, Escape, aria-modal");
+  assert.equal(dialog.props.title, "Welcome to Kairos");
+  assert.equal(dialog.props.dismissOnOutsideClick, false, "an outside click does not skip the tour");
+  dialog.props.onClose();
+  assert.equal(finished, 1, "Escape (closing the dialog) skips the tour");
+  const footer = renderToStaticMarkup(dialog.props.footer);
+  assert.match(footer, />Start tour</);
+  assert.match(footer, />Skip</);
+  assert.match(footer, />Step 1 of 10</);
+  assert.doesNotMatch(footer, />Back</, "no Back on the first step");
+  const body = renderToStaticMarkup(dialog.props.children);
+  assert.match(body, /role="radiogroup"[^>]*aria-label="Appearance"/);
 });
 
 // KAI-102: sheet-following spotlight, side placement, launch and palette text.
 test("project, new task, and launch steps spotlight their open sheet before their control", () => {
   for (const step of ["project", "newTask", "launchAgent"]) {
     const spec = STEP_SPECS[step];
-    assert.deepEqual(spotlightSelectors(spec), [SHEET_SELECTOR, spec.target], step);
+    assert.deepEqual(spotlightSelectors(spec), [SHEET_SELECTOR, spec.target, ...(spec.orTarget !== undefined ? [spec.orTarget] : [])], step);
     assert.equal(typeof spec.sheetHint, "string", step);
   }
   assert.equal(SHEET_SELECTOR, ".fq-sheet");
-  assert.deepEqual(spotlightSelectors(STEP_SPECS.search), [STEP_SPECS.search.target]);
+  assert.deepEqual(spotlightSelectors(STEP_SPECS.help), [STEP_SPECS.help.target]);
+  assert.deepEqual(spotlightSelectors(STEP_SPECS.moreOptions), [STEP_SPECS.moreOptions.target, STEP_SPECS.moreOptions.orTarget], "with no card selected, the top card's ⋯ is lit");
+  for (const step of ["project", "newTask", "launchAgent", "moreOptions"]) assert.equal(STEP_SPECS[step].inQueue, true, `${step} opens the queue`);
   assert.deepEqual(spotlightSelectors(STEP_SPECS.welcome), []);
 });
 
@@ -156,24 +172,25 @@ test("a hole too tall for above or below puts the callout beside it, never over 
   assert.ok(none.top <= view.height - card.height - 14);
 });
 
-test("the launch step tells New Agent apart from + and names the agent's own worktree", () => {
+test("the launch step names the agent's own worktree; New task says where a prompt goes", () => {
   const launch = STEP_SPECS.launchAgent.message;
-  assert.match(launch, /own Git worktree, branch, and terminal session/);
-  assert.match(launch, /skips placement/);
+  assert.match(launch, /own Git worktree and terminal/);
+  assert.ok(launch.length < 200, "one short paragraph");
   assert.doesNotMatch(launch, /any shell command/);
-  assert.match(STEP_SPECS.newTask.message, /routes/);
+  assert.match(STEP_SPECS.newTask.message, /names an open task/);
   assert.match(STEP_SPECS.help.message, /commands below/);
   assert.doesNotMatch(STEP_SPECS.agents.message, /in your terminal/);
 });
 
 test("the help step lists the palette's own commands with their shortcuts", () => {
   const html = renderToStaticMarkup(createElement(PaletteCommands));
-  for (const title of ["Supervise mode", "Review mode", "Prototype mode", "New task", "Toggle queue rail", "Close panel", "Reset layout", "Toggle inspector", "Open Process view (experimental)", "Settings…"]) {
-    assert.match(html, new RegExp(`>${title.replace(/[()]/g, "\\$&")}<`), title);
+  for (const title of ["Supervise mode", "Review mode", "Prototype mode", "New task", "Next agent that needs you", "Toggle task queue", "Close pane", "Reset layout", "Toggle task details", "Open Process", "Settings…"]) {
+    assert.match(html, new RegExp(`>${title}<`), title);
   }
   assert.doesNotMatch(html, />Command palette</, "the palette itself is not listed");
-  assert.equal((html.match(/<li>/g) ?? []).length, 10); // KAI-127: Settings… (⌘,)
-  assert.equal((html.match(/<kbd>/g) ?? []).length, 8, "Reset layout and Toggle inspector have no shortcut");
+  assert.doesNotMatch(html, /Queue chat/, "experimental commands are listed only while Experimental is on");
+  assert.equal((html.match(/<li>/g) ?? []).length, 11); // KAI-127: Settings… (⌘,)
+  assert.equal((html.match(/<kbd data-slot="kbd"/g) ?? []).length, 9, "Reset layout and Toggle task details have no shortcut");
 });
 
 // KAI-102: provider sign-in status, Focus Queue's ProviderAccounts rules.
@@ -274,6 +291,8 @@ test("Antigravity's status marker maps to signed in or signed out, and its row t
 
 test("rows show a check for signed in, an x for failed, and Sign in until signed in", () => {
   assert.deepEqual(accountRow("claude", { kind: "signed-in" }, false), { mark: "ok", detail: "Signed in to your Claude Pro or Max plan", action: null });
+  assert.equal(accountRow("openrouter", { kind: "signed-in" }, false).detail, "Signed in to OpenRouter", "it bills credits, not a plan");
+  assert.equal(accountRow("opencode", { kind: "signed-in" }, false).detail, "OpenRouter is connected");
   assert.equal(accountRow("codex", { kind: "signed-out" }, false).action, "sign-in");
   assert.equal(accountRow("codex", { kind: "signed-out" }, false).mark, "none");
   assert.deepEqual(accountRow("codex", { kind: "signed-out" }, true), { mark: "none", detail: "Finish signing in in the terminal window…", action: "waiting" });
@@ -301,16 +320,19 @@ test("the Agents step shows a row per provider, and a plain hint without a sign-
   assert.match(html, /Check again/);
   const without = renderToStaticMarkup(createElement(SignInRows, { bridge: new FakeBridge() }));
   assert.match(without, /claude auth login/);
-  assert.match(without, /agy login \(Antigravity\)/);
+  assert.match(without, /<code>agy login<\/code> \(Antigravity\)/);
 });
 
 test("the Agents step heads the provider choice with First agent and its description first (KAI-184: no default agent)", () => {
   const html = renderToStaticMarkup(createElement(AgentsContent, { bridge: new FakeBridge() }));
-  const header = html.indexOf(">First agent</h3>");
-  const hint = html.indexOf("Pick the agent your first New Task starts with.");
-  const choices = html.indexOf('role="radiogroup" aria-labelledby="tour-first-agent"');
-  assert.ok(header > 0 && header < hint && hint < choices, `order: header ${header}, hint ${hint}, choices ${choices}`);
-  assert.ok(html.indexOf("Sign in to each CLI") < header, "sign-in comes before the first agent section");
+  const label = /<label class="ui-field-label" for="([^"]+)">First agent<\/label>/.exec(html);
+  assert.ok(label !== null, "a labelled First agent field");
+  const choices = html.indexOf(`<select class="ui-select-control"`);
+  const hint = html.indexOf("Later launches start with the agent, model, and effort you last used.");
+  assert.ok(html.indexOf(label[0]) < choices && choices < hint, `order: label, choices ${choices}, hint ${hint}`);
+  assert.match(html, new RegExp(`<select class="ui-select-control" id="${label[1]}"`), "the label names the select");
+  for (const profile of ["Codex", "Claude"]) assert.match(html, new RegExp(`<option value="[a-z]+"[^>]*>${profile}`), profile);
+  assert.ok(html.indexOf("Sign in to each CLI") < html.indexOf(label[0]), "sign-in comes before the first agent field");
   assert.doesNotMatch(html, /Default agent/);
 });
 
@@ -367,23 +389,13 @@ test("a missing agent CLI: Linux names the vendor's installer, Mac and Windows k
 });
 
 test("the card's buttons stay outside the part that scrolls, so focusing Next leaves the title in view (KAI-240)", () => {
-  const html = renderToStaticMarkup(createElement(Walkthrough, { bridge: new FakeBridge(), state: listState(), storage: memory(), onFinish: () => {} }));
-  const from = html.indexOf('<div class="tour-scroll">');
-  assert.ok(from > 0);
-  let depth = 0;
-  let end = -1;
-  for (const tag of html.slice(from).matchAll(/<(\/?)div\b/g)) {
-    depth += tag[1] === "" ? 1 : -1;
-    if (depth === 0) { end = from + tag.index; break; }
-  }
-  const title = html.indexOf('id="tour-title"');
-  const controls = html.indexOf('<div class="tour-controls">');
-  assert.ok(from < title && title < end, "the title is in the scrolling part");
-  assert.ok(end < controls, "the buttons come after it");
-  const css = readFileSync(new URL("../src/renderer/walkthrough/walkthrough.css", import.meta.url), "utf8");
+  const dialog = elementTree(Walkthrough, { bridge: new FakeBridge(), state: listState(), storage: memory(), onFinish() {} });
+  assert.equal(dialog.type, Dialog);
+  assert.match(renderToStaticMarkup(dialog.props.footer), /Next|Start/, "the buttons are the dialog's footer, not its body");
+  const css = readFileSync(new URL("../src/renderer/ui/ui.css", import.meta.url), "utf8");
   const rule = (selector) => css.split(`\n${selector} {`).slice(1).map((part) => part.slice(0, part.indexOf("}"))).join("\n");
-  assert.match(rule(".tour-scroll"), /overflow: auto/);
-  assert.doesNotMatch(rule(".tour-card"), /overflow(?:-y)?: (?:auto|scroll)/);
+  assert.match(rule(".ui-dialog-body"), /overflow-y: auto/, "only the body scrolls");
+  assert.doesNotMatch(rule(".ui-dialog-footer"), /overflow/);
 });
 
 test("a sign-in that takes longer than two minutes is called slow, not failed, since its window may still be open (KAI-240)", () => {
@@ -392,7 +404,7 @@ test("a sign-in that takes longer than two minutes is called slow, not failed, s
 
 test("the GitHub step is optional, separate from the agents, and never blocks the tour", () => {
   assert.ok(!ACCOUNT_PROVIDERS.includes("github"));
-  assert.match(STEP_SPECS.github.kicker, /Optional/);
+  assert.match(STEP_SPECS.github.title, /\(optional\)/);
   assert.match(STEP_SPECS.github.message, /press Next to skip/);
   assert.equal(STEP_SPECS.github.goal, undefined, "no goal to wait for");
   assert.equal(stepOf(next(at("agents"), snapshotOf(listState()))), "github");
@@ -402,6 +414,6 @@ test("the GitHub step is optional, separate from the agents, and never blocks th
   const html = renderToStaticMarkup(createElement(GitHubContent, { bridge: withHost }));
   assert.match(html, /<b>GitHub<\/b>/);
   assert.match(html, /aria-label="Checking"/);
-  assert.doesNotMatch(html, /type="checkbox"/, "the report choice waits for a sign-in");
+  assert.doesNotMatch(html, /role="checkbox"/, "the report choice waits for a sign-in");
   assert.match(renderToStaticMarkup(createElement(GitHubContent, { bridge: new FakeBridge() })), /gh auth login/);
 });

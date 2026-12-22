@@ -5,6 +5,7 @@
 import type { KairosBridge } from "../bridge.js";
 import { scheduleBody, type ReportKind, type ReportSchedule } from "./reports.js";
 import type { Build, Outcome, Schedule, ScheduleRun } from "../schedule/contract.js";
+import { isMissingService } from "../service-version.js";
 import { uuidv7 } from "../uuid.js";
 import { remoteHost } from "@kairos/domain/host";
 
@@ -24,20 +25,16 @@ export const RELAY_FRAME_MAX = 262_144;
 /** Report runs the timeline reads to find scheduled ones from the last 2 days. */
 export const REPORT_RUNS_LIMIT = 50;
 
-/** Codes that say this kairosd has no schedule.* handlers (older than KAI-128). */
-export const UNSUPPORTED_CODES: readonly string[] = ["E_UNKNOWN_TYPE"];
-
 /** A KSP failure as a sentence for the page. Calls never throw into React; they return this. */
 export function scheduleErrorText(error: unknown): string {
   const code = codeOf(error);
   const message = error instanceof Error ? error.message : String(error);
+  if (isMissingService(error)) return "Schedules need the updated Kairos service.";
   switch (code) {
-    case "E_UNKNOWN_TYPE": return "This kairosd has no schedules. Update Kairos to use them.";
-    case "E_IPC_DENIED": return "This Kairos app does not pass schedule requests to kairosd yet. Update Kairos to use them.";
     case "E_ROLE_FORBIDDEN": case "E_ACCESS_LEVEL": case "E_READ_ONLY": return `This connection cannot change schedules. Use the Kairos app on this ${remoteHost()}.`;
     case "E_CONFLICT": return `The schedule already ran or changed: ${message}`;
-    case "E_INVALID_ARGUMENT": return `kairosd refused the request: ${message}`;
-    case "E_DAEMON_UNAVAILABLE": return `Kairos is not connected to kairosd: ${message}`;
+    case "E_INVALID_ARGUMENT": return `The Kairos service refused the request: ${message}`;
+    case "E_DAEMON_UNAVAILABLE": return `The Kairos service is not reachable: ${message}`;
     case "E_NOT_FOUND": return `Not found: ${message}`;
     default: return message === "" ? "The request failed." : message;
   }

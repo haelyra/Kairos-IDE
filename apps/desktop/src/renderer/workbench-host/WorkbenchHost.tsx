@@ -5,7 +5,7 @@
 // activity) without seeing Dockview. Panel lifetime (M14 decision C): every
 // kind uses onlyWhenVisible; previews would use always, and none exist yet.
 // In-window docking only (decision A): floating groups and popouts are off.
-import { useEffect, useMemo, useState, type ComponentType, type FunctionComponent } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type FunctionComponent } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelProps } from "dockview-react";
 import type { WorkbenchSurface } from "../workbench/controller.js";
 import type { Position } from "../workbench/modes.js";
@@ -14,7 +14,7 @@ import { isPanelKind, parseParams, type PanelKind, type PanelParams, type PanelS
 
 export type { DockviewApi as WorkbenchApi } from "dockview-react";
 
-export const WORKBENCH_THEME = { name: "kairos", className: "dockview-theme-kairos", colorScheme: "dark" as const };
+export const WORKBENCH_THEME = { name: "kairos", className: "dockview-theme-kairos" };
 
 function useHostState(api: IDockviewPanelProps["api"]): { visible: boolean; active: boolean } {
   const [state, setState] = useState(() => ({ visible: api.isVisible, active: api.isActive }));
@@ -56,13 +56,39 @@ function toDockviewPosition(api: DockviewApi, position: Position | undefined) {
 
 /** Dockview's default least group width; a column right of the file column keeps it. */
 const MIN_GROUP_WIDTH = 100;
+/**
+ * What the column right of the file keeps (Review: the agent's terminal and evidence), so a terminal
+ * there stays readable: 400 px, or 30% of a narrower workbench.
+ */
+const RIGHT_COLUMN_KEEP = 400;
+const RIGHT_COLUMN_SHARE = 0.3;
+/**
+ * In a narrow workbench the list beside the file gives up width too, down to this, at a quarter of
+ * the workbench: at the 640 px minimum window the file then gets the most room of the three columns.
+ */
+const LIST_MIN_WIDTH = 160;
+const LIST_SHARE = 0.25;
+/**
+ * With no column right of the file (Review's project view: its tab group and the project's plan),
+ * the list may take up to a third, so the project's four tabs fit a 1024 px window.
+ */
+const LIST_SHARE_TWO_COLUMNS = 0.33;
+
+/** The list's width and the right column's keep for a workbench this wide (exported for tests). */
+export function besideWidths(workbench: number, listWidth: number, twoColumns = false): { list: number; keep: number } {
+  return {
+    list: Math.min(listWidth, Math.max(LIST_MIN_WIDTH, Math.round(workbench * (twoColumns ? LIST_SHARE_TWO_COLUMNS : LIST_SHARE)))),
+    keep: Math.max(MIN_GROUP_WIDTH, Math.min(RIGHT_COLUMN_KEEP, Math.round(workbench * RIGHT_COLUMN_SHARE))),
+  };
+}
 
 /**
  * Sets one group to `width` and widens the group right of it to at least `share` of the workbench
  * (KAI-118; KAI-122 lane B). Dockview hands a resize's slack to the last view in the row, so the
  * narrowing first widens the right-most column, and the widening takes that back, down to the
- * right column's minimum. The list is set to `width` even when it is narrower (a new column split
- * it in half), so it is the same compact width every time the column is created.
+ * right column's keep. The list is set to `width` (less in a narrow workbench, besideWidths) even
+ * when it is narrower (a new column split it in half), so it is the same width every time the
+ * column is created.
  */
 function fitBeside(api: DockviewApi, narrowId: string, wideId: string, width: number, share: number): void {
   const narrow = api.getPanel(narrowId)?.group;
@@ -80,12 +106,13 @@ function fitBeside(api: DockviewApi, narrowId: string, wideId: string, width: nu
   const b = wide.element.getBoundingClientRect();
   // Same row, wide to the right; a hidden or rearranged layout keeps its sizes.
   if (a.width === 0 || b.width === 0 || b.left < a.right - 2 || b.top >= a.bottom || b.bottom <= a.top) return;
-  if (Math.round(a.width) !== width) narrow.api.setSize({ width });
-  const now = wide.element.getBoundingClientRect();
   const grid = wide.element.closest(".dv-dockview")?.getBoundingClientRect();
+  const { list, keep } = besideWidths(api.width, width, grid !== undefined && b.right >= grid.right - 2);
+  if (Math.round(a.width) !== list) narrow.api.setSize({ width: list });
+  const now = wide.element.getBoundingClientRect();
   // The right-most column already holds everything the list gave up.
   if (grid === undefined || now.right >= grid.right - 2) return;
-  const target = Math.min(Math.max(Math.round(api.width * share), Math.round(now.width)), api.width - width - MIN_GROUP_WIDTH);
+  const target = Math.min(Math.max(Math.round(api.width * share), Math.round(now.width)), api.width - list - keep);
   if (target > Math.round(now.width)) wide.api.setSize({ width: target });
 }
 
@@ -128,6 +155,55 @@ export function dockviewSurface(api: DockviewApi): WorkbenchSurface {
   };
 }
 
+/**
+ * Dockview scrolls a group's active tab into view when the panel is activated, which misses a panel
+ * that is added and activated before its tab is laid out: in a narrow group the new tab lands past
+ * the strip's edge (in the overflow menu) while the visible tabs suggest another one is open. After
+ * every layout or active-panel change, each group's active tab is brought into its strip's view.
+ */
+function keepActiveTabsInView(api: DockviewApi): () => void {
+  let frame = 0;
+  // A strip narrows when Dockview adds its overflow button, after this has run: reveal again then.
+  const resized = new ResizeObserver(() => reveal());
+  const watched = new WeakSet<Element>();
+  function reveal(): void {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      for (const group of api.groups) {
+        const tab = group.element.querySelector<HTMLElement>(".dv-tab.dv-active-tab");
+        const strip = tab?.parentElement;
+        if (tab == null || strip == null) continue;
+        if (!watched.has(strip)) { watched.add(strip); resized.observe(strip); }
+        const tabs = [...strip.children] as HTMLElement[];
+        const last = tabs[tabs.length - 1];
+        if (last === undefined) continue;
+        // Every tab, not just the last: a tab that was last before a panel opened or moved keeps no gap.
+        for (const t of tabs) t.style.marginInlineEnd = "";
+        const start = tab.offsetLeft, end = start + tab.offsetWidth;
+        let left = strip.scrollLeft;
+        if (start < left) left = start;
+        else if (end > left + strip.clientWidth) left = end - strip.clientWidth;
+        // No tab is cut at the strip's left edge: it starts at the first tab that begins there or after
+        // (the active tab at the latest), so a stub like "tree" of "Worktree" never shows. When the tabs
+        // end before the strip does at that offset, the last tab gets the difference as a margin, so
+        // the strip can scroll there.
+        left = Math.min(start, ...tabs.map((t) => t.offsetLeft).filter((x) => x >= left - 0.5));
+        const short = left > 0 ? left + strip.clientWidth - (last.offsetLeft + last.offsetWidth) : 0;
+        if (short > 0.5) last.style.marginInlineEnd = `${Math.ceil(short)}px`;
+        if (Math.abs(strip.scrollLeft - left) > 0.5) strip.scrollLeft = left;
+      }
+    });
+  }
+  // A panel opened into a group that is not the active one changes that group's active tab without
+  // an active-panel change, so additions and removals reveal too.
+  const subscriptions = [api.onDidLayoutChange(reveal), api.onDidActivePanelChange(reveal), api.onDidAddPanel(reveal), api.onDidRemovePanel(reveal)];
+  return () => {
+    for (const s of subscriptions) s.dispose();
+    resized.disconnect();
+    cancelAnimationFrame(frame);
+  };
+}
+
 export function WorkbenchHost(props: {
   components: Record<PanelKind, ComponentType<HostPanelProps>>;
   onReady: (surface: WorkbenchSurface) => void;
@@ -141,6 +217,9 @@ export function WorkbenchHost(props: {
     for (const [kind, component] of Object.entries(components)) out[kind] = wrap(kind as PanelKind, component);
     return out;
   }, [components]);
+  // The tab keeper's listeners end with the host (a remount, the phone layout taking over).
+  const stopKeeper = useRef<(() => void) | null>(null);
+  useEffect(() => () => { stopKeeper.current?.(); stopKeeper.current = null; }, []);
   const { header: Header } = props;
   const prefix = useMemo(() => {
     if (Header === undefined) return undefined;
@@ -159,6 +238,8 @@ export function WorkbenchHost(props: {
         // (KAI-119, outline 3.3) moves, resizes, hides and restores panels
         // through Dockview's own API, as a drag would.
         if (import.meta.env.VITE_KAIROS_PROBE === "1") (globalThis as { __kairosDockview?: DockviewApi }).__kairosDockview = event.api;
+        stopKeeper.current?.();
+        stopKeeper.current = keepActiveTabsInView(event.api);
         onReady(dockviewSurface(event.api));
       }}
     />

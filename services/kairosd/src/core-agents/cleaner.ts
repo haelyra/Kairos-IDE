@@ -1,4 +1,4 @@
-// KAI-295: the task cleaner (Settings › Harness Configs › Task cleaner). The user presses a button;
+// KAI-295: the task cleaner (Settings › Automation › Task cleaner). The user presses a button;
 // one tool-free model call per project reads the open tasks with their evidence (the prompt and the
 // reply rules are in @kairos/domain/task-cleaner). Tasks it is sure about are archived through
 // task.update, which only hides them and can be undone; doubtful ones wait in the report for the

@@ -653,6 +653,8 @@ test("KAI-176: the wrap layer marks the input row, keeps it at the prompt's heig
 });
 
 test("Settings › Terminal offers Wrap for this phone and the text size", () => {
+  // The section shows this session's value, which the tests above changed.
+  saveTerminalPrefs(DEFAULT_TERMINAL_PREFS, null);
   const html = renderToStaticMarkup(createElement(TerminalSection));
   assert.match(html, /Wrap for this phone/u);
   assert.match(html, new RegExp(String.raw`Match the ${THIS_HOST}`, "u"));

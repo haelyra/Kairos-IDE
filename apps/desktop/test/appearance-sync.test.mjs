@@ -1,11 +1,11 @@
-// KAI-161: Desktop <-> Mobile automatic Appearance sync and "Separate theme on this device".
+// KAI-161: Mac <-> phone Appearance sync and "Separate appearance on this phone".
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AppearanceStore } from "../dist/renderer/theme/appearance-prefs.js";
-import { BackgroundStore } from "../dist/renderer/theme/background-theme.js";
-import { HighlightStore } from "../dist/renderer/theme/highlight-color.js";
-import { DensityStore } from "../dist/renderer/queue/density-prefs.js";
 import { ViewPrefsStore } from "../dist/renderer/shell/view-prefs.js";
+import { BackgroundStore, backgroundPrefs } from "../dist/renderer/theme/background-theme.js";
+import { HighlightStore, highlightPrefs } from "../dist/renderer/theme/highlight-color.js";
+import { phoneSettingsPort } from "../dist/renderer/mobile/device-settings.js";
 import { DEFAULT_APPEARANCE, normalizeAppearance } from "../dist/renderer/terminal-appearance.js";
 import {
   AppearanceSyncController,
@@ -25,14 +25,13 @@ function memoryStorage(initial = {}) {
 }
 
 function fakeStores(storage) {
+  const background = new BackgroundStore(storage, null, null);
   let terminal = normalizeAppearance(DEFAULT_APPEARANCE);
   const termListeners = new Set();
-  const background = new BackgroundStore(storage, null, null);
   return {
     appearance: new AppearanceStore(storage, null),
     background,
-    highlight: new HighlightStore(storage, null, null, () => background.current),
-    density: new DensityStore(storage),
+    highlight: new HighlightStore(storage, null, background),
     view: new ViewPrefsStore(storage),
     terminal: {
       read: () => terminal,
@@ -89,128 +88,161 @@ function fakeDaemon(initialSettings = {}) {
   return { bridge, settings, updates };
 }
 
-test("mobile automatically syncs desktop appearance on connect and on live settings.changed events", async () => {
-  const daemon = fakeDaemon({
-    "appearance.theme": "dark",
-    "appearance.accent": "pastel",
-    "appearance.opaque": true,
-    "appearance.background": { preset: "midnight", custom: { dark: null, light: null } },
-    "appearance.highlight": { preset: "purple", custom: null },
-    "appearance.terminal": { ...DEFAULT_APPEARANCE, theme: "dracula", fontFamily: '"JetBrains Mono", Menlo, monospace', fontSize: 15 },
-    "appearance.task_layout": "minimal",
-  });
+const settle = () => new Promise((r) => setTimeout(r, 10));
+
+async function pair(initialSettings, mobileOptions = {}) {
+  const daemon = fakeDaemon(initialSettings);
   const desktopStorage = memoryStorage({ "kairos.appearance.syncedOnce": "1" });
   const mobileStorage = memoryStorage();
   const desktopStores = fakeStores(desktopStorage);
   const mobileStores = fakeStores(mobileStorage);
   const separate = new SeparateThemeStore(mobileStorage);
-
   const desktop = new AppearanceSyncController({ bridge: daemon.bridge, role: "desktop", stores: desktopStores, storage: desktopStorage, debounceMs: 0 });
-  const mobile = new AppearanceSyncController({ bridge: daemon.bridge, role: "mobile", stores: mobileStores, storage: mobileStorage, separateStore: separate, debounceMs: 0 });
+  const mobile = new AppearanceSyncController({ bridge: daemon.bridge, role: "mobile", stores: mobileStores, storage: mobileStorage, separateStore: separate, debounceMs: 0, ...mobileOptions });
   await desktop.start();
   await mobile.start();
+  return { daemon, desktopStores, mobileStores, separate, dispose: () => { desktop.dispose(); mobile.dispose(); } };
+}
 
-  // Phone immediately matches Mac's theme, colors, background, highlight, terminal font/theme, and task layout.
+test("a late echo of an earlier push does not undo a newer change that waits to be pushed", async () => {
+  const daemon = fakeDaemon();
+  // kairosd's settings.changed reaches the client a moment after the write returns.
+  const bridge = { ksp: { ...daemon.bridge.ksp, onEvent: (l) => daemon.bridge.ksp.onEvent((e) => { setTimeout(() => l(e), 15); }) } };
+  const storage = memoryStorage({ "kairos.appearance.syncedOnce": "1" });
+  const stores = fakeStores(storage);
+  const controller = new AppearanceSyncController({ bridge, role: "desktop", stores, storage, debounceMs: 40 });
+  await controller.start();
+  stores.background.update({ preset: "slate" });
+  await new Promise((r) => setTimeout(r, 45)); // slate is pushed; its echo is on the way
+  stores.background.update({ preset: "midnight" }); // waits 40 ms to be pushed; slate's echo lands first
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(stores.background.current.preset, "midnight", "the newer choice stays");
+  assert.equal(daemon.settings["appearance.background"].preset, "midnight", "and reaches kairosd");
+  controller.dispose();
+});
+
+test("another device's change to a different setting is kept, whether this one's change waits or is on its way", async () => {
+  for (const debounceMs of [40, 0]) {
+    const daemon = fakeDaemon();
+    const gate = { release: () => {} };
+    const held = new Promise((resolve) => { gate.release = resolve; });
+    const bridge = { ksp: { ...daemon.bridge.ksp, call: async (type, body) => { if (type === "settings.update") await held; return daemon.bridge.ksp.call(type, body); } } };
+    const storage = memoryStorage({ "kairos.appearance.syncedOnce": "1" });
+    const stores = fakeStores(storage);
+    const controller = new AppearanceSyncController({ bridge, role: "desktop", stores, storage, debounceMs });
+    await controller.start();
+    stores.background.update({ preset: "slate" });
+    await daemon.bridge.ksp.call("settings.update", { changes: { "appearance.theme": "dark" } }); // the phone
+    assert.equal(stores.appearance.current.theme, "dark", "the phone's change shows at once");
+    assert.equal(stores.background.current.preset, "slate", "and this device's stays");
+    stores.view.update({ capacityPanel: true }); // one more, while the first may be on its way
+    gate.release();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(daemon.settings["appearance.theme"], "dark", "nothing writes the old theme back");
+    assert.equal(daemon.settings["appearance.background"].preset, "slate");
+    assert.equal(daemon.settings["appearance.capacity_panel"], true, "a change made meanwhile is pushed too");
+    controller.dispose();
+  }
+});
+
+test("the phone reports its own Background and Highlight changes (Separate appearance), as the rest", () => {
+  let calls = 0;
+  const off = phoneSettingsPort.subscribe(() => { calls += 1; });
+  backgroundPrefs.update({ preset: "sage" });
+  highlightPrefs.update({ preset: "teal" });
+  off();
+  backgroundPrefs.update({ preset: "neutral" });
+  highlightPrefs.update({ preset: "indigo" });
+  assert.ok(calls >= 2, `notified ${calls} times`);
+});
+
+test("the phone follows the Mac's appearance on connect and on live settings.changed events", async () => {
+  const { daemon, desktopStores, mobileStores, dispose } = await pair({
+    "appearance.theme": "dark",
+    "appearance.terminal": { ...DEFAULT_APPEARANCE, theme: "dracula", fontFamily: '"JetBrains Mono", Menlo, monospace', fontSize: 15 },
+    "appearance.capacity_panel": true,
+  });
+
   const snap = readAppearanceSnapshot(mobileStores);
   assert.equal(snap.theme, "dark");
-  assert.equal(snap.accent, "pastel");
-  assert.equal(snap.opaque, true);
-  assert.equal(snap.background.preset, "midnight");
-  assert.equal(snap.highlight.preset, "purple");
   assert.equal(snap.terminal.theme, "dracula");
   assert.equal(snap.terminal.fontFamily, '"JetBrains Mono", Menlo, monospace');
-  assert.equal(snap.taskLayout, "minimal");
+  assert.equal(snap.capacityPanel, true);
+  assert.equal(snap.taskNotices, true);
 
-  // Changing theme & highlight on desktop updates the phone live without echoing a write back.
+  // A change on the Mac reaches the phone without the phone writing it back.
   const updatesBefore = daemon.updates.length;
-  desktopStores.appearance.update({ theme: "light", accent: "monochrome" });
-  desktopStores.highlight.update({ preset: "orange" });
-  await new Promise((r) => setTimeout(r, 10));
+  desktopStores.appearance.update({ theme: "light" });
+  desktopStores.view.update({ taskNotices: false });
+  await settle();
   assert.equal(mobileStores.appearance.current.theme, "light");
-  assert.equal(mobileStores.appearance.current.accent, "monochrome");
-  assert.equal(mobileStores.highlight.current.preset, "orange");
-  // No feedback loop: only desktop's writes went to kairosd.
-  assert.equal(daemon.updates.length, updatesBefore + 2);
+  assert.equal(mobileStores.view.current.taskNotices, false);
+  assert.equal(daemon.updates.length, updatesBefore + 2, "only the Mac's two changes were written");
 
-  // Changing appearance on a synced operate phone updates desktop live too.
+  // A phone with Operate access changes the Mac too: the queue, the background, and the highlight.
+  mobileStores.view.update({ capacityPanel: false });
   mobileStores.background.update({ preset: "slate" });
-  await new Promise((r) => setTimeout(r, 10));
+  mobileStores.highlight.update({ preset: "green" });
+  await settle();
+  assert.equal(desktopStores.view.current.capacityPanel, false);
   assert.equal(desktopStores.background.current.preset, "slate");
+  assert.equal(desktopStores.highlight.current.preset, "green");
 
-  desktop.dispose();
-  mobile.dispose();
+  // Keys for options the app no longer offers are neither read nor written.
+  assert.ok(daemon.updates.every((changes) => Object.keys(changes).every((key) => ["appearance.theme", "appearance.background", "appearance.highlight", "appearance.terminal", "appearance.task_notices", "appearance.capacity_panel"].includes(key))));
+  assert.equal(daemon.settings["appearance.accent"], "vibrant");
+  dispose();
 });
 
-test("ticking Separate theme on this device makes phone appearance asynchronous and restores it when re-ticked", async () => {
-  const daemon = fakeDaemon({
-    "appearance.theme": "dark",
-    "appearance.highlight": { preset: "blue", custom: null },
-  });
-  const desktopStorage = memoryStorage({ "kairos.appearance.syncedOnce": "1" });
-  const mobileStorage = memoryStorage();
-  const desktopStores = fakeStores(desktopStorage);
-  const mobileStores = fakeStores(mobileStorage);
-  const separate = new SeparateThemeStore(mobileStorage);
-
-  const desktop = new AppearanceSyncController({ bridge: daemon.bridge, role: "desktop", stores: desktopStores, storage: desktopStorage, debounceMs: 0 });
-  const mobile = new AppearanceSyncController({ bridge: daemon.bridge, role: "mobile", stores: mobileStores, storage: mobileStorage, separateStore: separate, debounceMs: 0 });
-  await desktop.start();
-  await mobile.start();
+test("Separate appearance on this phone keeps the phone's changes local and restores them when turned on again", async () => {
+  const { daemon, desktopStores, mobileStores, separate, dispose } = await pair({ "appearance.theme": "dark" });
   assert.equal(mobileStores.appearance.current.theme, "dark");
 
-  // Tick "Separate theme on this device": changes on phone stay local and NEVER write to kairosd.
+  // On: the phone's changes never reach kairosd.
   separate.set(true);
   const updatesBefore = daemon.updates.length;
-  mobileStores.appearance.update({ theme: "light", accent: "muted" });
-  mobileStores.highlight.update({ preset: "pink" });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(daemon.updates.length, updatesBefore, "separate phone edits never touch Mac settings");
+  mobileStores.appearance.update({ theme: "light" });
+  mobileStores.view.update({ capacityPanel: true });
+  await settle();
+  assert.equal(daemon.updates.length, updatesBefore, "a separate phone never changes the Mac's settings");
   assert.equal(desktopStores.appearance.current.theme, "dark");
-  assert.equal(desktopStores.highlight.current.preset, "blue");
+  assert.equal(desktopStores.view.current.capacityPanel, false);
 
-  // Changes on desktop do NOT overwrite the separate phone theme.
-  desktopStores.appearance.update({ theme: "dark", accent: "pastel" });
-  desktopStores.highlight.update({ preset: "green" });
-  await new Promise((r) => setTimeout(r, 10));
+  // The Mac's changes do not overwrite the phone's own appearance.
+  desktopStores.view.update({ taskNotices: false });
+  await settle();
   assert.equal(mobileStores.appearance.current.theme, "light");
-  assert.equal(mobileStores.appearance.current.accent, "muted");
-  assert.equal(mobileStores.highlight.current.preset, "pink");
+  assert.equal(mobileStores.view.current.taskNotices, true);
 
-  // Untick "Separate theme on this device": phone immediately snaps back to matching the Mac!
+  // Off: the phone matches the Mac again at once.
   separate.set(false);
-  await new Promise((r) => setTimeout(r, 10));
+  await settle();
   assert.equal(mobileStores.appearance.current.theme, "dark");
-  assert.equal(mobileStores.appearance.current.accent, "pastel");
-  assert.equal(mobileStores.highlight.current.preset, "green");
+  assert.equal(mobileStores.view.current.capacityPanel, false);
+  assert.equal(mobileStores.view.current.taskNotices, false);
 
-  // Re-tick "Separate theme on this device": phone remembers its saved separate theme!
+  // On again: the phone's saved appearance comes back.
   separate.set(true);
   assert.equal(mobileStores.appearance.current.theme, "light");
-  assert.equal(mobileStores.appearance.current.accent, "muted");
-  assert.equal(mobileStores.highlight.current.preset, "pink");
-
-  desktop.dispose();
-  mobile.dispose();
+  assert.equal(mobileStores.view.current.capacityPanel, true);
+  dispose();
 });
 
-test("desktop first-boot migration seeds kairosd instead of wiping existing local Mac appearance", async () => {
+test("on the Mac's first sync, its own appearance seeds kairosd instead of being replaced by the defaults", async () => {
   const daemon = fakeDaemon(); // all defaults
-  const desktopStorage = memoryStorage({
-    "kairos.appearance": "dark",
-    "kairos.appearance.highlight": JSON.stringify({ preset: "teal", custom: null }),
-  });
+  const desktopStorage = memoryStorage({ "kairos.appearance": "dark" });
   const desktopStores = fakeStores(desktopStorage);
+  desktopStores.view.update({ capacityPanel: true });
   const desktop = new AppearanceSyncController({ bridge: daemon.bridge, role: "desktop", stores: desktopStores, storage: desktopStorage, debounceMs: 0 });
   await desktop.start();
-  await new Promise((r) => setTimeout(r, 10));
+  await settle();
   assert.equal(desktopStores.appearance.current.theme, "dark");
-  assert.equal(desktopStores.highlight.current.preset, "teal");
   assert.equal(daemon.settings["appearance.theme"], "dark");
-  assert.deepEqual(daemon.settings["appearance.highlight"], { preset: "teal", custom: null });
+  assert.equal(daemon.settings["appearance.capacity_panel"], true);
   desktop.dispose();
 });
 
-test("read-only (observe) phone syncs from desktop without writing back, and legacy kairos.theme migrates once", async () => {
+test("a phone without Operate access follows the Mac without writing back, and the old kairos.theme key migrates once", async () => {
   const store = memoryStorage({ "kairos.theme": "light" });
   migrateLegacyMobileTheme(store);
   assert.equal(store.getItem("kairos.appearance"), "light");
@@ -221,7 +253,7 @@ test("read-only (observe) phone syncs from desktop without writing back, and leg
   await mobile.start();
   assert.equal(mobileStores.appearance.current.theme, "dark");
   mobileStores.appearance.update({ theme: "light" });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(daemon.updates.length, 0, "observe phone never calls settings.update");
+  await settle();
+  assert.equal(daemon.updates.length, 0, "an observe phone never calls settings.update");
   mobile.dispose();
 });

@@ -18,7 +18,7 @@
 import { isProviderErrorChannel, joinDisplayParts } from "./format-status.js";
 import { KAIROS_ORCHESTRATOR_RULES } from "./development/agent-rules.js";
 import { isAppProject } from "./project-rules.js";
-import { THIS_HOST } from "./host.js";
+import { capital, THIS_HOST, THIS_HOST_PLURAL } from "./host.js";
 
 export const QCHAT_LIMITS = {
   /** Messages a conversation keeps; older ones drop (FQ's 500). */
@@ -378,47 +378,49 @@ const CHEAP_TURN = `Kairos owns this chat's labels and progress UI. Do not inspe
  * and which settings the CLI can change. Device settings live in the app's own storage.
  */
 export const QCHAT_APP_GUIDE = `Kairos, the app:
-- Queue rail (left): the selected project's tasks under Focus (open: backlog, in-progress, qa), Completed, and Archived, each task card with its agents and their status colors (blue working, orange needs you, green ready for review, gray idle, red error). The QChat tab and the side-panel button open this chat: Orchestrator first, then App-assistant tabs.
-- Workbench (center): agent terminals, Supervise (every live agent in a grid), Review (an agent's changed files and diffs), and viewers and editors for Markdown, LaTeX, evidence, the Library, the Process view (a project's development steps), the project map, and Canvas mockups.
-- Inspector (right): the selected task's plan, agents, files, and its own ORCHESTRATOR chat (the Chat switch).
+- Queue rail (left): the selected project's tasks under Focus (open: backlog, in-progress, qa), Completed, and Archived, each task card with its agents and their status colors (blue working, orange needs you, green ready for review, gray idle, red error). Its List options menu shows open, completed or archived tasks, sets their order, and holds the task map views, Schedule, and Queue chat, which opens this chat over the queue or in the right side panel: the Orchestrator first, then the App assistant's tabs.
+- Workbench (center): agent terminals, Supervise (every live agent in a grid), Review (an agent's changed files and diffs), and viewers and editors for Markdown, LaTeX, evidence, the Library, and Canvas mockups.
+- Inspector (right): the selected task's plan, agents, files, and its own Orchestrator chat (the Chat switch).
 - Project Review: a project's Main branch, Worktree, Docs, and Vault tabs. The Vault holds the project's secrets and env vars, hidden until the user presses View (\`kairos vault list\` shows names only).
-- Schedule page: future agent launches and resumes (\`kairos schedule\`). Reports: usage and performance reports (\`kairos report list\`). Remote access: the paired phone over Tailscale (Settings › General).
-- New Task and New Agent sheets: provider, model, effort, permissions, and Advanced features per launch.
-- Settings, four tabs:
-  - General: projects, Supervise, shortcuts, Notifications (per event class: This ${THIS_HOST}, Email, iMessage), reports, diagnostics.
-  - Appearance: light or dark, background, highlight color, status accent colors, terminal look. Saved on this ${THIS_HOST} only.
-  - Agent Configs: provider sign-in, Agent permissions (each provider's launch mode: ask, auto, bypass), Kairos sandboxing.
-  - Harness Configs: Default agent (this ${THIS_HOST} only), Core agents (QChat Orchestrator and App assistant, task placement, data placement and Live agent status, development steward, and the task cleaner with its Clean up tasks button), Structured output, Prompt history, Agent contracts (each project's signed engineering and orchestrator contracts), and Built-in agent prompts (read-only).
-- kairosd's settings (\`kairos settings show\` lists each with its value; \`kairos settings set <key> <value>\` changes one) cover the core agents, QChat, agent permissions, and notifications. Appearance, the Default agent, layout, and shortcuts are per-device app settings: tell the user where to change them instead.`;
+- Schedule page: future agent launches and resumes (\`kairos schedule\`). Reports: usage and performance reports (\`kairos report list\`).
+- New Task and New Agent sheets: provider, model, effort, and permissions per launch; their Options can turn off saving facts and live agent status for one launch.
+- Experimental features (Queue chat, the Process view of a project's development steps, the project map, agent contracts, scopes) show only while Settings › General › Experimental is on.
+- Settings, five tabs:
+  - General: Notifications (per event class: This ${THIS_HOST}, Email, iMessage), Idle agents, Maximum agents, ${capital(THIS_HOST)} restarts, Database backup, Projects (each project's files, plan, memory, and repository), Keyboard shortcuts, Experimental, Reports, and About: Updates, Version, and Diagnostics (token analytics, the settings file, the Kairos service log).
+  - Agents: provider sign-in, and Permissions (each provider's launch mode: ask, auto, bypass).
+  - Appearance: Colors (Theme: light, dark, or system; Background; Highlight; and on a Mac, Style › Liquid Glass); Queue (task notifications on cards, the capacity panel); Status bar (usage meters); Agent view; Terminal look. The theme, Background, Highlight, the Queue options and the Terminal look are kept by the Kairos service and shared with paired phones; Style, Status bar and Agent view stay on this ${THIS_HOST}.
+  - Devices: your ${THIS_HOST_PLURAL} and phones, which projects each one holds, sync, and Remote access for pairing a phone.
+  - Automation: Provider order, Queue chat (its position, the Orchestrator, and the App assistant), the Task placement agent with Task matching, Agent status (live agent status), Memory (saving facts from prompts, and the memory model), the Development steward, the Task cleaner (Clean up tasks archives finished tasks and asks about doubtful ones), Structured output, Scopes, Prompt history, Agent contracts (each project's signed engineering and orchestration contracts), and Built-in agent prompts (read-only).
+- The Kairos service's settings (\`kairos settings show\` lists each with its value; \`kairos settings set <key> <value>\` changes one) cover the core agents, Queue chat, agent permissions, notifications, and the synced Appearance options. Experimental, Queue chat's position, Status bar, Agent view, layout, and shortcuts are per-device app settings: tell the user where to change them instead.`;
 
 /** KAI-154: one line per kairosd setting key the App assistant can explain and change. */
 export const QCHAT_SETTING_HELP: Readonly<Record<string, string>> = {
-  "capture.enabled": "Data placement agent: save durable facts from prompts to user, project, or task data (Harness Configs).",
-  "capture.store_user_prompts": "Prompt history: save each prompt to the task's prompts.md (Harness Configs).",
-  "placement.enabled": "Task placement agent: name new tasks and agents with a small model call (Harness Configs).",
+  "capture.enabled": "Memory: save facts from prompts for the user, the project, or the task (Automation).",
+  "capture.store_user_prompts": "Prompt history: save each prompt to the task's prompts.md (Automation).",
+  "placement.enabled": "Task placement agent: name new tasks and agents with a small model call (Automation).",
   "placement.provider": "Task placement provider: claude, codex, or copilot.",
   "placement.model": "Task placement model; null is the provider's placement default.",
   "placement.effort": "Task placement effort: low, medium, high, xhigh, max, or null.",
-  "extraction.provider": "Data placement provider; null follows task placement.",
-  "extraction.model": "Data placement model; null follows task placement.",
-  "extraction.effort": "Data placement effort; null follows task placement.",
-  "activity.enabled": "Live agent status: each prompt updates its agent's one-line status (Harness Configs).",
-  "output.structured": "Structured output: newly launched agents report in a fixed format (stage, BLUF, decisions, QA, next steps); off by default (Harness Configs).",
-  "backups.enabled": "Database backup: keep one daily copy of the Kairos database beside the live one; off by default (General).",
-  "scopes.enabled": "Scopes: organize durable facts and tasks into up to 3 dynamic tiers of modules, UI surfaces, and concerns per project (off by default).",
-  "scopes.max_depth": "Scopes maximum tier depth: 1, 2, or 3 (default 3).",
-  "scopes.auto_structure": "Scopes dynamic structure mode: off (route only), propose (queue proposals), or auto (apply safe non-human changes).",
-  "development.steward": "Development steward: keep each project's Process view in step with its tasks and files.",
-  "cleaner.provider": "Task cleaner provider: claude, codex, or copilot (Harness Configs).",
+  "extraction.provider": "Memory model provider; null follows task placement.",
+  "extraction.model": "Memory model; null follows task placement.",
+  "extraction.effort": "Memory model effort; null follows task placement.",
+  "activity.enabled": "Live agent status: each prompt updates its agent's one-line status on its task card (Automation › Agent status).",
+  "output.structured": "Structured output: newly launched agents report in a fixed format (stage, BLUF, decisions, QA, next steps); off by default (Automation › Structured output).",
+  "backups.enabled": "Database backup: keep one daily copy of the Kairos database beside the live one; off by default (General › Database backup).",
+  "scopes.enabled": "Scopes (experimental): route facts and launch context by each project's scopes.json; off by default (Automation › Scopes, shown with Settings › General › Experimental on).",
+  "scopes.max_depth": "Scopes levels: 1, 2, or 3 (default 3); each project's scopes.json maxDepth is what applies.",
+  "scopes.auto_structure": "Scopes restructure limit: off (no project restructures), propose (projects only suggest changes), or auto (a project set to auto applies them, never changing a scope a person made).",
+  "development.steward": "Development steward (experimental): keep each project's Process view in step with its tasks and files (Automation).",
+  "cleaner.provider": "Task cleaner provider: claude, codex, or copilot (Automation › Task cleaner).",
   "cleaner.model": "Task cleaner model; null is Sonnet 5.5 on Claude.",
   "cleaner.effort": "Task cleaner effort; null is medium.",
-  "models.provider_order": "Backup provider chain, best first (claude, codex, copilot, antigravity, kimi): QChat, the Orchestrator watcher, and core agents switch to the next listed provider when the active one cannot answer (Harness Configs).",
-  "permissions.claude": "Claude agents' launch permission mode: ask, auto, bypass, or Claude's own acceptEdits, plan, dontAsk (Agent Configs).",
-  "permissions.copilot": "Copilot agents: configured CLI default (ask) or allow all (bypass); resumed sessions retain saved permissions. Assisted approval is available only for prompt-mode QChat turns.",
-  "permissions.codex": "Codex agents' launch permission mode: ask, auto, or bypass (Agent Configs).",
-  "permissions.kimi": "Kimi agents' launch permission mode: ask, auto, or bypass (Agent Configs).",
-  "permissions.gemini": "Gemini agents' launch permission mode: ask, acceptEdits, plan, or bypass (Agent Configs).",
-  "permissions.antigravity": "Antigravity agents' launch permission mode: ask, acceptEdits, plan, auto, or bypass (Agent Configs).",
+  "models.provider_order": "Backup provider chain, best first (claude, codex, copilot, antigravity, kimi): Queue chat, the Orchestrator watcher, and core agents switch to the next listed provider when the active one cannot answer (Automation › Provider order).",
+  "permissions.claude": "Claude agents' launch permission mode: ask, auto, bypass, or Claude's own acceptEdits, plan, dontAsk (Agents › Permissions).",
+  "permissions.copilot": "Copilot agents: configured CLI default (ask) or allow all (bypass); resumed sessions retain saved permissions. Assisted approval is available only for prompt-mode Queue chat turns.",
+  "permissions.codex": "Codex agents' launch permission mode: ask, auto, or bypass (Agents › Permissions).",
+  "permissions.kimi": "Kimi agents' launch permission mode: ask, auto, or bypass (Agents › Permissions).",
+  "permissions.gemini": "Gemini agents' launch permission mode: ask, acceptEdits, plan, or bypass (Agents › Permissions).",
+  "permissions.antigravity": "Antigravity agents' launch permission mode: ask, acceptEdits, plan, auto, or bypass (Agents › Permissions).",
   "qchat.provider": "App assistant provider: claude, codex, copilot, antigravity, or kimi (the menus above the chat change it too).",
   "qchat.model": "App assistant model; null is the provider's concrete assistant default.",
   "qchat.effort": "App assistant effort; null is the provider's concrete assistant default.",

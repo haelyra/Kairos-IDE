@@ -1,25 +1,29 @@
 // KAI-128 lane 4: the phone Schedule screen's list, pure so node:test covers it. The desktop page
 // draws Focus Queue's wide timeline (ScheduleTimelineView.swift); a phone has no room for lanes and
-// a ruler, so it lists the same jobs and past runs by day. The labels, kinds, outcomes, and colors
-// are Focus Queue's (fq-schedule-spec.md sections 2 and 3).
+// a ruler, so it lists the same jobs and past runs by day. The labels, kinds, and outcomes are Focus
+// Queue's (fq-schedule-spec.md sections 2 and 3). A kind is plain text; an outcome takes a status
+// tone only when the user should look (a run that failed, was cut short, or did not run).
 // Until lane 3's @kairos/domain/schedule (occurrences, historyRuns, intervalDescription, clipTime)
 // lands, these minimal local formatters stand in; integration swaps them.
 import { joinDisplayParts } from "@kairos/domain/format-status";
 import { buildJobs, buildStateText, buildTimesText, processTimeZone } from "@kairos/domain/schedule";
 import { REPORT_KIND_INFO, type ReportRun, type ReportSchedule } from "../api/reports.js";
+import type { Tone } from "../ui/index.js";
+import type { AgentView } from "@kairos/ksp/ksp";
+import { agentOwnTitle, cliLabel } from "../queue/agent-labels.js";
 import type { Schedule, ScheduleData, ScheduleJobKind, ScheduleRunOutcome } from "../schedule/contract.js";
 
-export const KIND_INFO: Readonly<Record<ScheduleJobKind, { label: string; explanation: string; color: string }>> = {
-  timer: { label: "Timer", explanation: "Runs once", color: "rgb(46, 125, 245)" },
-  interval: { label: "Repeat", explanation: "Repeats every interval", color: "rgb(138, 92, 245)" },
-  cron: { label: "Cron", explanation: "Runs on a daily or weekly clock", color: "rgb(232, 130, 59)" },
+export const KIND_INFO: Readonly<Record<ScheduleJobKind, { label: string; explanation: string }>> = {
+  timer: { label: "Timer", explanation: "Runs once" },
+  interval: { label: "Repeat", explanation: "Repeats every interval" },
+  cron: { label: "Cron", explanation: "Runs on a daily or weekly clock" },
 };
 
-export const OUTCOME_INFO: Readonly<Record<ScheduleRunOutcome, { label: string; explanation: string; color: string }>> = {
-  completed: { label: "Completed", explanation: "Ran as scheduled", color: "rgb(64, 191, 107)" },
-  interrupted: { label: "Interrupted", explanation: "Started but cut short", color: "rgb(158, 158, 168)" },
-  failed: { label: "Failed", explanation: "Ran into an error", color: "rgb(237, 77, 66)" },
-  skipped: { label: "Skipped", explanation: "Did not run", color: "rgb(237, 184, 51)" },
+export const OUTCOME_INFO: Readonly<Record<ScheduleRunOutcome, { label: string; explanation: string; tone: Tone }>> = {
+  completed: { label: "Completed", explanation: "Ran as scheduled", tone: "neutral" },
+  interrupted: { label: "Interrupted", explanation: "Started but cut short", tone: "warning" },
+  failed: { label: "Failed", explanation: "Ran into an error", tone: "danger" },
+  skipped: { label: "Skipped", explanation: "Did not run", tone: "warning" },
 };
 
 export const RESUME_ACTION_LABEL = "Resume existing agent";
@@ -153,13 +157,13 @@ export function repeatsText(item: UpcomingItem): string | null {
   return null;
 }
 
-/** The resume's target, as Focus Queue labels it: "<agent> · <Provider> · session <id>". */
+/** The resume's target, as Focus Queue labels it: "<agent title> · <CLI> · session <id>"; an untitled agent shows only its CLI. */
 export function targetText(schedule: Schedule): string | null {
   const t = schedule.target;
   if (t === null) return null;
-  const provider = schedule.provider.charAt(0).toUpperCase() + schedule.provider.slice(1);
-  // M20-C14: separators come from the shared joinDisplayParts.
-  return joinDisplayParts([t.agent_title ?? t.agent_id.slice(0, 8), provider, `session ${(t.provider_session_id ?? t.session_id).slice(0, 8)}`]);
+  const agent = { provider: schedule.provider, title: t.agent_title } as unknown as AgentView;
+  const title = agentOwnTitle(agent);
+  return joinDisplayParts([...(title !== null ? [title] : []), cliLabel(agent), `session ${(t.provider_session_id ?? t.session_id).slice(0, 8)}`]);
 }
 
 /** KAI-246: one heavy build as a phone row, with the Mac timeline's words. */

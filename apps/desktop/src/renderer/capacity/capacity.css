@@ -1,49 +1,36 @@
-/* KAI-129: Focus Queue's capacity panel (CapacityView.swift CapacityPanelView): a 10 px rounded
-   card, 4% primary fill with an 8% border, a 7 px readiness dot, two 6 px meters, a fact row, and
-   one cycling tip that fades in. Colors use the theme's success, warning, and danger tokens. */
+/* KAI-129: Focus Queue's capacity panel (CapacityView.swift CapacityPanelView): the readiness
+   headline, two one-line meters, and the advice. Layout and the meters only; the readiness dot
+   and the loading spinner are ui/ components. Meter fills use the success, warning, and danger
+   tokens because they show data (how full the machine is). */
 .capacity-panel {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 10px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--fq-text) 4%, transparent);
-  border: 1px solid color-mix(in srgb, var(--fq-text) 8%, transparent);
-  font-size: 11px; color: var(--fq-text);
+  display: flex; flex-direction: column; gap: var(--space-1-5);
+  padding: var(--space-2-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-2);
+  font-size: var(--text-xs); color: var(--color-text);
   min-width: 0;
 }
-.fq-sheet .capacity-panel { margin-bottom: 12px; }
-.capacity-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fq-sheet .capacity-panel { margin-bottom: var(--space-3); }
+.capacity-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-1-5); min-width: 0; }
 .capacity-head .spacer { flex: 1; }
-.capacity-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fq-success); }
-.capacity-dot.readiness-cautious { background: var(--fq-warning); }
-.capacity-dot.readiness-strained { background: var(--fq-danger); }
-.capacity-headline { font-size: 11px; font-weight: 600; white-space: nowrap; }
 /* KAI-191: the cluster node whose load this is. */
-.capacity-node { min-width: 0; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.capacity-node + .capacity-headline::before { content: "·"; margin-right: 6px; }
-.capacity-panel .fq-scheduled-link { color: var(--fq-text-muted); font-size: 10px; font-weight: 500; white-space: nowrap; background: none; border: none; padding: 0; }
-.capacity-panel button.fq-scheduled-link { text-decoration: underline; cursor: pointer; }
-.capacity-panel button.fq-scheduled-link:hover { color: var(--fq-text); }
-.capacity-trend, .capacity-facts span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-.capacity-trend, .capacity-facts { font-size: 10px; font-weight: 500; color: var(--fq-text-muted); }
-.capacity-meters { display: flex; gap: 12px; }
-.capacity-meter { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.capacity-meter-head { display: flex; align-items: baseline; gap: 6px; font-size: 10px; }
-.capacity-meter-label { font-weight: 600; }
-.capacity-meter-detail { margin-left: auto; color: var(--fq-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.capacity-bar { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--fq-text) 8%, transparent); }
-.capacity-bar-fill { height: 100%; border-radius: 3px; background: var(--fq-success); transition: width 0.3s ease; }
-.capacity-bar-fill.tone-busy { background: var(--fq-warning); }
-.capacity-bar-fill.tone-full { background: var(--fq-danger); }
-.capacity-facts { display: flex; flex-wrap: wrap; gap: 10px; }
-.capacity-tip, .capacity-note { margin: 0; font-size: 11px; color: var(--fq-text-muted); }
+.capacity-node { min-width: 0; font-weight: var(--weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.capacity-node + .capacity-title::before { content: "·"; margin-right: var(--space-1-5); }
+.capacity-title { white-space: nowrap; }
+.capacity-headline { font-weight: var(--weight-semibold); white-space: nowrap; }
+.capacity-panel .fq-scheduled-link { white-space: nowrap; }
+.capacity-trend { display: inline-flex; color: var(--color-text-muted); }
+.capacity-meters { display: flex; gap: var(--space-3); }
+.capacity-meter { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-1-5); }
+.capacity-meter-label { font-weight: var(--weight-medium); }
+.capacity-meter-value { min-width: 3ch; text-align: right; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.capacity-bar { height: 4px; border-radius: var(--radius-full); overflow: hidden; background: var(--color-rule); }
+.capacity-bar-fill { height: 100%; border-radius: var(--radius-full); background: var(--color-success); transition: width var(--duration-normal) var(--ease-out); }
+.capacity-bar-fill.tone-busy { background: var(--color-warning); }
+.capacity-bar-fill.tone-full { background: var(--color-danger); }
+.capacity-tip, .capacity-note { margin: 0; color: var(--color-text-muted); }
 /* KAI-310: always one line, so cycling tips never change the panel's height. */
-.capacity-tip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: capacity-fade 0.3s ease-in-out; }
-.capacity-loading { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fq-text-muted); }
-.capacity-spinner {
-  width: 10px; height: 10px; border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--fq-text) 20%, transparent); border-top-color: var(--fq-text-muted);
-  animation: capacity-spin 0.8s linear infinite;
-}
-@keyframes capacity-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes capacity-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .capacity-tip, .capacity-spinner, .capacity-bar-fill { animation: none; transition: none; } }
+.capacity-tip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.capacity-loading { display: flex; align-items: center; gap: var(--space-1-5); color: var(--color-text-muted); }
+@media (prefers-reduced-motion: reduce) { .capacity-bar-fill { transition: none; } }
+

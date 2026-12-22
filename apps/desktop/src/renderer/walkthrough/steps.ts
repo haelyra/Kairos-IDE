@@ -5,21 +5,23 @@
 // skipped with Next. Pure data and logic: the overlay lives in
 // Walkthrough.tsx, and tests import this file from dist.
 import type { ListState } from "../load.js";
+import { readStored, writeStored } from "../storage.js";
 
 export type WalkthroughStep =
   | "welcome" | "coordinator" | "agents" | "github"
-  | "project" | "newTask" | "launchAgent" | "planAndContext" | "workModes"
-  | "complete" | "moreOptions" | "search" | "help";
+  | "project" | "newTask" | "launchAgent" | "workModes" | "moreOptions" | "help";
 
 export type WalkthroughGoal = "projectCreated" | "taskCreated" | "agentLaunched";
 
 export type StepSpec = {
-  /** Short label above the title, such as "Projects". */
-  kicker: string;
   title: string;
   message: string;
   /** CSS selector of the control to spotlight; absent for a centered card. */
   target?: string;
+  /** Tried when target matches nothing on screen, such as the first card's control when none is selected. */
+  orTarget?: string;
+  /** The step points into the task queue, which the tour opens (Review, for one, starts with it closed). */
+  inQueue?: boolean;
   goal?: WalkthroughGoal;
   /** Shown when the target is not on screen, such as before any task exists. */
   fallback?: string;
@@ -38,105 +40,85 @@ export const SHEET_SELECTOR = ".fq-sheet";
 /** What a spotlight step rings: the open sheet when the step follows one, else its control. */
 export function spotlightSelectors(spec: StepSpec): string[] {
   if (spec.target === undefined) return [];
-  return spec.followsSheet === true ? [SHEET_SELECTOR, spec.target] : [spec.target];
+  const targets = spec.orTarget === undefined ? [spec.target] : [spec.target, spec.orTarget];
+  return spec.followsSheet === true ? [SHEET_SELECTOR, ...targets] : targets;
 }
 
 export const STEPS: readonly WalkthroughStep[] = [
   "welcome", "coordinator", "agents", "github",
-  "project", "newTask", "launchAgent", "planAndContext", "workModes",
-  "complete", "moreOptions", "search", "help",
+  "project", "newTask", "launchAgent", "workModes", "moreOptions", "help",
 ];
 
 const CARD_FALLBACK = "Create a task to see this on its card.";
 
 export const STEP_SPECS: Readonly<Record<WalkthroughStep, StepSpec>> = {
   welcome: {
-    kicker: "Welcome",
     title: "Welcome to Kairos",
-    message: "One workbench for every coding agent. Each task gets its own plan, workspace, and terminal, so several agents can work at once without colliding.",
+    message: "One place to run several coding agents at once. Each task has its own plan, workspace and terminals, and Kairos tells you when an agent needs you.",
   },
   coordinator: {
-    kicker: "Coordinator",
-    title: "Kairos runs a background coordinator",
-    message: "kairosd keeps your projects, tasks, and agent terminals alive. It runs on its own, so quitting the app stops nothing and agents keep working.",
+    title: "Kairos runs a background service",
+    message: "The Kairos service keeps your projects, tasks, and agent terminals alive. It runs on its own, so quitting the app stops nothing and agents keep working.",
   },
   agents: {
-    kicker: "Agents",
     title: "Agents run in built-in terminals",
     message: "Kairos starts each provider's own command-line tool, so agents use the subscription you already have. Sign in to at least one below.",
   },
   github: {
-    kicker: "GitHub · Optional",
-    title: "Connect your GitHub account",
+    title: "Connect GitHub (optional)",
     message: "Kairos uses it to create and clone your repositories and to open pull requests. Everything else works without it: press Next to skip.",
   },
   project: {
-    kicker: "Projects",
     title: "Create your first project",
-    message: "A project ties tasks to one or more Git repositories. Click New project, name it, and give it a repository path.",
+    message: "A project ties tasks to one or more Git repositories. Open the project menu and choose New project….",
     target: ".fq-project-header",
+    inQueue: true,
     goal: "projectCreated",
     followsSheet: true,
-    sheetHint: "Name the project and give it a repository path, then create it. The tour moves on by itself.",
+    sheetHint: "Name the project, pick its repository, and say what it is for. Press Create project on the last step and the tour moves on."
   },
   newTask: {
-    kicker: "First task",
     title: "Add a task",
-    message: "Click + and describe the work in a prompt. Kairos routes it: a prompt that names an open task (such as “Continue KAI-012”) joins that task; anything else becomes a new task titled from its first line. A task holds the plan, context files, and every agent that works on it.",
-    target: "button[aria-label=\"New task\"]",
+    message: "Click New task and describe the work. A prompt that names an open task (“Continue KAI-012”) joins it; anything else becomes a new task with an agent started on it.",
+    target: ".fq-tab-add",
+    inQueue: true,
     goal: "taskCreated",
-    fallback: "Create a project first; the + button turns on once one exists.",
+    fallback: "Create a project first; New task turns on once one exists.",
     followsSheet: true,
-    sheetHint: "Write the prompt, then press Launch to start an agent with it, or turn off “Launch an agent now” to only create the task.",
+    sheetHint: "Write the prompt and press ⌘Return to launch an agent with it. Options holds the title, priority, and when to start.",
   },
   launchAgent: {
-    kicker: "First agent",
-    title: "Launch your first agent",
-    message: "New Agent on a task card adds an agent to that task. Kairos skips placement: the agent joins the task's plan and repository, and gets its own Git worktree, branch, and terminal session, so it never collides with the task's other agents.",
+    title: "Add an agent to a task",
+    message: "Select a task, then click New agent to add one more agent to it. It shares the task's plan and repository but works in its own Git worktree and terminal, so a task's agents never collide.",
     target: ".fq-new-agent",
+    // New agent shows on the selected card; with none selected, the top card is lit until one is.
+    orTarget: ".fq-card",
+    inQueue: true,
     goal: "agentLaunched",
     fallback: CARD_FALLBACK,
     followsSheet: true,
-    sheetHint: "Write the agent's prompt and pick its provider, model, and effort, then press Launch. Rename or describe it later from its … menu.",
-  },
-  planAndContext: {
-    kicker: "Plan and context",
-    title: "The plan keeps every agent on track",
-    message: "View Context lists the files, evidence, and logs the agents save. The task's central plan, which every agent in the task receives, sits at the top of that list.",
-    target: ".fq-card-actions",
-    fallback: CARD_FALLBACK,
+    sheetHint: "Write the agent's prompt and pick its provider, model, and effort, then press ⌘Return. Rename it later from its ⋯ menu.",
   },
   workModes: {
-    kicker: "Work modes",
-    title: "Switch the workbench to fit the job",
-    message: "Supervise shows every task's agents side by side; open a task to see all of its agents. Double-click a task's pane to see all its agents. Drag a pane by its header to swap, split, or make it the main pane; its Done button ends the agent. Review lists the agent's changed files and opens each diff beside its evidence. Prototype shows the agent's mockups; Show worktree opens its files beside them. Drag tabs to rearrange; Reset layout restores the mode.",
+    title: "Supervise, then review",
+    message: "Supervise shows each task's lead agent. When one needs you, the toolbar says so; click it to see that agent. Double-click a pane to see all of a task's agents. Review shows a task's changes. When an agent makes a mockup, a Prototype tab appears beside it.",
     target: ".wb-mode-switcher",
-  },
-  complete: {
-    kicker: "Finishing a task",
-    title: "Mark the task complete when it's done",
-    message: "Click the circle to complete a task. Completed tasks move to the Completed tab, where you can reopen them.",
-    target: ".fq-check",
-    fallback: CARD_FALLBACK,
+    // On a narrow toolbar the switch folds into its menu.
+    orTarget: ".wb-mode-menu",
   },
   moreOptions: {
-    kicker: "More options",
-    title: "More actions live in the … menu",
-    message: "Pin, reprioritize, reorder, or cancel a task from its … menu. The priority and status badges are menus too.",
-    target: ".fq-more",
+    title: "Task actions live in the ⋯ menu",
+    message: "Select a task and open its ⋯ menu to complete it, change its priority, pin it, or archive it.",
+    // The selected card's ⋯, else the top card's (queue.css shows every card's ⋯ during this step).
+    target: ".fq-card.selected .fq-card-titlerow > .fq-more",
+    orTarget: ".fq-card .fq-card-titlerow > .fq-more",
+    inQueue: true,
     fallback: CARD_FALLBACK,
   },
-  search: {
-    kicker: "Search",
-    title: "Search every task",
-    message: "Type in Today's focus to filter by title, key, or summary. The arrows beside it change the sort.",
-    target: ".fq-search-row",
-  },
   help: {
-    kicker: "Help",
-    title: "Replay this tour any time",
-    message: "The ? button opens this walkthrough again whenever you need it. Press ⌘K for the command palette: one search over the commands below, your tasks (opens the plan), agents (opens the terminal), and open panels.",
-    target: "button[aria-label=\"Walkthrough\"]",
+    title: "Find anything",
+    message: "View options, here, arranges the panes and replays this tour. The list menu beside New task shows completed and archived tasks. ⌘K searches everything: the commands below, tasks, agents, and open panels.",
+    target: ".view-menu",
   },
 };
 
@@ -200,18 +182,14 @@ export function shouldAutoStart(storage: KeyValue | null): boolean {
 }
 
 export function markCompleted(storage: KeyValue | null, at: Date = new Date()): void {
-  try { storage?.setItem(COMPLETED_KEY, at.toISOString()); } catch { /* storage unavailable: the tour shows again next launch */ }
+  writeStored(COMPLETED_KEY, at.toISOString(), storage);
 }
 
 export type Appearance = "system" | "light" | "dark";
 
 export function storedAppearance(storage: KeyValue | null): Appearance {
-  try {
-    const value = storage?.getItem(APPEARANCE_KEY);
-    return value === "light" || value === "dark" ? value : "system";
-  } catch {
-    return "system";
-  }
+  const value = readStored(APPEARANCE_KEY, storage);
+  return value === "light" || value === "dark" ? value : "system";
 }
 
 /** Applies an appearance through tokens.css's data-theme switch on <html>. */
@@ -222,7 +200,7 @@ export function applyAppearance(appearance: Appearance, root: { setAttribute(n: 
 }
 
 export function saveAppearance(storage: KeyValue | null, appearance: Appearance): void {
-  try { storage?.setItem(APPEARANCE_KEY, appearance); } catch { /* not remembered; still applied for this session */ }
+  writeStored(APPEARANCE_KEY, appearance, storage);
 }
 
 // --- Spotlight geometry -----------------------------------------------------

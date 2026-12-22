@@ -8,7 +8,7 @@
 // views; the panel's head read (file.read) gives every view the text, size, and disk revision.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.js";
-import { readFile, statFiles } from "../api/files.js";
+import { goneRootText, readFile, statFiles } from "../api/files.js";
 import { useWorkbenchIntents, type FileRoot } from "../workbench/intents.js";
 import { DocumentModel, type DocumentState } from "./document-model.js";
 import { DevelopmentReviewBar } from "../development/viewer-bar.js"; // KAI-110 lane 4
@@ -16,6 +16,7 @@ import { DataFullNotice, dataRoot } from "./DataFullNotice.js"; // KAI-240
 import { rootLabel } from "./root-label.js";
 import { chooseView, fileKindFor, type FileKind } from "./view-registry.js";
 import { MARKDOWN_KIND } from "./file-kinds.js";
+import { Banner, Button, SegmentedControl } from "../ui/index.js";
 
 export { rootLabel } from "./root-label.js";
 export { DocumentBody, RENDER_LIMIT_CHARS } from "./markdown-body.js";
@@ -72,18 +73,17 @@ export function DocumentPanel(props: DocumentPanelProps) {
         <span className="viewer-doc-path" title={`${rootLabel(root)}: ${path}`}><span className="muted">{rootLabel(root)}{root.kind === "dropped" ? ":" : " /"}</span> {path}</span>
         <span className="spacer" />
         {kind.views.length > 1 ? (
-          <span className="wb-segmented" role="group" aria-label={`${kind.label} view`}>
-            {kind.views.map((v) => <button key={v.id} type="button" aria-pressed={v.id === view.id} onClick={() => setViewId(v.id)}>{v.label}</button>)}
-          </span>
+          <SegmentedControl size="sm" ariaLabel={`${kind.label} view`} value={view.id} onValueChange={setViewId} options={kind.views.map((v) => ({ value: v.id, label: v.label }))} />
         ) : null}
         {root.kind === "project" ? <DevelopmentReviewBar projectId={root.project_id} path={path} text={state.phase === "ready" ? state.read.text : null} /> : null}
-        {state.phase === "ready" && state.read.tier === "binary" ? null : <button type="button" onClick={edit}>Edit</button>}
+        {state.phase === "ready" && state.read.tier === "binary" ? null : <Button size="sm" onClick={edit}>Edit</Button>}
       </div>
       {data !== null ? <DataFullNotice bridge={bridge} root={data} visible={visible} refresh={state.phase === "ready" ? state.read.disk_revision : ""} /> : null}
-      {deleted ? <div className="viewer-doc-notice bad">This file was deleted on disk. The last read is still shown.</div> : null}
+      {deleted ? <Banner className="viewer-doc-notice" tone="danger">This file was deleted on disk. The last read is still shown.</Banner> : null}
       <div className="viewer-doc-scroll">
         {state.phase === "loading" ? <div className="pane-empty">Loading {path}…</div> : null}
-        {state.phase === "missing" ? (
+        {state.phase === "missing" && state.gone !== undefined ? <div className="pane-empty">{goneRootText(state.gone)}</div> : null}
+        {state.phase === "missing" && state.gone === undefined ? (
           <div className="pane-empty"><div><p>{path} does not exist yet</p><p className="muted">It opens here as soon as it is written.</p></div></div>
         ) : null}
         {state.phase === "error" ? (
@@ -91,7 +91,7 @@ export function DocumentPanel(props: DocumentPanelProps) {
             <div>
               <p>Could not read {path}</p>
               <p className="muted">{state.message}</p>
-              <button type="button" onClick={load}>Retry</button>
+              <Button size="sm" onClick={load}>Retry</Button>
             </div>
           </div>
         ) : null}

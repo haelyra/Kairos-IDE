@@ -10,8 +10,9 @@ import { chooseView, extensionOf, fileKindFor, isViewerPath, registerFileKind } 
 import { FILE_KINDS, HTML_KIND, IMAGE_KIND, MARKDOWN_KIND, PDF_KIND } from "../dist/renderer/viewers/file-kinds.js";
 import { documentParams, parseParams } from "../dist/renderer/workbench/panels.js";
 import { BYTES_PAGE, decodeBase64, readWholeBytes } from "../dist/renderer/api/files.js";
-import { BYTES_CACHE_ENTRIES, bytesCacheSize, bytesStateOf, clearBytesCache, dataUrl, formatSize, loadBytes } from "../dist/renderer/viewers/file-bytes.js";
-import { isMissingService, ServiceNote } from "../dist/renderer/viewers/service-note.js";
+import { BYTES_CACHE_ENTRIES, bytesCacheSize, bytesStateOf, clearBytesCache, dataUrl, loadBytes } from "../dist/renderer/viewers/file-bytes.js";
+import { ServiceNote } from "../dist/renderer/viewers/service-note.js";
+import { isMissingService } from "../dist/renderer/service-version.js";
 import { HTML_FRAME_CSP, HtmlFrame, HtmlView, sandboxedDocument } from "../dist/renderer/viewers/HtmlView.js";
 import { BytesStatus } from "../dist/renderer/viewers/ImageView.js";
 import { fitScale, PDF_CSS_UNITS, stepZoom } from "../dist/renderer/viewers/PdfView.js";
@@ -142,13 +143,12 @@ test("readWholeBytes: a revision change mid-read restarts; one that never settle
   assert.equal(capped.too_large, true, "a caller's lower cap also answers too_large");
 });
 
-test("decodeBase64 and dataUrl round-trip bytes; formatSize is short", () => {
+test("decodeBase64 and dataUrl round-trip bytes", () => {
   const bytes = sample(70_000);
   assert.ok(Buffer.from(decodeBase64(Buffer.from(bytes).toString("base64"))).equals(Buffer.from(bytes)));
   const url = dataUrl("image/png", bytes);
   assert.ok(url.startsWith("data:image/png;base64,"));
   assert.ok(Buffer.from(url.slice(22), "base64").equals(Buffer.from(bytes)));
-  assert.deepEqual([formatSize(512), formatSize(2048), formatSize(3 * 1024 * 1024)], ["512 B", "2.0 KB", "3.0 MB"]);
 });
 
 test("loadBytes: one read per revision, a new revision reads again, failures are not cached, the cache is bounded", async () => {
@@ -176,6 +176,10 @@ test("an older kairosd (E_UNKNOWN_TYPE) or an older relay (E_IPC_DENIED) reads a
   assert.equal(isMissingService({ code: "E_IPC_DENIED", message: "file.read_bytes is not on the desktop allowlist" }), true);
   assert.equal(isMissingService(new Error("E_UNKNOWN_TYPE: unknown request type")), true);
   assert.equal(isMissingService({ code: "E_NOT_FOUND", message: "gone" }), false);
+  assert.equal(isMissingService("E_IPC_DENIED"), true, "a bare code");
+  assert.equal(isMissingService("E_UNKNOWN_TYPE: unknown request type agent.pause"), true, "a message");
+  assert.equal(isMissingService("E_ROLE_FORBIDDEN"), false);
+  assert.equal(isMissingService(null), false);
   assert.deepEqual(bytesStateOf({ code: "E_UNKNOWN_TYPE", message: "x" }), { phase: "unsupported" });
   assert.deepEqual(bytesStateOf({ code: "E_IO", message: "disk" }), { phase: "error", message: "disk" });
   const note = renderToStaticMarkup(createElement(ServiceNote, { what: "This image" }));
@@ -219,7 +223,7 @@ test("PDF zoom: fit-width scale from the pane and the widest page; zoom steps up
 
 test("the document panel's header lists the kind's views; an unregistered restored path reads as Markdown", () => {
   const render = (path) => renderToStaticMarkup(createElement(BridgeContext.Provider, { value: new FakeBridge() }, createElement(DocumentPanel, { root: TASK, path, visible: false })));
-  const buttons = (html) => [...html.matchAll(/<button type="button" aria-pressed="(true|false)">([^<]+)<\/button>/g)].map((m) => `${m[2]}${m[1] === "true" ? "*" : ""}`);
+  const buttons = (html) => [...html.matchAll(/role="radio" aria-checked="(true|false)"[^>]*><span class="ui-segmented-label">([^<]+)<\/span><\/button>/g)].map((m) => `${m[2]}${m[1] === "true" ? "*" : ""}`);
   assert.deepEqual(buttons(render("evidence/shot.png")), ["Image*", "Info"]);
   assert.deepEqual(buttons(render("evidence/report.pdf")), ["PDF*", "Info"]);
   assert.deepEqual(buttons(render("evidence/report.html")), ["Rendered*", "Source"]);

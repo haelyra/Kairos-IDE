@@ -3,9 +3,9 @@
 // the QChat orchestrator never treats it as a stopped agent.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NOTICE_REASON, dedupeKey, isNoticeRecord, recordFromRow, rowFromRecord } from "@kairos/domain";
+import { ACK_RESOLVES, ATTENTION_KINDS, NOTICE_REASON, dedupeKey, isNoticeRecord, recordFromRow, rowFromRecord } from "@kairos/domain";
 import { attentionCounts, attentionTone, attentionWord } from "@kairos/domain/format-status";
-import { NOTIFY_CLASSES, NOTIFY_CLASS_LABELS, NOTIFY_DEFAULTS, RECORD_NOTIFY_CLASSES, channelsFor, isNotice, notifyClassOf, notifyKey } from "@kairos/domain/notifications";
+import { NOTIFY_CLASSES, NOTIFY_CLASS_LABELS, NOTIFY_DEFAULTS, RECORD_NOTIFY_CLASSES, acknowledgeResolves, channelsFor, isNotice, notifyClassOf, notifyKey } from "@kairos/domain/notifications";
 import { watchReason } from "@kairos/domain/qchat";
 
 const notice = { kind: "requested", reason: "notify" };
@@ -50,4 +50,9 @@ test("task scope has its own dedupe key; a notice row round-trips its notice thr
   const plainRow = rowFromRecord(plain);
   assert.equal(plainRow.notice_json, null);
   assert.equal("notice" in recordFromRow(plainRow), false, "every other record keeps its shape");
+});
+
+test("KAI-333: acknowledgeResolves, which the app reads, agrees with the store's ACK_RESOLVES for every kind", () => {
+  for (const kind of ATTENTION_KINDS) assert.equal(acknowledgeResolves({ kind }), ACK_RESOLVES.includes(kind), kind);
+  assert.equal(acknowledgeResolves({ kind: "host_unresponsive" }), false, "a fault's reason is not a kind");
 });

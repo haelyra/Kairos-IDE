@@ -89,8 +89,8 @@ test("ReplyBody renders clickable chat-file-link buttons when onOpenFileLink is 
     { runs: [{ text: "const x = 'src/inside-pre.ts';", bold: false, italic: false, code: false }], text: "const x = 'src/inside-pre.ts';", indent: 0, mono: true },
   ];
   const html = renderToStaticMarkup(React.createElement(ReplyBody, { lines, onOpenFileLink: () => {} }));
-  assert.match(html, /<button[^>]*class="chat-file-link"[^>]*>src\/app\.ts:9<\/button>/);
-  assert.doesNotMatch(html, /inside-pre\.ts<\/button>/);
+  assert.match(html, /<span[^>]*role="link"[^>]*class="[^"]*chat-file-link"[^>]*>src\/app\.ts:9<\/span>/);
+  assert.doesNotMatch(html, /inside-pre\.ts<\/span>/);
   assert.doesNotMatch(html, /href=/);
 });
 
@@ -102,6 +102,6 @@ test("MarkdownView keeps regular document policy strict unless fileLinks options
     parseFileLink: (href) => parseChatFileLink(href, { explicit: true }) !== null,
     onOpenFileLink: () => {},
   })));
-  assert.match(chat, /<button[^>]*class="viewer-md-link chat-file-link"[^>]*>spec<\/button>/);
+  assert.match(chat, /<span[^>]*role="link"[^>]*class="[^"]*chat-file-link"[^>]*>spec<\/span>/);
   assert.doesNotMatch(chat, /href=/);
 });

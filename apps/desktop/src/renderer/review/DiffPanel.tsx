@@ -5,21 +5,24 @@
 // A file that only gains lines shows the worktree alone, added lines marked (KAI-122 lane A).
 // KAI-221: "Edit" (it replaced "Open file") and a double-click inside the diff open the worktree
 // file editable with its changed lines marked (WorkbenchIntents.editFile, else openDocument).
+import { PencilIcon, RotateCwIcon } from "lucide-react";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter, highlightSpecialChars, lineNumbers, WidgetType } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KairosBridge } from "../bridge.js";
+import { Badge, Button, IconButton, SegmentedControl, useWidthBelow } from "../ui/index.js";
 import { fqHighlighting, languageFor } from "../files/cm-setup.js";
 import type { WorkbenchIntents } from "../workbench/intents.js";
-import { addedLines, collapsedRuns, describeError, diffKind, diffNotice, invisibleChangeNotice, type ErrorLike } from "./changes-model.js";
+import { isMissingService } from "../service-version.js";
+import { addedLines, agentGone, collapsedRuns, describeError, diffKind, diffNotice, invisibleChangeNotice, renameParts, splitPath, type ErrorLike } from "./changes-model.js";
 import { readDiff, type DiffFile } from "./diff-api.js";
-import { EditIcon, RefreshIcon, SplitIcon, UnifiedIcon } from "./icons.js";
+import { readStored, writeStored } from "../storage.js";
 
 export type DiffLayout = "split" | "unified";
 export type DiffState =
   | { phase: "loading" }
-  | { phase: "error"; message: string }
+  | { phase: "error"; message: string; editable: boolean }
   | { phase: "ready"; file: DiffFile; refreshing: boolean };
 
 /** Collapse unchanged runs of 4+ lines, keeping 3 lines of context, like a review tool. */
@@ -27,6 +30,11 @@ const COLLAPSE = { margin: 3, minSize: 4 } as const;
 /** Above this many characters the views skip syntax highlighting, so a big file stays responsive. */
 export const HIGHLIGHT_MAX_CHARS = 200_000;
 export const LAYOUT_KEY = "kairos.review.diffLayout";
+
+const LAYOUTS = [
+  { value: "split", label: "Side by side" },
+  { value: "unified", label: "Unified" },
+] as const;
 
 function readOnly(): Extension {
   return [EditorState.readOnly.of(true), EditorView.editable.of(false)];
@@ -153,7 +161,12 @@ function AddedHost({ path, work, added }: { path: string; work: string; added: r
   return <div className="review-merge review-merge-added" ref={parent} />;
 }
 
+const KIND_LABEL: Record<string, string> = { added: "Added", deleted: "Deleted", modified: "Modified", renamed: "Renamed", unchanged: "Unchanged" };
+
 const lineCount = (n: number): string => `${n} ${n === 1 ? "line" : "lines"}`;
+
+/** Below this panel width the diff is unified: side by side would cut most lines (each column under about 45 characters). */
+const NARROW_DIFF_PX = 800;
 
 export type DiffViewProps = {
   path: string;
@@ -162,7 +175,7 @@ export type DiffViewProps = {
   layout: DiffLayout;
   onLayout: (layout: DiffLayout) => void;
   onRefresh: () => void;
-  /** KAI-221: opens the worktree file editable; null when there is none (deleted). A double-click in the diff calls it too. */
+  /** KAI-221: opens the worktree file editable; null when there is no text to edit (deleted, binary). A double-click in the diff calls it too. */
   onEdit: (() => void) | null;
 };
 
@@ -170,18 +183,26 @@ export type DiffViewProps = {
 export function DiffView(props: DiffViewProps) {
   const { state } = props;
   const file = state.phase === "ready" ? state.file : null;
-  const kind = file === null ? null : diffKind(file, props.oldPath);
   const notice = file === null ? null : diffNotice(file);
+  // A binary or too-large file comes without texts, so the texts cannot tell how it changed; the
+  // list's group already says, and a guessed "Unchanged" would contradict it.
+  const kind = file === null || notice !== null ? null : diffKind(file, props.oldPath);
   const invisible = file === null || notice !== null ? null : invisibleChangeNotice(file);
   // Only additions: the worktree alone, added lines marked; a base pane would add nothing.
   // Memoized per answer so a re-render (refreshing) does not rebuild the editor.
   const added = useMemo(() => (file === null || notice !== null ? null : addedLines(file)), [file, notice]);
   const addOnly = added !== null;
-  const layout = props.layout;
-  const layoutHelp = addOnly ? "Only additions: the worktree file shows alone with the added lines marked" : null;
+  // Two columns of about 45 characters cut most code lines: a narrow panel shows the unified view and
+  // drops the switch (the stored choice comes back when the panel widens).
+  const root = useRef<HTMLDivElement>(null);
+  const narrow = useWidthBelow(root, NARROW_DIFF_PX);
+  const layout = narrow ? "unified" : props.layout;
   const addedNote = added === null ? null : file?.base_text == null || file.base_text === "" ? `New file · ${lineCount(added.length)}` : `Worktree · ${lineCount(added.length)} added, no base line changed`;
+  const title: { dir: string; from: string | null; to: string } = props.oldPath !== null
+    ? renameParts(props.oldPath, props.path)
+    : { dir: splitPath(props.path).dir, from: null, to: splitPath(props.path).name };
   return (
-    <div className="review-diff" aria-busy={state.phase === "loading" || (state.phase === "ready" && state.refreshing)}
+    <div ref={root} className="review-diff" aria-busy={state.phase === "loading" || (state.phase === "ready" && state.refreshing)}
       onDoubleClick={(event) => {
         // The toolbar's buttons keep their own meaning; anywhere else in the diff opens the file editable.
         if (props.onEdit === null || (event.target instanceof Element && event.target.closest("button, .review-toolbar") !== null)) return;
@@ -190,25 +211,25 @@ export function DiffView(props: DiffViewProps) {
       }}>
       <div className="review-toolbar">
         <div className="review-heading">
-          {kind !== null ? <span className={`review-kind kind-${kind}`}>{kind}</span> : null}
-          <span className="review-title mono" title={props.path}>
-            {props.oldPath !== null ? <><span className="review-dir">{props.oldPath}</span> → </> : null}
-            {props.path}
+          {kind !== null ? <Badge data-kind={kind} className="review-kind">{KIND_LABEL[kind] ?? kind}</Badge> : null}
+          <span className="review-title mono" title={props.oldPath !== null ? `${props.oldPath} → ${props.path}` : props.path}>
+            {/* The folders give way first, from their start, so the file name always shows; a rename
+                names the shared folder once, so both file names stay whole. */}
+            {title.dir !== "" ? <span className="review-title-dir"><bdi>{title.dir}</bdi></span> : null}
+            {title.from !== null ? <><span className="review-title-from">{title.from}</span><span className="review-title-arrow">→</span></> : null}
+            <span className="review-title-name">{title.to}</span>
           </span>
         </div>
-        <div className="review-actions" role="group" aria-label="Diff layout">
-          <button type="button" className={`review-icon-button${!addOnly && layout === "split" ? " on" : ""}`} aria-pressed={!addOnly && layout === "split"} disabled={addOnly} title={layoutHelp ?? "Side by side"} aria-label="Side by side" onClick={() => props.onLayout("split")}>
-            <SplitIcon />
-          </button>
-          <button type="button" className={`review-icon-button${!addOnly && layout === "unified" ? " on" : ""}`} aria-pressed={!addOnly && layout === "unified"} disabled={addOnly} title={layoutHelp ?? "Unified"} aria-label="Unified" onClick={() => props.onLayout("unified")}>
-            <UnifiedIcon />
-          </button>
-          <button type="button" className="review-icon-button" title="Refresh diff" aria-label="Refresh diff" onClick={props.onRefresh}>
-            <RefreshIcon />
-          </button>
-          <button type="button" className="review-button" disabled={props.onEdit === null} title={props.onEdit === null ? "The file was deleted in the worktree" : "Edit the worktree file, changed lines marked (or double-click the diff)"} onClick={() => props.onEdit?.()}>
-            <EditIcon /> Edit
-          </button>
+        <div className="review-actions">
+          {/* An additions-only file shows the worktree alone, and a binary one no text at all, so there is no layout to choose. */}
+          {addOnly || notice !== null || narrow ? null : <SegmentedControl size="sm" ariaLabel="Diff layout" value={layout} onValueChange={props.onLayout} options={LAYOUTS} />}
+          <IconButton size="sm" label="Refresh diff" icon={<RotateCwIcon />} onClick={props.onRefresh} />
+          {/* No text to edit (deleted, binary): no button, rather than one that cannot be used. */}
+          {props.onEdit !== null ? (
+            <Button size="sm" className="review-edit" icon={<PencilIcon />} tooltip="Edit the worktree file, changed lines marked (or double-click the diff)" onClick={() => props.onEdit?.()}>
+              Edit
+            </Button>
+          ) : null}
         </div>
       </div>
       {addedNote !== null ? <div className="review-added-note">{addedNote}</div> : null}
@@ -220,7 +241,8 @@ export function DiffView(props: DiffViewProps) {
       ) : null}
       {state.phase === "loading" ? <div className="review-empty">Loading diff…</div> : null}
       {state.phase === "error" ? <div className="review-notice review-notice-danger" role="alert">{state.message}</div> : null}
-      {notice !== null ? <div className="review-notice review-notice-warning" role="status">{notice}</div> : null}
+      {/* A binary or large file is a fact about the file, not a problem: a plain note. */}
+      {notice !== null ? <div className="review-notice" role="status">{notice}</div> : null}
       {invisible !== null ? <div className="review-notice" role="status">{invisible}</div> : null}
       {file !== null && notice === null && kind === "unchanged" ? <div className="review-empty">No differences against the base commit.</div> : null}
       {file !== null && added !== null ? <AddedHost path={props.path} work={file.work_text ?? ""} added={added} /> : null}
@@ -230,11 +252,7 @@ export function DiffView(props: DiffViewProps) {
 }
 
 function storedLayout(): DiffLayout {
-  try {
-    return globalThis.localStorage?.getItem(LAYOUT_KEY) === "unified" ? "unified" : "split";
-  } catch {
-    return "split";
-  }
+  return readStored(LAYOUT_KEY) === "unified" ? "unified" : "split";
 }
 
 export type DiffPanelProps = {
@@ -257,7 +275,7 @@ export function DiffPanel(props: DiffPanelProps) {
     setState((s) => (s.phase === "ready" ? { ...s, refreshing: true } : { phase: "loading" }));
     readDiff(bridge, agentId, path, oldPath).then(
       (file) => { if (mine === generation.current) setState({ phase: "ready", file, refreshing: false }); },
-      (error: ErrorLike) => { if (mine === generation.current) setState({ phase: "error", message: describeError(error) }); },
+      (error: ErrorLike) => { if (mine === generation.current) setState({ phase: "error", message: describeError(error), editable: !agentGone(error) && !isMissingService(error) }); },
     );
   }, [bridge, agentId, path, oldPath]);
 
@@ -272,10 +290,13 @@ export function DiffPanel(props: DiffPanelProps) {
 
   const setLayout = (next: DiffLayout) => {
     setLayoutState(next);
-    try { globalThis.localStorage?.setItem(LAYOUT_KEY, next); } catch { /* A per-window preference only. */ }
+    writeStored(LAYOUT_KEY, next);
   };
-  const deleted = state.phase === "ready" && state.file.work_text === null && !state.file.binary && !state.file.too_large;
-  const onEdit = deleted ? null : () => {
+  // Edit appears once the file is read and has text to edit: not while loading (it could vanish a
+  // moment later), not for a deleted or binary file. A diff that failed still offers the file itself,
+  // unless the agent or the service behind it is gone.
+  const editable = (state.phase === "error" && state.editable) || (state.phase === "ready" && !state.file.binary && (state.file.work_text !== null || state.file.too_large));
+  const onEdit = !editable ? null : () => {
     if (intents.editFile !== undefined) intents.editFile(agentId, path);
     else intents.openDocument({ kind: "workspace", agent_id: agentId }, path);
   };

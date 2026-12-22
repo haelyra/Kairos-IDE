@@ -1,0 +1,69 @@
+/* KAI-094: Remote access (RemotePanel.tsx) and Pair a device (PairModal.tsx). Layout only: the
+   switch, buttons, select, inputs, dialog and dots are ui/ components. */
+.remote-sheet { position: absolute; inset: 0; z-index: var(--z-sheet); display: flex; background: var(--color-bg); }
+.remote-header { border-bottom: 1px solid var(--color-border); }
+/* Like Settings, which links here from Devices, the page is one 720 px column centered in the window,
+   with the back chevron over its text (the 8 px is the padding inside the back button). */
+.remote-page { --remote-inset: max(var(--space-4), calc((100% - 720px) / 2 + var(--space-5))); --page-header-inset: calc(var(--remote-inset) - var(--space-2)); }
+.remote-panel { flex: 1; min-height: 0; padding: var(--space-3) var(--remote-inset); overflow-y: auto; }
+.remote-section { margin: 0 0 var(--space-5); }
+.remote-section h3 { margin: 0 0 var(--space-1-5); font-size: var(--text-sm); color: var(--color-text-muted); font-weight: var(--weight-semibold); }
+.remote-switch-row { display: flex; gap: var(--space-2-5); align-items: center; }
+.remote-live { display: flex; align-items: center; gap: var(--space-1-5); margin: var(--space-1-5) 0 0; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.remote-live a { color: inherit; }
+.remote-error { margin-top: var(--space-1-5); color: var(--color-danger); }
+
+/* The setup checklist: a row per failed or running check, the failed row's fix at the end. */
+.remote-checklist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.remote-check { display: grid; grid-template-columns: var(--space-5) 1fr auto; gap: var(--space-2); align-items: center; padding: var(--space-1-5) var(--space-2-5); border-top: 1px solid var(--color-border); min-height: var(--control-lg); }
+.remote-check:first-child { border-top: none; }
+.remote-check > :first-child { justify-self: center; }
+.remote-check .fix { display: inline-flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+.remote-check .fix code { font-family: var(--font-mono); font-size: var(--text-xs); background: var(--color-sunken); padding: var(--space-0-5) var(--space-1); border-radius: var(--radius-sm); }
+/* The line and Check again share a baseline. When the line needs the width, the button moves under it,
+   flush with the line's left edge; beside the line, the gap leaves room for its pulled-back padding. */
+.remote-checked { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); margin-top: var(--space-1); }
+
+/* The once-only certificate notice: the user has to answer it, so it carries the warning color. */
+.remote-ct-notice { border: 1px solid var(--color-warning); border-radius: var(--radius-md); padding: var(--space-2-5) var(--space-3); background: var(--color-warning-soft); }
+.remote-ct-notice p { margin: 0 0 var(--space-2); }
+.remote-notice-actions { display: flex; gap: var(--space-2); }
+
+/* Paired devices. */
+.remote-devices { border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.remote-device-row { display: flex; justify-content: space-between; gap: var(--space-2-5); align-items: center; padding: var(--space-2) var(--space-2-5); border-top: 1px solid var(--color-border); }
+.remote-device-row:first-child { border-top: none; }
+.remote-device-row .label { font-weight: var(--weight-semibold); }
+.remote-device-row .meta { color: var(--color-text-muted); font-size: var(--text-sm); }
+.remote-device-actions, .remote-device-footer { display: flex; gap: var(--space-2); align-items: center; }
+/* The role and Revoke keep their size; on a narrow panel they move under the device's name. */
+.remote-device-row { flex-wrap: wrap; }
+.remote-device-actions { flex: none; margin-left: auto; }
+.remote-confirm { flex: 1 0 100%; margin-top: var(--space-2); }
+.remote-page:focus { outline: none; }
+.remote-device-footer { margin-top: var(--space-2-5); }
+.remote-empty { padding: var(--space-2-5); color: var(--color-text-muted); }
+
+/* Advanced. */
+.remote-adv-field { display: flex; gap: var(--space-2); align-items: flex-end; margin: var(--space-3) 0 0; }
+.remote-adv-field .remote-port { width: 12ch; }
+
+/* Pair a device. */
+.remote-choice-group { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1-5); }
+.remote-choice-label { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.remote-choice-hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
+.remote-project-list { display: flex; flex-direction: column; gap: var(--space-1-5); margin: var(--space-1) 0 0; }
+.remote-qr-wrap { display: flex; gap: var(--space-4); align-items: center; margin: 0 0 var(--space-2-5); }
+.remote-qr { width: 180px; height: 180px; border-radius: var(--radius-sm); flex: none; }
+.remote-code { font-family: var(--font-mono); font-size: var(--text-2xl); font-weight: var(--weight-semibold); line-height: var(--leading-tight); }
+.remote-countdown { font-family: var(--font-mono); font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--color-text-muted); margin-top: var(--space-1); }
+.remote-waiting { margin-top: var(--space-2); }
+.remote-safari { margin-top: var(--space-2-5); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.remote-url-row { display: flex; gap: var(--space-1-5); align-items: center; margin: var(--space-1) 0; }
+.remote-url-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--color-sunken); padding: var(--space-0-5) var(--space-1-5); border-radius: var(--radius-sm); }
+.remote-result { text-align: center; padding: var(--space-4) 0 var(--space-1-5); }
+.remote-result .big { font-size: var(--text-md); font-weight: var(--weight-semibold); margin-bottom: var(--space-1); }
+.remote-result.expired .big { color: var(--color-warning); }
+
+/* The pill shows only while remote access starts or needs attention; with no pill, its rail footer
+   (queue/QueueRail.tsx) would be an empty bordered strip. */

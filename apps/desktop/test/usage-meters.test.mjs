@@ -10,9 +10,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   FAILED_READ_NOTE, USAGE_LIMITS_MIN_GAP_MS, UsageLimitsFeed, barWindows, displayProviders, projectProviders, visibleProviders, durationText, movesUsage, nextReset, parseUsageLimits, providerTitle, usageDetails, usageTone,
 } from "../dist/renderer/usage-limits/model.js";
-import { DETAILS_WIDTH, UsageDetails, UsageMeters, detailsPosition, fittingMode } from "../dist/renderer/usage-limits/UsageMeters.js";
+import { UsageDetails, UsageMeters, fittingMode } from "../dist/renderer/usage-limits/UsageMeters.js";
 import { StatusBar } from "../dist/renderer/shell/StatusBar.js";
 import { settle } from "./workbench-fakes.mjs";
+
+// These tests read the meters' markup at any usage, so every meter shows (Settings › Appearance ›
+// Always show usage meters). The near-limit default has its own test at the end.
+const { viewPrefs } = await import("../dist/renderer/shell/view-prefs.js");
+viewPrefs.update({ allUsage: true });
 
 const NOW = Date.parse("2026-12-08T01:40:00.000Z");
 const BODY = {
@@ -50,7 +55,7 @@ test("a body parses into ordered windows; malformed rows and windows drop", () =
   assert.equal(rows[0].windows[0].resetsAt, Date.parse("2026-12-08T04:20:00.000Z"));
   assert.equal(rows[2].stale, true);
   assert.deepEqual(parseUsageLimits(null), []);
-  assert.deepEqual(["ok", "warn", "full"], [usageTone(69.9), usageTone(70), usageTone(90)]);
+  assert.deepEqual(["ok", "warn", "warn", "full"], [usageTone(69.9), usageTone(70), usageTone(99), usageTone(100)]);
   assert.ok(movesUsage("session.state_changed") && movesUsage("runtime.ended") && movesUsage("attention.raised") && movesUsage("agent.report"));
   assert.ok(!movesUsage("task.updated") && !movesUsage("project.created"));
 });
@@ -209,8 +214,8 @@ test("KAI-203: the details say how long until each window resets, and when", () 
   const [claude, codex, kimi] = displayProviders({ providers: parseUsageLimits(BODY), unsupported: false, readAt: NOW, clock: NOW, failed: false });
   const c = usageDetails(claude, NOW);
   assert.deepEqual(c.rows.map((r) => [r.name, r.usedPercent]), [["5-hour", 29], ["Weekly", 18]]);
-  assert.match(c.rows[0].reset, /^Resets in 2h 40m · \d/, "the 5-hour window resets at 04:20, 2h 40m after 01:40");
-  assert.match(c.rows[1].reset, /^Resets in 6d 15h · \w{3} /, "a reset a day or more away names its weekday");
+  assert.match(c.rows[0].reset, /^Resets in 2h 40m \(\d/, "the 5-hour window resets at 04:20, 2h 40m after 01:40");
+  assert.match(c.rows[1].reset, /^Resets in 6d 15h \(\w{3} /, "a reset a day or more away names its weekday");
   assert.equal(c.asOf, null);
   assert.match(usageDetails(codex, NOW).asOf, /^As of /, "an hours-old reading says when it was taken");
   assert.deepEqual(usageDetails(kimi, NOW), { rows: [], asOf: null, note: "Kimi sign-in expired; it renews when Kimi Code runs" });
@@ -218,15 +223,8 @@ test("KAI-203: the details say how long until each window resets, and when", () 
   const [reset] = displayProviders({ providers: parseUsageLimits(BODY), unsupported: false, readAt: NOW, clock: later, failed: false });
   assert.match(usageDetails(reset, later).rows[0].reset, /^Reset at .+ · was 29%, no new reading yet$/);
   const html = renderToStaticMarkup(createElement(UsageDetails, { p: claude, now: NOW }));
-  assert.match(html, /usage-details-name">Claude usage limits<.*usage-details-window">5-hour<.*usage-bar-fill tone-ok" style="width:29%".*>29% used<.*usage-details-reset">Resets in 2h 40m/s);
+  assert.match(html, /usage-details-name">Claude usage limits<.*usage-details-window">5-hour<.*usage-bar-fill tone-ok" style="width:29%".*>29% used<.*usage-details-reset">Resets\u00a0in\u00a02h\u00a040m \(/s, "each part keeps its words on one line; the line wraps only before the clock time");
   assert.match(renderToStaticMarkup(createElement(UsageDetails, { p: kimi, now: NOW })), /No reading yet<\/div><div class="usage-details-note">Kimi sign-in expired/);
-});
-
-test("KAI-203: the card rises from above its provider and stays inside the window", () => {
-  const viewport = { width: 1440, height: 900 };
-  assert.deepEqual(detailsPosition({ left: 600, right: 700, top: 876 }, viewport), { left: 650 - DETAILS_WIDTH / 2, bottom: 30 });
-  assert.equal(detailsPosition({ left: 0, right: 40, top: 876 }, viewport).left, 8);
-  assert.equal(detailsPosition({ left: 1400, right: 1440, top: 876 }, viewport).left, 1440 - DETAILS_WIDTH - 8);
 });
 
 test("the status bar puts the meters between the coordinator line and the mode; with none, a spacer", () => {
@@ -260,9 +258,9 @@ test("with a reading, every enabled provider shows its windows; stale and empty 
   assert.match(html, /aria-label="Usage limits"/);
   const shown = html.slice(0, html.indexOf('class="usage-measure"'));
   assert.match(shown, /usage-provider-name">Claude<.*usage-window-label">5h<.*usage-bar-fill tone-ok" style="width:29%".*>29%</s);
-  assert.doesNotMatch(shown.slice(0, shown.indexOf('data-provider="codex"')), /usage-window-label">Wk</, "KAI-203: Claude's bar shows only its 5-hour session");
+  assert.doesNotMatch(shown.slice(0, shown.indexOf('data-provider="codex"')), /usage-window-label">week</, "KAI-203: Claude's bar shows only its 5-hour session");
   assert.match(shown, /data-provider="claude" title="[^"]*Weekly: 18% used/, "its weekly window stays in the hover text");
-  assert.match(shown, /usage-provider-name">Codex<.*usage-window-label">Wk<.*usage-bar-fill tone-full" style="width:92.4%".*usage-pct tone-full">92%</s);
+  assert.match(shown, /usage-provider-name">Codex<.*usage-window-label">week<.*usage-bar-fill tone-warn" style="width:92.4%".*usage-pct tone-warn">92%</s);
   assert.match(shown, /class="usage-provider stale"[^>]*><span class="usage-provider-name">Kimi<\/span><span class="usage-empty">—/);
   assert.equal((shown.match(/<button type="button" class="usage-provider[^"]*"[^>]*aria-haspopup="dialog" aria-expanded="false"/g) ?? []).length, 3, "KAI-203: each shown provider opens its details");
   const measure = html.slice(html.indexOf('class="usage-measure"'));
@@ -304,6 +302,11 @@ test("KAI-203: the bar shows only the 5-hour session when there is one, else eve
   assert.deepEqual(barWindows([w("five_hour"), w("weekly")]), [w("five_hour")]);
   assert.deepEqual(barWindows([w("five_hour"), w("monthly")]), [w("five_hour")], "Kimi: its monthly window is in the card");
   assert.deepEqual(barWindows([w("weekly")]), [w("weekly")], "without a session reading, what there is");
+  const at = (window, usedPercent) => ({ window, usedPercent, unknown: false });
+  assert.deepEqual(barWindows([at("five_hour", 29), at("weekly", 74)]), [at("weekly", 74)], "the meter that put the provider on the bar");
+  assert.deepEqual(barWindows([at("five_hour", 80), at("weekly", 74)]), [at("five_hour", 80)]);
+  assert.deepEqual(barWindows([at("five_hour", 75), at("weekly", 100)]), [at("weekly", 100)], "a full week is never hidden behind an amber session");
+  assert.deepEqual(barWindows([at("five_hour", 29), at("weekly", 40)]), [at("five_hour", 29)]);
 });
 
 test("KAI-203: Kimi's card keeps the monthly window and dates its reset; Antigravity's says which models", () => {
@@ -314,7 +317,7 @@ test("KAI-203: Kimi's card keeps the monthly window and dates its reset; Antigra
   const rows = usageDetails(kimi, NOW).rows;
   assert.deepEqual(rows.map((r) => [r.name, r.usedPercent]), [["5-hour", 0], ["Monthly", 37.6]]);
   const day = new Date("2026-12-25T12:00:00.000Z").toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  assert.ok(rows[1].reset.startsWith(`Resets in 17d 10h · ${day} `), rows[1].reset);
+  assert.ok(rows[1].reset.startsWith(`Resets in 17d 10h (${day} `), rows[1].reset);
   assert.equal(agy.label, "Antigravity");
   assert.match(providerTitle(agy, NOW), /^Antigravity usage limits \(Gemini models\)\n5-hour: 12% used\nWeekly: 6% used$/);
   assert.match(renderToStaticMarkup(createElement(UsageDetails, { p: agy, now: NOW })), /usage-details-scope">Gemini models<.*>5-hour<.*>Weekly</s);
@@ -352,4 +355,12 @@ test("KAI-203: a monthly reset past the longest timer never turns the window unk
   await timers.fire();
   assert.equal(displayProviders(feed.getSnapshot())[0].windows[0].unknown, true);
   stop();
+});
+
+test("only a provider near a limit is worth a meter; every one shows when Settings asks", async () => {
+  const { nearLimit } = await import("../dist/renderer/usage-limits/model.js");
+  const p = (provider, ...pcts) => ({ provider, windows: pcts.map((usedPercent) => ({ usedPercent, unknown: false })) });
+  const providers = [p("claude", 29, 40), p("kimi", 93), p("codex", 15, 71), { provider: "copilot", windows: [{ usedPercent: 99, unknown: true }] }];
+  assert.deepEqual(nearLimit(providers).map((x) => x.provider), ["kimi", "codex"], "70 % or more of a known window");
+  assert.deepEqual(nearLimit([p("claude", 69.9)]), []);
 });

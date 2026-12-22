@@ -1,7 +1,7 @@
 // KAI-158: how the phone's prompt line types a message into any provider's agent (agent-message.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHOICE_DIALOG_REFUSAL, DIALOG_REFUSAL, planMessage } from "../dist/renderer/agent-message.js";
+import { CHOICE_DIALOG_REFUSAL, DIALOG_REFUSAL, NOT_CONNECTED, planMessage, sendThroughTerminal } from "../dist/renderer/agent-message.js";
 
 const PROMPT = ["● Done.", "", "────────────", "❯ ", "────────────"];
 const plan = (text, o = {}) => planMessage({ text, provider: "claude", screen: PROMPT, bracketedPaste: true, gap: 120, ...o });
@@ -54,6 +54,15 @@ test("an option's number picks that option alone", () => {
   assert.deepEqual(plan("1", { provider: "copilot", screen: COPILOT_DIALOG }).writes.map((w) => w.text), ["\r"]);
   // Without a dialog a number is a message like any other.
   assert.deepEqual(plan("3").writes.map((w) => w.text), [paste("3"), "\r"]);
+});
+
+test("the Chat view's send reports success as null, so the composer clears, and a missing terminal as a refusal", () => {
+  const sent = [];
+  const handle = { sendMessage: (text, provider) => { sent.push([text, provider]); return null; } };
+  assert.equal(sendThroughTerminal(handle, "Check the release build too.", "codex"), null);
+  assert.deepEqual(sent, [["Check the release build too.", "codex"]]);
+  assert.equal(sendThroughTerminal({ sendMessage: () => DIALOG_REFUSAL }, "go", "claude"), DIALOG_REFUSAL);
+  assert.equal(sendThroughTerminal(null, "go", "claude"), NOT_CONNECTED);
 });
 
 const CLAUDE_RESUME = [

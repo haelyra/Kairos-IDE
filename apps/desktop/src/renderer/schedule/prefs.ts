@@ -3,6 +3,7 @@
 // localStorage like shell/view-prefs.ts: a lost or malformed value reads as the defaults, and
 // a storage error never throws (the choice then lasts for this run only).
 import { DEFAULT_RANGE_HOURS, isScheduleRange, isTimeZone, type ScheduleRangeHours } from "@kairos/domain/schedule";
+import { browserStorage, readStored, writeStored } from "../storage.js";
 
 /** `zone` "" means this Mac's zone. */
 export type SchedulePrefs = { rangeHours: ScheduleRangeHours; allProjects: boolean; zone: string };
@@ -27,16 +28,10 @@ export function parseSchedulePrefs(raw: string | null): SchedulePrefs {
   }
 }
 
-type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
-
-function browserStorage(): Storage | null {
-  try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
+export function readSchedulePrefs(storage: Pick<Storage, "getItem"> | null = browserStorage()): SchedulePrefs {
+  return parseSchedulePrefs(readStored(SCHEDULE_PREFS_KEY, storage));
 }
 
-export function readSchedulePrefs(storage: Storage | null = browserStorage()): SchedulePrefs {
-  try { return parseSchedulePrefs(storage?.getItem(SCHEDULE_PREFS_KEY) ?? null); } catch { return DEFAULT_SCHEDULE_PREFS; }
-}
-
-export function saveSchedulePrefs(prefs: SchedulePrefs, storage: Storage | null = browserStorage()): void {
-  try { storage?.setItem(SCHEDULE_PREFS_KEY, JSON.stringify(prefs)); } catch { /* Kept for this run only. */ }
+export function saveSchedulePrefs(prefs: SchedulePrefs, storage: Pick<Storage, "setItem"> | null = browserStorage()): void {
+  writeStored(SCHEDULE_PREFS_KEY, JSON.stringify(prefs), storage);
 }
