@@ -80,7 +80,7 @@ test("Windows: name.exe, then npm's name.cmd, never the sh shim; Path and APPDAT
   const home = mkdtempSync(join(tmpdir(), "kres-win-"));
   try {
     const env = { USERPROFILE: home, Path: join(home, "p"), AppData: join(home, "roaming") };
-    const find = (name) => resolveBinary(name, env, noShell, [], "win32");
+    const find = (name) => resolveBinary(name, env, noShell, [], "win32", () => null);
     tool(join(home, "p"), "codex");
     assert.equal(find("codex"), null, "the file without an extension is for sh");
     const onPath = tool(join(home, "p"), "codex.cmd");

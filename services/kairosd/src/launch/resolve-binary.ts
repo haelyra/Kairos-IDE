@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { THIS_HOST } from "@kairos/domain/host";
+import { readWindowsEnvironment, windowsPath, type WindowsEnvironment } from "./windows-path.js";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 
@@ -31,7 +32,7 @@ function fileNames(name: string, platform: NodeJS.Platform): string[] {
 }
 
 /** Folders searched before PATH, in order, for one program name. */
-export function candidateDirs(name: string, env: Record<string, string | undefined>, systemDirs: readonly string[] = SYSTEM_DIRS, platform: NodeJS.Platform = process.platform): string[] {
+export function candidateDirs(name: string, env: Record<string, string | undefined>, systemDirs: readonly string[] = SYSTEM_DIRS, platform: NodeJS.Platform = process.platform, readWindows: () => WindowsEnvironment | null = readWindowsEnvironment): string[] {
   const home = variable(env, "HOME", platform) || (platform === "win32" ? variable(env, "USERPROFILE", platform) : "");
   const npm = platform === "win32" ? variable(env, "APPDATA", platform) : "";
   const dirs = [
@@ -41,7 +42,7 @@ export function candidateDirs(name: string, env: Record<string, string | undefin
     ...systemDirs,
     ...(home === "" ? [] : [join(home, ".npm-global", "bin"), join(home, ".bun", "bin"), join(home, ".volta", "bin"), join(home, ".cargo", "bin")]),
     ...(npm === "" ? [] : [join(npm, "npm")]),
-    ...variable(env, "PATH", platform).split(delimiter).filter((dir) => isAbsolute(dir)),
+    ...(platform === "win32" ? windowsPath(env, readWindows()) : variable(env, "PATH", platform)).split(delimiter).filter((dir) => isAbsolute(dir)),
   ];
   return [...new Set(dirs)];
 }
@@ -109,9 +110,9 @@ export function loginPathLookup(name: string, env: Record<string, string | undef
 }
 
 /** The absolute executable for a program name, or null when it is not installed. */
-export function resolveBinary(name: string, env: Record<string, string | undefined>, shell: ShellLookup = loginShellLookup(env), systemDirs: readonly string[] = SYSTEM_DIRS, platform: NodeJS.Platform = process.platform): string | null {
+export function resolveBinary(name: string, env: Record<string, string | undefined>, shell: ShellLookup = loginShellLookup(env), systemDirs: readonly string[] = SYSTEM_DIRS, platform: NodeJS.Platform = process.platform, readWindows?: () => WindowsEnvironment | null): string | null {
   if (!NAME.test(name)) return null;
-  for (const dir of candidateDirs(name, env, systemDirs, platform)) {
+  for (const dir of candidateDirs(name, env, systemDirs, platform, readWindows)) {
     for (const file of fileNames(name, platform)) {
       const path = join(dir, file);
       if (executable(path)) return path;
