@@ -75,6 +75,31 @@ test("step 1 (Project): Focus Queue's questions, Required outlines, and Continue
   assert.equal(nameOrPrefixInUse(draft, [{ name: "Other", task_prefix: null }, { name: "Kairos", task_prefix: "KAI" }]), false);
 });
 
+test("project paths accept POSIX, drive and UNC paths in the wizard and GitHub check", () => {
+  const available = { full_name: "me/garden", url: "https://github.com/me/garden", is_available: true };
+  for (const [path, folder] of [["/", "/garden"], ["/Users/me/", "/Users/me/garden"], ["C:\\", "C:\\garden"], ["C:\\Users\\me\\", "C:\\Users\\me\\garden"], ["C:/Users/me/", "C:/Users/me/garden"], ["\\\\server\\share\\", "\\\\server\\share\\garden"]]) {
+    const draft = ready({ folder_path: path });
+    const html = render({ draft });
+    assert.equal(enabled(html), true, path);
+    assert.doesNotMatch(html, /pw-required missing/, path);
+    const create = withRepositoryName(withCreateRepository(draft, true), "garden");
+    const input = githubCheckInput("folder", create, 0);
+    assert.equal(input.directory, path);
+    assert.equal(canContinue("folder", create, checked(input, available), input), true, path);
+    assert.equal(workingFolder(create), folder, path);
+  }
+  for (const path of ["", "garden", "C:garden", "\\garden", "./garden"]) {
+    const draft = ready({ folder_path: path });
+    const html = render({ draft });
+    assert.equal(enabled(html), false, path);
+    assert.match(html, /pw-required missing/, path);
+    assert.equal(githubCheckInput("folder", withCreateRepository(draft, true), 0), null, path);
+  }
+  const docs = render({ step: "documentation", draft: ready({ documents: ["C:\\docs\\plan.md", "\\\\server\\share\\notes.txt"] }) });
+  assert.ok(docs.includes("<span>plan.md</span><small class=\"muted\">C:\\docs</small>"));
+  assert.ok(docs.includes("<span>notes.txt</span><small class=\"muted\">\\\\server\\share</small>"));
+});
+
 test("step 2 (Repository): an optional valid URL, or a private repository GitHub has confirmed for this exact input", () => {
   const draft = ready();
   const none = githubCheckInput("repository", draft, 0);

@@ -245,7 +245,7 @@ export class ProjectSetupService {
     await ProjectSetupService.validateFolder(draft.folder_path);
     const name = draft.new_folder_name;
     const control = [...name].some((c) => { const code = c.codePointAt(0)!; return code < 0x20 || (code >= 0x7f && code <= 0x9f); });
-    if (name === "" || name !== name.trim() || name === "." || name === ".." || name.includes("/") || name.includes(":") || control) {
+    if (name === "" || name !== name.trim() || name === "." || name === ".." || name.includes("/") || (process.platform === "win32" && name.includes("\\")) || name.includes(":") || control) {
       fail(SETUP_TEXT.folderName);
     }
     const target = workingFolder(draft, this.#o.support);

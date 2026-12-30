@@ -6,6 +6,7 @@
 // on Review, from Focus Queue's project settings row: Development process (on) and Planning guidelines.
 // The sheet keeps `.fq-sheet`, so the walkthrough's project step can follow it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isAbsolutePath } from "@kairos/domain/paths";
 import type { KairosBridge } from "../bridge.js";
 import { useListState } from "../hooks.js";
 import type { ListModel } from "../load.js";
@@ -49,8 +50,12 @@ function Toggle(props: { checked: boolean; onChange: (next: boolean) => void; di
   );
 }
 
-const lastComponent = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) ?? "";
-const parentOf = (path: string) => path.slice(0, Math.max(1, path.lastIndexOf("/")));
+const windowsPath = (path: string) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path);
+const lastComponent = (path: string) => windowsPath(path) ? path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "" : path.replace(/\/+$/, "").split("/").at(-1) ?? "";
+const parentOf = (path: string) => {
+  const index = windowsPath(path) ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) : path.lastIndexOf("/");
+  return path.slice(0, Math.max(windowsPath(path) && index === 2 ? 3 : 1, index));
+};
 
 async function copyText(text: string): Promise<void> {
   try { await navigator.clipboard.writeText(text); return; } catch { /* the webview may refuse; fall back */ }
@@ -227,7 +232,7 @@ export function ProjectWizard(props: ProjectWizardProps) {
       <Toggle checked={creating} onChange={(on) => setDraft((d) => withCreateRepository(d, on))}>Create new GitHub repository (private)</Toggle>
       {creating ? null : <Toggle checked={newFolder} onChange={(on) => update({ folder_mode: on ? "new" : "existing" })}>Create new folder</Toggle>}
       <div className="pw-row">
-        <Required missing={!draft.folder_path.startsWith("/")}>
+        <Required missing={!isAbsolutePath(draft.folder_path)}>
           <input className="mono" value={draft.folder_path} onChange={(e) => update({ folder_path: e.target.value })} spellCheck={false}
             placeholder={newFolder ? "Parent folder for the new project" : "Existing project folder"}
             aria-label={newFolder ? "Parent folder for the new project" : "Existing project folder"} />
