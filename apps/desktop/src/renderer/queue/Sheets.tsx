@@ -23,6 +23,7 @@ import { useFreshModels } from "../model-catalog.js"; // KAI-242
 import { placementQueueFor } from "./placement-queue.js";
 import { WorkspaceField, useWorkspaceChoice, workspaceNote, type WorkspaceChoice } from "./workspace-choice.js";
 import { createTaskJob, launchAgentJob, launchTaskJob, orchestratorPlan, scheduleTaskJob, type NewTaskRequest } from "./placements.js";
+import { isAbsolutePath } from "@kairos/domain/project-rules";
 import { ProjectWizard } from "./ProjectWizard.js";
 import { activityEnabled, loadCoreSettings, permissionSetting } from "../api/core-agents.js";
 import { KairosSandboxLaunchStatus } from "../settings/kairos-sandboxing.js";
@@ -740,7 +741,7 @@ function RepositorySheet(props: { bridge: KairosBridge; model: ListModel; onClos
     if (name.trim() === "") { setMessage("Give the project a name."); return; }
     // KAI-099: like Focus Queue, a project needs only a name; the repository is optional.
     const optional = props.existing === undefined && path.trim() === "";
-    if (!optional && !path.trim().startsWith("/")) { setMessage("Enter the repository's absolute path, such as /Users/you/code/app."); return; }
+    if (!optional && !isAbsolutePath(path.trim())) { setMessage("Enter the repository's absolute path, such as /Users/you/code/app."); return; }
     if (!optional && ref.trim() === "") { setMessage("Enter the integration ref, such as refs/heads/main."); return; }
     locked.current = true; setMessage(null);
     try {

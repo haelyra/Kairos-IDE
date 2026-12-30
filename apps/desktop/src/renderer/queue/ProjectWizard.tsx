@@ -11,7 +11,7 @@ import { useListState } from "../hooks.js";
 import type { ListModel } from "../load.js";
 import {
   canContinue, checkGitHub, checkMessage, checksRepository, choosePath, discoverFolder, documentationSummary, documentCandidates,
-  githubCheckInput, githubRepositoryName, githubSignInCommand, GITHUB_IDLE, hasValidTaskPrefix, nameOrPrefixInUse, newProjectDraft,
+  githubCheckInput, githubRepositoryName, githubSignInCommand, GITHUB_IDLE, hasValidTaskPrefix, isAbsolutePath, nameOrPrefixInUse, newProjectDraft,
   normalizedRemote, PREFIX_IN_USE, resetDiscovery, reviewRows, sameInput, setUpProjectFromDraft, STEP_TITLES,
   stepNumber, validateDraft, withCreateRepository, withProjectName, withRepositoryName, wizardSteps, workingFolder,
   type Discovery, type GitHubState, type ProjectDraft, type WizardStep,
@@ -49,8 +49,15 @@ function Toggle(props: { checked: boolean; onChange: (next: boolean) => void; di
   );
 }
 
-const lastComponent = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) ?? "";
-const parentOf = (path: string) => path.slice(0, Math.max(1, path.lastIndexOf("/")));
+const lastComponent = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "";
+const parentOf = (path: string) => {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (cut < 0) return "";
+  if (cut === 0) return trimmed.slice(0, 1);
+  if (cut === 2 && /^[A-Za-z]:/.test(trimmed)) return trimmed.slice(0, 3);
+  return trimmed.slice(0, cut);
+};
 
 async function copyText(text: string): Promise<void> {
   try { await navigator.clipboard.writeText(text); return; } catch { /* the webview may refuse; fall back */ }
@@ -227,7 +234,7 @@ export function ProjectWizard(props: ProjectWizardProps) {
       <Toggle checked={creating} onChange={(on) => setDraft((d) => withCreateRepository(d, on))}>Create new GitHub repository (private)</Toggle>
       {creating ? null : <Toggle checked={newFolder} onChange={(on) => update({ folder_mode: on ? "new" : "existing" })}>Create new folder</Toggle>}
       <div className="pw-row">
-        <Required missing={!draft.folder_path.startsWith("/")}>
+        <Required missing={!isAbsolutePath(draft.folder_path)}>
           <input className="mono" value={draft.folder_path} onChange={(e) => update({ folder_path: e.target.value })} spellCheck={false}
             placeholder={newFolder ? "Parent folder for the new project" : "Existing project folder"}
             aria-label={newFolder ? "Parent folder for the new project" : "Existing project folder"} />

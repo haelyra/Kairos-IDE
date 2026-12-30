@@ -265,3 +265,38 @@ test("project.validate gates step 1 and Review with Focus Queue's message", asyn
   assert.equal(await validateDraft(bridge, ready(), "all"), null);
   assert.deepEqual(bridge.callsOf("project.validate").map((c) => c.body.scope), ["folder", "all"]);
 });
+
+test("Windows absolute paths pass step 1, GitHub check input, workingFolder, and document splitting", () => {
+  for (const folder of ["C:\\Users\\me\\garden", "C:/Users/me/garden", "\\\\server\\share\\garden"]) {
+    const draft = ready({ folder_path: folder });
+    assert.equal(canContinue("folder", draft, GITHUB_IDLE, null), true, folder);
+  }
+  for (const bad of ["garden", "C:garden", ""]) {
+    const draft = ready({ folder_path: bad });
+    assert.equal(canContinue("folder", draft, GITHUB_IDLE, null), false, bad);
+  }
+
+  const winDraft = ready({ folder_path: "C:\\Users\\me\\garden" });
+  const html = render({ draft: winDraft });
+  assert.doesNotMatch(html, /pw-required missing/);
+  assert.equal(enabled(html), true);
+
+  const checkDraft = withCreateRepository(ready({ folder_path: "C:\\Users\\me" }), true);
+  assert.deepEqual(githubCheckInput("folder", checkDraft, 0), {
+    directory: "C:\\Users\\me",
+    repository: "garden",
+    create: true,
+    refresh: 0,
+  });
+
+  assert.equal(workingFolder({ ...winDraft, folder_mode: "new", folder_path: "C:\\Users\\me", new_folder_name: "garden" }), "C:\\Users\\me\\garden");
+  assert.equal(workingFolder({ ...winDraft, folder_mode: "new", folder_path: "C:\\Users\\me\\", new_folder_name: "garden" }), "C:\\Users\\me\\garden");
+  assert.equal(workingFolder({ ...winDraft, folder_mode: "new", folder_path: "C:/Users/me/", new_folder_name: "garden" }), "C:/Users/me/garden");
+
+  const docs = render({
+    step: "documentation",
+    draft: { ...winDraft, documents: ["C:\\Users\\me\\garden\\docs\\PRD.md"] },
+  });
+  assert.ok(docs.includes("<span>PRD.md</span>"), "document filename");
+  assert.ok(docs.includes('<small class="muted">C:\\Users\\me\\garden\\docs</small>'), "document parent folder");
+});
