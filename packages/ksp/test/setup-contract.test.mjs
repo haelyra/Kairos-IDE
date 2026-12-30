@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ksp } from "@kairos/ksp";
+import { kspBrowserRegistry } from "@kairos/ksp/browser/schemas";
 
 const registry = new ksp.KspRegistry();
 const fixtures = ksp.loadFixtures();
@@ -17,6 +18,27 @@ function violation(type, direction, body, pointer, keyword) {
   assert.ok(error, `${type} ${direction} must refuse the body`);
   assert.deepEqual([error.pointer, error.keyword], [pointer, keyword]);
 }
+
+test("project path contracts agree for POSIX, Windows drive and UNC paths", () => {
+  const draft = { project_id: uuid, name: "Garden", task_prefix: "GDN", folder_mode: "existing", folder_path: "/repo", purpose: "Garden" };
+  const cases = (path) => [
+    ["project.discover", "request", { path }],
+    ["project.discover", "response", { repository_path: path, remotes: [], documents: [path] }],
+    ["project.github_check", "request", { directory: path, repository: "garden", create: true }],
+    ["project.choose_path", "response", { paths: [path] }],
+    ["project.setup", "response", { ...sample("project.setup", "response"), project_dir: path }],
+    ["project.validate", "request", { draft: { ...draft, documents: [path] }, scope: "all" }],
+    ["project.add_repository", "request", { command_id: uuid, project_id: uuid, path }],
+  ];
+  for (const local of [registry, kspBrowserRegistry()]) {
+    for (const path of ["/", "/Users/me/repo", "C:\\repo", "C:/repo", "\\\\server\\share\\repo"]) {
+      for (const [type, direction, body] of cases(path)) assert.equal(local.validateBody(type, direction, body), null, `${type} ${direction}: ${path}`);
+    }
+    for (const path of ["", "repo", "C:repo", "\\repo", "./repo", `/${"x".repeat(4096)}`]) {
+      for (const [type, direction, body] of cases(path)) assert.ok(local.validateBody(type, direction, body), `${type} ${direction}: ${path}`);
+    }
+  }
+});
 
 test("setup uses existing authenticated Mutation rows and common receipt/command constraints", () => {
   for (const type of writes) {

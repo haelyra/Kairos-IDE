@@ -3,6 +3,7 @@
 // ProjectCreationWizard.swift and ProjectSetupDraft, so tests can gate each step without a DOM.
 // The naming rules come from @kairos/domain/project-rules, which kairosd uses too.
 import { githubRepositoryName, githubSignInCommand, normalizeRemote, TASK_PREFIX_INPUT } from "@kairos/domain/project-rules";
+import { isAbsolutePath } from "@kairos/domain/paths";
 import type { KairosBridge } from "../bridge.js";
 import { asCommandError } from "../commands.js";
 import { uuidv7 } from "../uuid.js";
@@ -86,14 +87,17 @@ export function withProjectName(draft: ProjectDraft, name: string): ProjectDraft
 /** The folder the project works in (Focus Queue's `workingFolder`; the managed folder is kairosd's). */
 export function workingFolder(draft: ProjectDraft): string {
   if (draft.folder_mode === "existing" || draft.folder_path === "") return draft.folder_path;
-  return `${draft.folder_path.replace(/\/+$/, "")}/${draft.new_folder_name}`;
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(draft.folder_path);
+  const separator = windows && draft.folder_path.includes("\\") ? "\\" : "/";
+  const parent = windows ? draft.folder_path.replace(/[\\/]+$/, "") : draft.folder_path.replace(/\/+$/, "");
+  return `${parent}${separator}${draft.new_folder_name}`;
 }
 
 /** What the repository step's GitHub check is for; a change re-runs the check (Focus Queue's `githubCheckInput`). */
 export type GitHubCheckInput = { directory: string; repository: string; create: boolean; refresh: number };
 export function githubCheckInput(step: WizardStep, draft: ProjectDraft, refresh: number): GitHubCheckInput | null {
   if (step === "folder" && draft.create_repository) {
-    return draft.folder_path.startsWith("/") ? { directory: draft.folder_path, repository: draft.repository_name, create: true, refresh } : null;
+    return isAbsolutePath(draft.folder_path) ? { directory: draft.folder_path, repository: draft.repository_name, create: true, refresh } : null;
   }
   if (step !== "repository") return null;
   return { directory: draft.folder_path, repository: draft.create_repository ? draft.repository_name : draft.remote, create: draft.create_repository, refresh };
@@ -109,7 +113,7 @@ export const GITHUB_IDLE: GitHubState = { account: null, check: null, error: nul
 export function canContinue(step: WizardStep, draft: ProjectDraft, github: GitHubState, input: GitHubCheckInput | null): boolean {
   switch (step) {
     case "folder": {
-      const filled = draft.name.trim() !== "" && hasValidTaskPrefix(draft) && draft.folder_path.startsWith("/");
+      const filled = draft.name.trim() !== "" && hasValidTaskPrefix(draft) && isAbsolutePath(draft.folder_path);
       if (draft.create_repository) {
         return filled && draft.folder_mode === "new" && draft.new_folder_name !== ""
           && github.check?.is_available === true && sameInput(github.checked, input);

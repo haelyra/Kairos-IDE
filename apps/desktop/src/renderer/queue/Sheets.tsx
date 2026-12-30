@@ -38,6 +38,7 @@ import { insertIntoLiveField, useClipboardImagePaste } from "../file-drop/paste.
 import { promptDropText } from "../file-drop/text.js";
 import { choiceKey, LaunchDeviceField, launchTarget, rememberDevice, useLaunchDevices, type LaunchTarget } from "./LaunchDevices.js"; // KAI-190; KAI-193 L5 launchTarget; KAI-191 nodes
 import { remoteHost } from "@kairos/domain/host";
+import { isAbsolutePath } from "@kairos/domain/paths";
 
 function Sheet({ sheetRef, ...props }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; sheetRef?: RefObject<HTMLDivElement | null> }) {
   return (
@@ -740,7 +741,7 @@ function RepositorySheet(props: { bridge: KairosBridge; model: ListModel; onClos
     if (name.trim() === "") { setMessage("Give the project a name."); return; }
     // KAI-099: like Focus Queue, a project needs only a name; the repository is optional.
     const optional = props.existing === undefined && path.trim() === "";
-    if (!optional && !path.trim().startsWith("/")) { setMessage("Enter the repository's absolute path, such as /Users/you/code/app."); return; }
+    if (!optional && !isAbsolutePath(path.trim())) { setMessage("Enter the repository's absolute path, such as /Users/you/code/app or C:\\code\\app."); return; }
     if (!optional && ref.trim() === "") { setMessage("Enter the integration ref, such as refs/heads/main."); return; }
     locked.current = true; setMessage(null);
     try {
