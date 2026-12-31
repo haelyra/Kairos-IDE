@@ -11,6 +11,7 @@
 //   no stale dimensions     a visible terminal's grid equals what its box fits,
 //                           and the daemon's PTY has the same size; a hidden
 //                           terminal never resizes the PTY (no 2x1 collapse)
+//   no renderer rebuild     a sudden window shrink keeps a visible terminal's WebGL
 //   no layout loss          every expected panel is open, the saved layout
 //                           names them, and a reload restores the same groups
 //
@@ -39,6 +40,10 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 /** Page-side helpers, installed once per page load. Everything returns JSON. */
 const PAGE_HELPERS = String.raw`
 window.__fp = (() => {
+  // Every WebGL context the page asks for from here on: a terminal that drops its renderer needs a new one.
+  let contexts = 0;
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) { if (type === "webgl2") contexts += 1; return getContext.call(this, type, ...rest); };
   const api = () => window.__kairosDockview;
   const wb = () => window.__kairosWorkbench;
   const demo = () => window.__kairosDemo;
@@ -49,6 +54,7 @@ window.__fp = (() => {
   return {
     ready: () => api() !== undefined && wb() !== undefined && demo() !== undefined,
     frame,
+    contexts: () => contexts,
     webgl2: () => { try { return document.createElement("canvas").getContext("webgl2") !== null; } catch { return false; } },
     panels: () => api().panels.map((p) => ({ id: p.id, kind: p.params?.kind ?? null, group: p.group.id, visible: p.api.isVisible, active: p.api.isActive })),
     groups: () => api().groups.map((g) => ({ id: g.id, panels: g.panels.map((p) => p.id), width: g.api.width, height: g.api.height })),
@@ -252,6 +258,7 @@ export async function runFourPanel({ log = () => {}, outPath = null } = {}) {
         if (term.renderer?.mode === "webgl") failures.push("renderer: hidden terminal still holds WebGL");
         if (session !== null && (session.cols < 10 || session.rows < 3)) failures.push(`terminal: hidden view collapsed the PTY to ${session.cols}x${session.rows}`);
       }
+      if (opts.contexts !== undefined && await fp("contexts()") !== opts.contexts) failures.push("renderer: a terminal that stayed on screen rebuilt WebGL");
       // The saved layout names every open panel.
       await fp("flush()");
       const saved = JSON.stringify(await fp("savedLayout()") ?? "");
@@ -287,8 +294,10 @@ export async function runFourPanel({ log = () => {}, outPath = null } = {}) {
     await check("resize: terminal group narrowed");
     await fp(`sizeGroupOf(${q(P.terminal)}, { height: 260 })`);
     await check("resize: terminal group shortened");
+    // A sudden shrink must move the panels before the terminal at the bottom counts as off screen.
+    const contexts = await fp("contexts()");
     await page("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
-    await check("resize: window 1100x700");
+    await check("resize: window 1100x700", { contexts });
     await page("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await check("resize: window back to 1440x900");
 

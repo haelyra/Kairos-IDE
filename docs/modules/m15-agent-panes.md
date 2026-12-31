@@ -437,6 +437,7 @@ Tests: `apps/desktop/test/terminal-renderer.test.mjs` (hide and show, loss, unsu
 - **No agent restart.** The session keeps its `runtime_epoch` and state, `head_seq` only grows, and the app sends no `session.create`, `session.terminate`, or resume.
 - **No lost draft.** The draft store holds the typed text, and the editor shows it whenever it is on screen.
 - **No stale dimensions.** A visible terminal's grid equals what its box fits, and the PTY has the same size. A hidden or zero-size terminal never resizes the PTY and holds no WebGL context.
+- **No renderer rebuild.** When the window shrinks suddenly, a visible terminal keeps its WebGL context. Only that step checks this.
 - **No layout loss.** Every panel is open and in the saved layout, and a reload restores the same groups.
 
 Limits: the demo daemon runs in the page, so agent identity is checked up to the reload, and the reload checks layout and draft. No preview panel kind exists yet (M19), so the preview is the Prototype template's placeholder, checked for no remount. ci:fast runs the test when the workbench, terminal, editor, or demo files change.
