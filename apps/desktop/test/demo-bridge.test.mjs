@@ -10,6 +10,7 @@ import { createClientBinding } from "@kairos/terminal-state/client-binding";
 import { ControlConnection } from "../dist/renderer/bridge/control.js";
 import { CALLABLE_TYPES } from "../dist/renderer/bridge/create.js";
 import { TerminalViews } from "../dist/renderer/bridge/terminal.js";
+import { newProjectDraft, normalizedRemote, withCreateRepository } from "../dist/renderer/api/projects.js";
 import { ListModel } from "../dist/renderer/load.js";
 import { TerminalStream } from "../dist/renderer/terminal-stream.js";
 import { uuidv7 } from "../dist/renderer/uuid.js";
@@ -226,6 +227,33 @@ test("project.create and project.add_repository reach the list through events", 
   assert.equal(added.revision, 1);
   assert.ok((await call("file.list", { root, path: "" })).entries.length > 0);
   assert.ok((await launch()).session_id);
+});
+
+test("the New project wizard's calls set up a project that the list shows", async (t) => {
+  const { call, model } = await loaded(t);
+  const { paths: [folder] } = await call("project.choose_path", { kind: "folder", prompt: "Choose a working folder" });
+  const found = await call("project.discover", { path: folder });
+  const draft = { project_id: uuidv7(), name: "Atlas", task_prefix: "ATL", folder_mode: "existing", folder_path: folder, repository_path: found.repository_path, purpose: "Try the wizard" };
+  await assert.rejects(call("project.validate", { draft: { ...draft, name: "" }, scope: "folder" }));
+  assert.deepEqual(await call("project.validate", { draft, scope: "all" }), { ok: true });
+  assert.equal((await call("project.github_check", { directory: draft.folder_path, repository: found.suggested_remote.url, create: false })).check.full_name, "demo/atlas");
+  const made = await call("project.setup", { command_id: uuidv7(), draft });
+  await model.selectProject(made.project_id);
+  assert.equal(model.current.projects.find((p) => p.project_id === draft.project_id)?.name, "Atlas");
+});
+
+test("the demo wizard suggests a valid remote for a folder name with spaces", async (t) => {
+  const { call } = demo(t);
+  const found = await call("project.discover", { path: "/Users/demo/My project #2" });
+  assert.equal(normalizedRemote(found.suggested_remote.url), "github.com/demo/my-project-2");
+});
+
+test("creating a GitHub repository in the demo wizard gives the project that repository", async (t) => {
+  const { call } = await loaded(t);
+  const draft = withCreateRepository({ ...newProjectDraft(), name: "Atlas", task_prefix: "ATL", folder_path: "/Users/demo", purpose: "Try the wizard" }, true);
+  const made = await call("project.setup", { command_id: uuidv7(), draft });
+  assert.equal(typeof made.repository_id, "string");
+  assert.ok((await call("file.list", { root: { kind: "repository", project_id: made.project_id }, path: "" })).entries.length > 0);
 });
 
 test("session.create adds an agent that moves from starting to running; session.terminate ends it", async (t) => {

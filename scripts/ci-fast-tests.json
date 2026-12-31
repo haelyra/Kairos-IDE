@@ -294,6 +294,20 @@
       "files": {
         "apps/desktop/test/four-panel-move.test.mjs": 13.0
       }
+    },
+    {
+      "why": "Issue #57: creating a project during the first-run tour restarted the tour. The scenario drives the real app, wizard, and tour in headless Chrome; it runs when they change.",
+      "prefixes": [
+        "apps/desktop/src/renderer/App.tsx",
+        "apps/desktop/src/renderer/load.ts",
+        "apps/desktop/src/renderer/api/projects.ts",
+        "apps/desktop/src/renderer/queue/ProjectWizard.tsx",
+        "apps/desktop/src/renderer/walkthrough/",
+        "apps/desktop/test/live/demo/"
+      ],
+      "files": {
+        "apps/desktop/test/tour-create-project.test.mjs": 13.0
+      }
     }
   ],
   "defer": [

@@ -5,7 +5,7 @@
 // activity) without seeing Dockview. Panel lifetime (M14 decision C): every
 // kind uses onlyWhenVisible; previews would use always, and none exist yet.
 // In-window docking only (decision A): floating groups and popouts are off.
-import { createContext, useContext, useEffect, useMemo, useState, type ComponentType, type FunctionComponent } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type FunctionComponent } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelProps } from "dockview-react";
 import type { WorkbenchSurface } from "../workbench/controller.js";
 import type { Position } from "../workbench/modes.js";
@@ -65,6 +65,14 @@ function toDockviewPosition(api: DockviewApi, position: Position | undefined) {
 /** Dockview's default least group width; a column right of the file column keeps it. */
 const MIN_GROUP_WIDTH = 100;
 
+/** Lays Dockview out at its shell's (CSS) size without waiting for its own observer, which puts that off by a frame. */
+function layOutNow(api: DockviewApi, shell: Element): void {
+  const box = shell.getBoundingClientRect();
+  const width = Math.round(box.width);
+  const height = Math.round(box.height);
+  if (width > 0 && height > 0 && (width !== Math.round(api.width) || height !== Math.round(api.height))) api.layout(width, height);
+}
+
 /**
  * Sets one group to `width` and widens the group right of it to at least `share` of the workbench
  * (KAI-118; KAI-122 lane B). Dockview hands a resize's slack to the last view in the row, so the
@@ -80,10 +88,8 @@ function fitBeside(api: DockviewApi, narrowId: string, wideId: string, width: nu
   // Dockview's resize observer has seen the wider workbench; Dockview would then spread the gained
   // width over every column, list included. Lay Dockview out at its shell's (CSS) size first; the
   // observer's own layout to the same size changes nothing.
-  const box = narrow.element.closest(".dv-shell")?.getBoundingClientRect();
-  if (box !== undefined && box.width > 0 && box.height > 0 && (Math.round(box.width) !== Math.round(api.width) || Math.round(box.height) !== Math.round(api.height))) {
-    api.layout(Math.round(box.width), Math.round(box.height));
-  }
+  const shell = narrow.element.closest(".dv-shell");
+  if (shell !== null) layOutNow(api, shell);
   const a = narrow.element.getBoundingClientRect();
   const b = wide.element.getBoundingClientRect();
   // Same row, wide to the right; a hidden or rearranged layout keeps its sizes.
@@ -156,9 +162,23 @@ export function WorkbenchHost(props: {
     if (Header === undefined) return undefined;
     return function WorkbenchGroupHeader(group: IDockviewHeaderActionsProps) { return <Header panelIds={group.panels.map((p) => p.id)} />; };
   }, [Header]);
+  // Dockview lays out a frame after its shell changes size. In that frame the panels keep their old
+  // size, so a sudden shrink leaves the lower ones outside the window: a terminal there counted as
+  // hidden, dropped its WebGL renderer, and rebuilt it before it could refit. A resize observer runs
+  // in the frame of the change, before anything is painted or found to be off screen.
+  const root = useRef<HTMLDivElement>(null);
+  const dockview = useRef<DockviewApi | null>(null);
+  useEffect(() => {
+    const shell = root.current?.querySelector(".dv-shell") ?? null;
+    if (shell === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { if (dockview.current !== null) layOutNow(dockview.current, shell); });
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
   return (
     <WorkbenchCoveredContext.Provider value={props.covered === true}>
       <DockviewReact
+        ref={root}
         className={props.className ?? "wb-dockview"}
         theme={WORKBENCH_THEME}
         components={wrapped}
@@ -170,6 +190,7 @@ export function WorkbenchHost(props: {
           // (KAI-119, outline 3.3) moves, resizes, hides and restores panels
           // through Dockview's own API, as a drag would.
           if (import.meta.env.VITE_KAIROS_PROBE === "1") (globalThis as { __kairosDockview?: DockviewApi }).__kairosDockview = event.api;
+          dockview.current = event.api;
           onReady(dockviewSurface(event.api));
         }}
       />

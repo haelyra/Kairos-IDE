@@ -367,6 +367,37 @@ export function createDemoDaemon(options = {}) {
       emit("project.created", { type: "project", id: project.project_id }, { project_id: project.project_id, name: project.name, settings_scope: body.settings_scope ?? null });
       return { ...project };
     }),
+    // The New project wizard. Every folder is a Git repository with one GitHub remote, the
+    // GitHub account is signed in, and nothing is written to disk.
+    "project.validate": (body) => {
+      if (!isText(body.draft.name)) invalid("Enter a project name.");
+      if (!body.draft.folder_path.startsWith("/")) invalid("Choose a working folder.");
+      return { ok: true };
+    },
+    "project.choose_path": (body) => ({ paths: [body.kind === "documents" ? "/Users/demo/atlas/docs/brief.md" : "/Users/demo/atlas"] }),
+    "project.discover": (body) => {
+      const folder = body.path.split("/").filter(Boolean).at(-1) ?? "";
+      const name = folder.toLowerCase().replace(/[^a-z0-9._]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+      const remote = { name: "origin", url: `https://github.com/demo/${name}` };
+      return { repository_path: body.path, remotes: [remote], suggested_remote: remote, documents: [] };
+    },
+    "project.github_check": (body) => {
+      const name = body.repository.split("/").filter(Boolean).at(-1)?.replace(/\.git$/, "");
+      return { account: "demo", ...(name ? { check: { full_name: `demo/${name}`, url: `https://github.com/demo/${name}`, is_available: body.create } } : {}) };
+    },
+    "project.setup": (body) => mutate("project.setup", body, ["draft"], () => {
+      const { project_id, name, create_repository, folder_path, new_folder_name } = body.draft;
+      const repository_path = create_repository ? `${folder_path.replace(/\/+$/, "")}/${new_folder_name}` : body.draft.repository_path;
+      projects.set(project_id, { project_id, name, revision: 0 });
+      files.addRoot(`project:${project_id}`, newProjectFiles(name));
+      const repository = repository_path ? { project_id, repository_id: uuidv7(), path: repository_path, integration_ref: "refs/heads/main" } : null;
+      if (repository !== null) {
+        repositories.set(project_id, repository);
+        files.addRoot(`repository:${project_id}`, newRepositoryFiles(name));
+      }
+      emit("project.created", { type: "project", id: project_id }, { project_id, name, settings_scope: null });
+      return { project_id, project_dir: `/Users/demo/Kairos/projects/${project_id}`, ...(repository ? { repository_id: repository.repository_id } : {}) };
+    }),
     "project.add_repository": (body) => mutate("project.add_repository", body, ["project_id", "path", "integration_ref"], () => {
       schema(typeof body.path === "string" && body.path.length > 0, "/path");
       const project = projectOf(body.project_id);

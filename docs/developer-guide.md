@@ -92,6 +92,10 @@ pnpm --filter @kairos/desktop run package:mac  # distributable .app and DMG with
   - `freezePrototype` is `true`. Unpatched `@xterm/xterm` 6.0.0 throws at load with `Object.prototype` frozen, so the pnpm patches in `patches/@xterm__*.patch` are what make the freeze work. An xterm upgrade must re-make or drop them and pass the six terminal jobs frozen.
   - The workbench window sets `backgroundThrottling` to `"disabled"`. WebKit's default policy suspended a hidden or covered workbench, and its terminals stopped answering. The cost is idle CPU, a performance target.
 
+### See the UI without a daemon
+
+The demo runs the real renderer in a browser against an in-memory stand-in for `kairosd`, with sample projects, tasks and agents. Use it to try a UI change, reproduce a UI bug or take screenshots. Start with [its README](../apps/desktop/test/live/demo/README.md).
+
 ## Mobile parity
 
 **Rule (the maintainer, 2026-11-27, KAI-097):** every change to a desktop viewer updates its mobile screen in the same commit. The phone companion (M12 PWA now, Tauri iOS and Android later) runs the same renderer, so a viewer changed on one side only is a bug.
