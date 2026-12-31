@@ -40,7 +40,7 @@ import { statFiles } from "./api/files.js";
 import { awaitingCount, listCanvases } from "./canvas/model.js";
 import { SuperviseSummary, SuperviseViewMenu } from "./supervise/SupervisePanel.js";
 import { Walkthrough } from "./walkthrough/Walkthrough.js";
-import { markCompleted, shouldAutoStart } from "./walkthrough/steps.js";
+import { hasAutoStarted, markCompleted, shouldAutoStart } from "./walkthrough/steps.js";
 import { CommandHost } from "./commands/CommandHost.js";
 import { chooseLayout, type Layout } from "./layout.js";
 import { MobileShell } from "./mobile/MobileShell.js";
@@ -297,7 +297,8 @@ export function App(props: { bridge?: KairosBridge; layout?: Layout; drafts?: Dr
   const tourAuto = useMemo(() => shouldAutoStart(storage), [storage]);
   // Once the first list load lands, the tour stays open: a later reload (phase "loading") must not unmount it and drop its step.
   const [tourAutoStarted, setTourAutoStarted] = useState(false);
-  if (!tourAutoStarted && tourAuto && listState.phase === "ready") setTourAutoStarted(true);
+  const autoStarted = hasAutoStarted(tourAutoStarted, tourAuto, listState.phase);
+  if (autoStarted !== tourAutoStarted) setTourAutoStarted(autoStarted);
   const tourOpen = tourChoice ?? tourAutoStarted;
   const finishTour = useCallback(() => { setTourOpen(false); markCompleted(storage); }, [storage]);
   const wb = useControllerSnapshot(controller);

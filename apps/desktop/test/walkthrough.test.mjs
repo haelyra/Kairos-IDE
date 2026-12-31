@@ -9,7 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   STEPS, STEP_SPECS, COMPLETED_KEY, APPEARANCE_KEY, applyAppearance, back, calloutPlacement, isGoalMet, markCompleted, next,
-  saveAppearance, shouldAutoStart, snapshotOf, startProgress, stepOf, storedAppearance, visibleHole,
+  hasAutoStarted, saveAppearance, shouldAutoStart, snapshotOf, startProgress, stepOf, storedAppearance, visibleHole,
   SHEET_SELECTOR, spotlightSelectors,
 } from "../dist/renderer/walkthrough/steps.js";
 import { AgentsContent, GitHubContent, PaletteCommands, SIGN_IN_SLOW, SignInRows, Walkthrough } from "../dist/renderer/walkthrough/Walkthrough.js";
@@ -70,6 +70,13 @@ test("the tour auto-starts until completed, and a broken store never starts it",
   assert.equal(shouldAutoStart(null), false);
   assert.equal(shouldAutoStart(broken), false);
   assert.doesNotThrow(() => markCompleted(broken));
+});
+
+test("the tour auto-starts once the list is ready, and a list reload does not close it", () => {
+  const run = (auto, phases) => phases.reduce((seen, phase) => [...seen, hasAutoStarted(seen.at(-1) ?? false, auto, phase)], []);
+  assert.deepEqual(run(true, ["idle", "loading", "ready", "loading", "ready"]), [false, false, true, true, true]);
+  assert.deepEqual(run(true, ["loading", "failed"]), [false, false]);
+  assert.deepEqual(run(false, ["loading", "ready"]), [false, false]);
 });
 
 test("appearance is remembered and applied through data-theme", () => {

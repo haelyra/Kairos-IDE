@@ -199,6 +199,11 @@ export function shouldAutoStart(storage: KeyValue | null): boolean {
   }
 }
 
+/** Whether a first run's tour has opened by itself: once the list is ready, and still so while a later reload sets the phase back to "loading". */
+export function hasAutoStarted(started: boolean, auto: boolean, phase: ListState["phase"]): boolean {
+  return started || (auto && phase === "ready");
+}
+
 export function markCompleted(storage: KeyValue | null, at: Date = new Date()): void {
   try { storage?.setItem(COMPLETED_KEY, at.toISOString()); } catch { /* storage unavailable: the tour shows again next launch */ }
 }
